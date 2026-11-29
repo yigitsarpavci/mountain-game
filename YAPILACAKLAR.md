@@ -42,8 +42,6 @@ için [docs/GOREV-DOKUMU.md](docs/GOREV-DOKUMU.md).
 - [ ] Ayarlar: ses, kamera hassasiyeti, grafik kalitesi, kamera sarsıntısı
 - [ ] Tuşları yeniden atama
 - [ ] İkinci dil (İngilizce)
-- [ ] Oyun içi kontrol listesinde "1 – 7" yazısını düzeltmek (kod 1 – 9 okuyor); dokuzdan sonraki
-      istasyonlar yalnızca haritadan seçilebiliyor
 - [ ] Puanı, konumu, saati ve havayı kaydetmek (şu an yalnızca para, karakter ve kıyafet saklanıyor)
 - [ ] Oyuna amaç katmak (fikir): görevler, süreli yarışlar, en iyi puanlar
 
@@ -77,11 +75,8 @@ için [docs/GOREV-DOKUMU.md](docs/GOREV-DOKUMU.md).
 
 ## Yayın ve paylaşım
 
-- [ ] **GitHub'a yükleme** (beklemede; depoda henüz uzak adres yok)
-- [ ] **CV'ye ekleme** (beklemede)
-- [ ] İndirilebilir PC sürümü ve tarayıcı sürümü derleyip denemek
+- [ ] Windows derlemesi almak (macOS ve WebGL derlemeleri hazır)
 - [ ] Kalıcı bir oyun adı; Unity'deki varsayılan şirket adını değiştirmek
 - [ ] Lisans dosyası eklemek
-- [ ] README için güncel ekran görüntüleri seçmek, `Screenshots` klasöründeki eskileri ayıklamak
 - [ ] Mağazada yayımlanırsa: kumar, alkol ve sigara içeriği için yaş sınırı; Bansko adı ve gerçek pist
       adlarının kullanımını kontrol etmek

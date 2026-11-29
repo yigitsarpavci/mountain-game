@@ -160,18 +160,24 @@ hava, saat ve yardım için oyun kolu tuşu yoktur.
 | `Assets/Game/Shaders` | Kar, gökyüzü, lamba, tabela yazısı |
 | `Assets/Game/Tests` | EditMode birim testleri |
 | `Tools/PlayTests` | Açık Unity'de oyunu betikle süren denemeler |
-| `Screenshots` | Denemelerde alınan görüntüler (bir kısmı eski sürümlerden olabilir) |
+| `Screenshots` | Güncel sürümde alınan 8 ekran görüntüsü |
 | `docs` | Görev dökümü |
 
 Yapılmamış işler: [YAPILACAKLAR.md](YAPILACAKLAR.md). İstek istek durum:
 [docs/GOREV-DOKUMU.md](docs/GOREV-DOKUMU.md).
 
-## Testler
+## Testler ve Derleme
 
 ### EditMode testleri
 
-Unity'de **Window → General → Test Runner → EditMode → Run All**. Testler kayak fiziğini, duruşları, haritaları,
-liftleri ve kumarhane kurallarını denetler.
+Unity'de **Window → General → Test Runner → EditMode → Run All**. **321 EditMode testi** kayak/araç/kanat/at
+fiziğini, üst gövde ve balık kılçığı duruşlarını, iki haritayı, pistsiz heli-ski dağını, liftleri, bot engel
+kaçınmasını ve kumarhane kurallarını denetler.
+
+### macOS ve Web (WebGL) derlemesi
+
+Unity menüsünden **Mountain → Build macOS** (`Builds/macOS/MountainGame.app`) veya **Mountain → Build Web**
+(`Builds/Web/`, Gzip + `decompressionFallback`) çalıştırılır.
 
 ### Oynanış denemeleri
 
@@ -202,8 +208,8 @@ Kodu yeniden derlemeden önce Play modunu durdur.
   kullanır.
 - **Saf hesap ayrıdır.** Kayak, araç, kanat ve at hesapları, duruşlar, lift döngüsü, gökyüzü durumu ve kumarhane
   kuralları büyük ölçüde sahneden bağımsız yazıldı; bu sayede test edilebiliyor.
-- **Hareket biçimleri** ortak bir arayüz (`ILocomotionMode`) kullanır. Hareket motoru şu sıralar yeniden ele
-  alınıyor; ayrıntıları değişebilir.
+- **Hareket biçimleri** ortak bir arayüz (`ILocomotionMode`) kullanır; gerçek zemin teması, bacak süspansiyonu
+  ve yokuş kuralları saf matematik modülleriyle çalışır.
 - **Taşıyıcıların yeri zamandan hesaplanır** (`LiftLoop`); istasyonlarda yavaşlama buradan gelir.
 - **Çizim yükü:** hareketsiz nesneler büyük parçalar halinde birleştirilir (`StaticMerger`). Uzaktaki insanlar
   hazır duruş modelleri kullanır, en yakındaki en fazla 16 kişi canlı olarak hareket ettirilir.
@@ -215,9 +221,8 @@ Kodu yeniden derlemeden önce Play modunu durdur.
   elle oynanarak değerlendirilmeli.
 - Telefon desteği yok: dokunmatik kontrol yok, iOS derleme modülü kurulu değil, telefonda performans
   ölçülmedi.
-- PC ve tarayıcı sürümleri için doğrulanmış bir derleme henüz yok.
+- macOS ve WebGL derlemeleri hatasız üretilmiştir; Windows derlemesi alınmamıştır.
 - Arayüz Unity'nin IMGUI sistemiyle yapıldı ve yalnızca Türkçe. Ana menü, duraklatma ve ayarlar ekranı yok.
-- Oyun içi kontrol listesi istasyon tuşlarını "1 – 7" diye gösterir; kod 1 – 9 tuşlarını okur.
 - Oyun kolu desteği kısmi (yukarıdaki tabloya bak).
 - Düşme, fiziksel bir gövde benzetimi (ragdoll) değil, hazırlanmış bir animasyondur.
 - Ses azdır: rüzgâr, kar, motor, bayrak çarpması ve helikopter. Müzik, çarşı ve kumarhane sesi yok.
