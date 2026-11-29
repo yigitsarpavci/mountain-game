@@ -40,5 +40,10 @@ namespace Mountain.EditorTools
             var report = BuildPipeline.BuildPlayer(options);
             Debug.Log($"[BuildWeb] {report.summary.result} size={report.summary.totalSize / (1024f * 1024f):F1}MB time={report.summary.totalTime.TotalSeconds:F1}s errors={report.summary.totalErrors}");
         }
+        public static void RebuildAndBuildWeb()
+        {
+            PrototypeSceneBuilder.BuildAll();
+            BuildWeb();
+        }
     }
 }

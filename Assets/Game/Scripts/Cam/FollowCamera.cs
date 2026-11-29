@@ -37,6 +37,11 @@ namespace Mountain
         {
             cam = GetComponent<Camera>();
             cam.nearClipPlane = 0.12f;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            // Safari/ANGLE WebGL2 can render a black 3D framebuffer when HDR + MSAA are active.
+            cam.allowHDR = false;
+            cam.allowMSAA = false;
+#endif
         }
 
         /// <summary>Points the view straight ahead again.</summary>

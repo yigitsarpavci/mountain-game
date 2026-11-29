@@ -228,7 +228,7 @@ namespace Mountain.EditorTools
                 EditorUtility.SetDirty(asset);
             }
             Tune("PC_RPAsset", 150f, 2, 1f);
-            Tune("Mobile_RPAsset", 70f, 2, 0.9f);
+            Tune("Mobile_RPAsset", 70f, 1, 1f);
         }
     }
 }
