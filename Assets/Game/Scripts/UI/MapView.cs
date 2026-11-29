@@ -131,6 +131,9 @@ namespace Mountain
 
             GUI.Box(new Rect(area.x, area.y, area.width, title.fontSize * 2f),
                     "PİST HARİTASI  •  sarı ok: sen  •  tıkla: oraya git  •  M kapat", title);
+            float closeW = label.fontSize * 6.5f;
+            if (GUI.Button(new Rect(area.xMax - closeW - 4f, area.y + 2f, closeW, title.fontSize * 2f - 4f), "✕ Kapat", button))
+                Show(false);
             GUI.Box(new Rect(area.x, area.yMax - label.fontSize * 2f, area.width, label.fontSize * 2f),
                     "Mavi kolay  •  Kırmızı orta  •  Siyah zor  •  Turuncu park  •  - - lift", label);
         }

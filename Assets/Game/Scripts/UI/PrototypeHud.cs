@@ -30,8 +30,14 @@ namespace Mountain
                 speedShown = Mathf.Lerp(speedShown, rider.SpeedKmh, 1f - Mathf.Exp(-12f * Time.deltaTime));
             var keys = Keyboard.current;
             if (keys == null) return;
-            if (!MapView.IsOpen && !InteractionSystem.MenuOpen && keys.hKey.wasPressedThisFrame) help = !help;
-            else if (keys.escapeKey.wasPressedThisFrame) help = false;
+            if (help)
+            {
+                if (keys.hKey.wasPressedThisFrame || keys.escapeKey.wasPressedThisFrame) help = false;
+            }
+            else if (!MapView.IsOpen && !InteractionSystem.MenuOpen && keys.hKey.wasPressedThisFrame)
+            {
+                help = true;
+            }
         }
 
         void OnGUI()
@@ -273,6 +279,13 @@ namespace Mountain
 
         void Controls()
         {
+            var ev = Event.current;
+            if (ev != null && ev.type == EventType.KeyDown && (ev.keyCode == KeyCode.H || ev.keyCode == KeyCode.Escape))
+            {
+                help = false;
+                ev.Use();
+                return;
+            }
             // The view behind is dimmed so that the list reads easily.
             ui.Flat(new Rect(0f, 0f, ui.Width, UiKit.Height), new Color(0.01f, 0.02f, 0.05f, 0.55f));
             // On a narrow screen the whole window is drawn smaller.
@@ -305,7 +318,10 @@ namespace Mountain
                 }
                 below[column] = y + 18f - card.y - 108f;
             }
-            ui.Label(new Rect(card.x, card.yMax - 52, card.width, 32), "Kapatmak için H veya Esc", 20, UiKit.Soft, TextAnchor.MiddleCenter);
+            var closeRect = new Rect(card.center.x - 150f, card.yMax - 60f, 300f, 44f);
+            ui.Panel(closeRect, closeRect.Contains(Event.current.mousePosition) ? UiKit.Accent : UiKit.Card);
+            ui.Label(closeRect, "Kapat  (H / Esc)", 21, Color.white, TextAnchor.MiddleCenter, true);
+            if (GUI.Button(closeRect, GUIContent.none, GUIStyle.none)) help = false;
             GUI.matrix = previous;
         }
 
