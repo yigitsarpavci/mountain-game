@@ -1,0 +1,6 @@
+{
+    "name": "Mountain.Runtime",
+    "rootNamespace": "Mountain",
+    "references": ["Unity.InputSystem", "Unity.RenderPipelines.Core.Runtime"],
+    "autoReferenced": true
+}

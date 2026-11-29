@@ -1,0 +1,961 @@
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEngine;
+
+namespace Mountain.EditorTools
+{
+    /// <summary>
+    /// The skier, made in code: continuous skins for the body and limbs with cloth panels laid
+    /// over them, a sculpted face under a vented helmet with goggles pushed up on it, gloves,
+    /// boots, a backpack and the poles. RiderAnimator moves the pieces every frame. Each group
+    /// of pieces that moves as one is fused into a mesh per material, so a crowd stays cheap.
+    /// </summary>
+    static class CharacterBuilder
+    {
+        // ---------------------------------------------------------------- shapes made in code
+
+        static Mesh Save(string folder, Mesh mesh)
+        {
+            string path = $"{folder}/{mesh.name}.asset";
+            AssetDatabase.DeleteAsset(path);
+            AssetDatabase.CreateAsset(mesh, path);
+            return mesh;
+        }
+
+        /// <summary>
+        /// A smooth sheet of rows (v, 0 to 1) by columns (u, 0 to 1). Seen from the front, v runs
+        /// up and u to the right. A wrapped sheet closes round on itself (its first column is
+        /// repeated so a texture can wrap); caps close the first and last rows with a fan.
+        /// </summary>
+        static Mesh Grid(string name, int rows, int columns, System.Func<float, float, Vector3> point,
+                         bool wrap, bool capStart = false, bool capEnd = false)
+        {
+            int width = wrap ? columns + 1 : columns;
+            var vertices = new List<Vector3>();
+            var uv = new List<Vector2>();
+            var triangles = new List<int>();
+            for (int r = 0; r < rows; r++)
+            for (int c = 0; c < width; c++)
+            {
+                float u = wrap ? c / (float)columns : c / (columns - 1f), v = r / (rows - 1f);
+                vertices.Add(point(u, v));
+                uv.Add(new Vector2(u, v));
+            }
+            for (int r = 0; r + 1 < rows; r++)
+            for (int c = 0; c + 1 < width; c++)
+            {
+                int a = r * width + c, b = a + 1;
+                triangles.AddRange(new[] { a, a + width, b, b, a + width, b + width });
+            }
+            void Cap(int row, bool top)
+            {
+                var middle = Vector3.zero;
+                for (int c = 0; c < columns; c++) middle += vertices[row * width + c];
+                int centre = vertices.Count;
+                vertices.Add(middle / columns);
+                uv.Add(new Vector2(0.5f, top ? 1f : 0f));
+                for (int c = 0; c + 1 < width; c++)
+                {
+                    int a = row * width + c, b = a + 1;
+                    triangles.AddRange(top ? new[] { centre, b, a } : new[] { centre, a, b });
+                }
+            }
+            if (capStart) Cap(0, false);
+            if (capEnd) Cap(rows - 1, true);
+
+            var mesh = new Mesh { name = name };
+            mesh.SetVertices(vertices);
+            mesh.SetUVs(0, uv);
+            mesh.SetTriangles(triangles, 0);
+            mesh.RecalculateNormals();
+            if (wrap)
+            {
+                var normals = new List<Vector3>();
+                mesh.GetNormals(normals);
+                for (int r = 0; r < rows; r++)
+                {
+                    int a = r * width, b = a + columns;
+                    normals[a] = normals[b] = (normals[a] + normals[b]).normalized;
+                }
+                mesh.SetNormals(normals);
+            }
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        /// <summary>A shape turned round the up axis from rings of (height, half width, half depth).</summary>
+        static Mesh Revolve(string name, int sides, params Vector3[] rings) =>
+            Grid(name, rings.Length, sides, (u, v) =>
+            {
+                var ring = rings[Mathf.RoundToInt(v * (rings.Length - 1))];
+                float a = u * Mathf.PI * 2f;
+                return new Vector3(Mathf.Cos(a) * ring.y, ring.x, Mathf.Sin(a) * ring.z);
+            }, true, true, true);
+
+        /// <summary>A shape made by pushing each direction from its middle out to a surface.</summary>
+        static Mesh Sculpt(string name, int rows, int columns, System.Func<Vector3, Vector3> surface) =>
+            Grid(name, rows, columns, (u, v) =>
+            {
+                float latitude = Mathf.Lerp(-89f, 89f, v) * Mathf.Deg2Rad, longitude = u * Mathf.PI * 2f;
+                return surface(new Vector3(Mathf.Cos(longitude) * Mathf.Cos(latitude), Mathf.Sin(latitude),
+                                           Mathf.Sin(longitude) * Mathf.Cos(latitude)));
+            }, true, true, true);
+
+        /// <summary>
+        /// A tube along a path. Its cross-section is size(t).x wide toward "outward" (one
+        /// direction per point, or the same for all) and size(t).y the other way; squareness above
+        /// 1 makes it a rounded rectangle, for straps and soles.
+        /// </summary>
+        static Mesh Loft(string name, IList<Vector3> path, int sides, System.Func<float, Vector2> size,
+                         Vector3 outward, IList<Vector3> outwards = null, float squareness = 1f, bool caps = true)
+        {
+            int n = path.Count;
+            var sideAxes = new Vector3[n];
+            var otherAxes = new Vector3[n];
+            for (int i = 0; i < n; i++)
+            {
+                var tangent = (path[Mathf.Min(i + 1, n - 1)] - path[Mathf.Max(i - 1, 0)]).normalized;
+                var side = Vector3.ProjectOnPlane(outwards != null ? outwards[i] : outward, tangent).normalized;
+                if (side.sqrMagnitude < 0.5f) side = Vector3.ProjectOnPlane(Vector3.forward, tangent).normalized;
+                sideAxes[i] = side;
+                otherAxes[i] = Vector3.Cross(side, tangent);
+            }
+            return Grid(name, n, sides, (u, v) =>
+            {
+                int i = Mathf.RoundToInt(v * (n - 1));
+                var at = Section(u * Mathf.PI * 2f, size(v), squareness);
+                return path[i] + sideAxes[i] * at.x + otherAxes[i] * at.y;
+            }, true, caps, caps);
+        }
+
+        static Vector2 Section(float angle, Vector2 size, float squareness)
+        {
+            float c = Mathf.Cos(angle), s = Mathf.Sin(angle), e = 1f / squareness;
+            return new Vector2(Mathf.Sign(c) * Mathf.Pow(Mathf.Abs(c), e) * size.x, Mathf.Sign(s) * Mathf.Pow(Mathf.Abs(s), e) * size.y);
+        }
+
+        /// <summary>A smooth curve through some points (Catmull-Rom), as count points.</summary>
+        static Vector3[] Curve(int count, params Vector3[] p)
+        {
+            var result = new Vector3[count];
+            for (int i = 0; i < count; i++)
+            {
+                float f = i / (count - 1f) * (p.Length - 1);
+                int k = Mathf.Min((int)f, p.Length - 2);
+                float t = f - k;
+                Vector3 a = p[Mathf.Max(k - 1, 0)], b = p[k], c = p[k + 1], d = p[Mathf.Min(k + 2, p.Length - 1)];
+                result[i] = 0.5f * (2f * b + (c - a) * t + (2f * a - 5f * b + 4f * c - d) * (t * t) + (3f * b - a - 3f * c + d) * (t * t * t));
+            }
+            return result;
+        }
+
+        /// <summary>The same through evenly spaced values, at f (0 to values.Length - 1).</summary>
+        static float Spline(float f, params float[] y)
+        {
+            f = Mathf.Clamp(f, 0f, y.Length - 1.001f);
+            int k = (int)f;
+            float t = f - k;
+            float a = y[Mathf.Max(k - 1, 0)], b = y[k], c = y[k + 1], d = y[Mathf.Min(k + 2, y.Length - 1)];
+            return 0.5f * (2f * b + (c - a) * t + (2f * a - 5f * b + 4f * c - d) * t * t + (3f * b - a - 3f * c + d) * t * t * t);
+        }
+
+        /// <summary>1 along the middle, rounding off to 0 over the last "end" of each end: a rounded tip.</summary>
+        static float Ends(float t, float end)
+        {
+            float d = Mathf.Min(t, 1f - t);
+            if (d >= end) return 1f;
+            float k = 1f - d / end;
+            return Mathf.Sqrt(Mathf.Max(0.0004f, 1f - k * k));
+        }
+
+        // ---------------------------------------------------------------- the head
+
+        /// <summary>A direction from the middle of the head: degrees round (0 ahead, 90 to the right) and height (-1 to 1).</summary>
+        static Vector3 Dir(float degrees, float height)
+        {
+            float a = degrees * Mathf.Deg2Rad, flat = Mathf.Sqrt(Mathf.Max(0f, 1f - height * height));
+            return new Vector3(Mathf.Sin(a) * flat, height, Mathf.Cos(a) * flat);
+        }
+
+        static float Bump(Vector3 d, Vector3 centre, float width) => Mathf.Exp(-(d - centre.normalized).sqrMagnitude / (width * width));
+
+        /// <summary>The skin of the head in a direction: skull, jaw, chin, eye sockets, brow and cheekbones.</summary>
+        static Vector3 HeadPoint(Vector3 d, bool female)
+        {
+            d.Normalize();
+            var radii = female ? new Vector3(0.087f, 0.114f, 0.1f) : new Vector3(0.092f, 0.118f, 0.104f);
+            var p = Vector3.Scale(d, radii);
+            float low = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-0.05f, -0.95f, d.y));     // 0 above the cheeks, 1 at the chin
+            p.x *= 1f - low * (female ? 0.4f : 0.3f);                // the jaw narrows to the chin
+            if (d.z < 0f) p.z *= 1f + (1f - low) * 0.07f - low * 0.45f;     // the skull reaches back, the nape tucks in
+            else p.z += low * d.z * (female ? 0.008f : 0.015f);      // a chin that comes forward
+            for (int s = -1; s <= 1; s += 2)
+            {
+                p -= d * (0.007f * Bump(d, new Vector3(s * 0.36f, 0.08f, 0.93f), 0.2f));      // eye sockets
+                p += d * (0.005f * Bump(d, new Vector3(s * 0.33f, 0.3f, 0.89f), 0.22f));      // brow
+                p += d * ((female ? 0.004f : 0.006f) * Bump(d, new Vector3(s * 0.62f, -0.12f, 0.77f), 0.25f));    // cheekbones
+            }
+            if (!female) p += d * (0.004f * Bump(d, new Vector3(0f, -0.75f, 0.65f), 0.3f));     // a squarer chin
+            p.y -= 0.015f;
+            return p;
+        }
+
+        /// <summary>The point on the front of the face at a height (m from the middle of the head).</summary>
+        static Vector3 FaceAt(float y, bool female, float degrees = 0f)
+        {
+            float low = -1f, high = 1f;
+            for (int i = 0; i < 24; i++)
+            {
+                float mid = (low + high) * 0.5f;
+                if (HeadPoint(Dir(degrees, mid), female).y > y) high = mid;
+                else low = mid;
+            }
+            return HeadPoint(Dir(degrees, (low + high) * 0.5f), female);
+        }
+
+        static readonly Vector3 HelmetCentre = new(0f, 0.035f, -0.008f), HelmetRadii = new(0.118f, 0.122f, 0.13f);
+
+        /// <summary>How low the helmet comes in a direction: over the brow in front, over the ears, down to the nape.</summary>
+        static float HelmetEdge(Vector3 d)
+        {
+            var flat = new Vector2(d.x, d.z).normalized;
+            return flat.y > 0f ? Mathf.Lerp(-0.42f, 0.17f, Mathf.Pow(flat.y, 1.6f)) : Mathf.Lerp(-0.42f, -0.28f, -flat.y);
+        }
+
+        /// <summary>The outside of the helmet shell, with vents grooved over the crown.</summary>
+        static Vector3 HelmetPoint(Vector3 d)
+        {
+            d.Normalize();
+            var p = HelmetCentre + Vector3.Scale(d, HelmetRadii);
+            float crown = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.4f, 0.72f, d.y));
+            float grooves = 0f;
+            foreach (float x in Vents) grooves += Mathf.Exp(-Mathf.Pow((d.x - x) / 0.045f, 2f));
+            return p - d * (0.005f * crown * grooves);
+        }
+
+        static readonly float[] Vents = { -0.42f, -0.14f, 0.14f, 0.42f };
+
+        static Vector3 HelmetNormal(Vector3 d)
+        {
+            d.Normalize();
+            return new Vector3(d.x / HelmetRadii.x, d.y / HelmetRadii.y, d.z / HelmetRadii.z).normalized;
+        }
+
+        /// <summary>
+        /// The helmet as rows that start inside the head, roll over the rim at the edge and then
+        /// climb to the crown, so the rim is clean wherever the edge runs.
+        /// </summary>
+        static Mesh Helmet()
+        {
+            const int rows = 30;
+            return Grid("Helmet Shell", rows, 44, (u, v) =>
+            {
+                int r = Mathf.RoundToInt(v * (rows - 1));
+                float a = u * Mathf.PI * 2f;
+                var flat = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a));
+                float edge = HelmetEdge(flat);
+                Vector3 At(float height) => flat * Mathf.Sqrt(1f - height * height) + Vector3.up * height;
+                if (r == 0) return HeadPoint(At(edge), false) * 0.9f;
+                if (r == 1) return HelmetCentre + Vector3.Scale(At(edge - 0.02f), HelmetRadii * 0.93f);
+                float latitude = Mathf.Lerp(Mathf.Asin(edge), 89f * Mathf.Deg2Rad, (r - 2f) / (rows - 3f));
+                return HelmetPoint(At(Mathf.Sin(latitude)));
+            }, true, false, true);
+        }
+
+        // ---------------------------------------------------------------- textures
+
+        static Texture2D Paint(string folder, string name, int width, int height, System.Func<int, int, float, float, Color> colour, bool repeat)
+        {
+            var texture = new Texture2D(width, height, TextureFormat.RGBA32, true)
+            {
+                name = name,
+                wrapMode = repeat ? TextureWrapMode.Repeat : TextureWrapMode.Clamp,
+                filterMode = FilterMode.Trilinear,
+                anisoLevel = 4
+            };
+            var pixels = new Color[width * height];
+            for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+                pixels[y * width + x] = colour(x, y, (x + 0.5f) / width, (y + 0.5f) / height);
+            texture.SetPixels(pixels);
+            texture.Apply(true);
+            string path = $"{folder}/{name}.asset";
+            AssetDatabase.DeleteAsset(path);
+            AssetDatabase.CreateAsset(texture, path);
+            return texture;
+        }
+
+        static float Grain(int x, int y)
+        {
+            unchecked
+            {
+                uint h = (uint)(x * 374761393 + y * 668265263);
+                h = (h ^ (h >> 13)) * 1274126177u;
+                return ((h ^ (h >> 16)) & 0xffff) / 65535f;
+            }
+        }
+
+        /// <summary>White cloth to be tinted by the material: quilted down a jacket, a fine twill on trousers.</summary>
+        static Texture2D Cloth(string folder, bool quilted) =>
+            Paint(folder, quilted ? "Cloth Quilted" : "Cloth Twill", 128, 128, (x, y, u, v) =>
+            {
+                float shade = 1f - 0.035f * Grain(x, y);
+                if (quilted)
+                {
+                    // Puffed between stitched seams, darker in the stitch lines.
+                    float f = v * 8f - Mathf.Floor(v * 8f);
+                    shade *= 0.84f + 0.16f * Mathf.Sqrt(Mathf.Sin(f * Mathf.PI));
+                }
+                else shade *= 0.97f + 0.03f * Mathf.Sin((x + y) * 1.6f);
+                // Side seams.
+                float seam = Mathf.Min(Mathf.Abs(u - 0.5f), Mathf.Min(u, 1f - u));
+                if (seam < 0.012f) shade *= 0.86f;
+                return new Color(shade, shade, shade, 1f);
+            }, true);
+
+        /// <summary>The top sheet of a ski (or board) across u, tail to tip up v; the base and edges sit at the left.</summary>
+        static Texture2D SkiPrint(string folder, string name, Color main, Color dark, Color light, bool board) =>
+            Paint(folder, name, 64, 256, (x, y, u, v) =>
+            {
+                if (u < 0.1f) return new Color(0.05f, 0.05f, 0.06f);        // base
+                if (u < 0.2f) return new Color(0.62f, 0.64f, 0.67f);        // edges and binding
+                float across = (u - 0.2f) / 0.8f, middle = Mathf.Abs(across - 0.5f);
+                Color c = main;
+                if (!board)
+                {
+                    float chevron = v - 0.66f - middle * 0.35f;
+                    if (v > 0.93f || v < 0.035f) c = dark;                               // tip and tail
+                    else if (v > 0.44f && v < 0.58f) c = Color.Lerp(main, dark, 0.7f);  // under the binding
+                    else if (chevron > 0f && chevron < 0.045f) c = light;
+                    else if (chevron > 0.065f && chevron < 0.08f) c = dark;
+                    else if (middle < 0.06f && v > 0.08f && v < 0.42f) c = light;        // a stripe down the tail
+                    else if (middle > 0.42f) c = Color.Lerp(main, dark, 0.35f);         // darker rims
+                }
+                else
+                {
+                    float end = Mathf.Abs(v - 0.5f);
+                    float ring = Mathf.Abs(new Vector2(middle * 0.22f, v - 0.5f).magnitude - 0.06f);
+                    if (end > 0.44f) c = dark;
+                    else if (end > 0.3f && Mathf.Repeat(across * 0.6f + v * 4f, 0.25f) < 0.07f) c = dark;   // diagonal stripes
+                    else if (ring < 0.012f) c = light;                                                    // a ring logo
+                    else if (middle > 0.44f) c = Color.Lerp(main, dark, 0.35f);
+                }
+                return c * (0.96f + 0.04f * Grain(x, y));
+            }, false);
+
+        // ---------------------------------------------------------------- the figure
+
+        static Vector3 R(float y, float width, float depth) => new(y, width, depth);
+
+        public static void Build(string folder, GameObject rider, RiderMotor motor, Transform body,
+                                 System.Func<string, Color, float, Material> material)
+        {
+            var jacket = material("Jacket", new Color(0.93f, 0.33f, 0.06f), 0.28f);
+            var pants = material("Pants", new Color(0.09f, 0.11f, 0.16f), 0.18f);
+            var accent = material("Accent", new Color(0.1f, 0.12f, 0.16f), 0.3f);
+            var jacketF = material("JacketF", new Color(0.02f, 0.55f, 0.58f), 0.28f);
+            var pantsF = material("PantsF", new Color(0.2f, 0.08f, 0.27f), 0.18f);
+            var accentF = material("AccentF", new Color(0.93f, 0.2f, 0.45f), 0.3f);
+            var skin = material("Skin", new Color(0.84f, 0.62f, 0.5f), 0.3f);
+            var skinF = material("SkinF", new Color(0.56f, 0.37f, 0.26f), 0.32f);
+            var hair = material("Hair", new Color(0.16f, 0.1f, 0.06f), 0.25f);
+            var hairF = material("HairF", new Color(0.05f, 0.035f, 0.03f), 0.45f);
+            var helmet = material("Helmet", new Color(0.13f, 0.14f, 0.17f), 0.75f);
+            var helmetF = material("HelmetF", new Color(0.92f, 0.92f, 0.94f), 0.8f);
+            var gear = material("Dark", new Color(0.06f, 0.065f, 0.08f), 0.4f);
+            var boots = material("Boots", new Color(0.2f, 0.21f, 0.24f), 0.6f);
+            var lens = material("GoggleLens", new Color(1f, 0.55f, 0.12f), 0.95f);
+            lens.SetFloat("_Metallic", 0.85f);
+            var lensF = material("GoggleLensF", new Color(0.3f, 0.45f, 1f), 0.95f);
+            lensF.SetFloat("_Metallic", 0.85f);
+            var eyeWhite = material("EyeWhite", new Color(0.93f, 0.91f, 0.88f), 0.6f);
+            var iris = material("Iris", new Color(0.27f, 0.17f, 0.09f), 0.8f);
+            var irisF = material("IrisF", new Color(0.1f, 0.07f, 0.05f), 0.8f);
+            var lips = material("Lips", new Color(0.66f, 0.4f, 0.36f), 0.35f);
+            var lipsF = material("LipsF", new Color(0.55f, 0.24f, 0.24f), 0.45f);
+            var metal = material("Buckle", new Color(0.75f, 0.77f, 0.8f), 0.7f);
+            metal.SetFloat("_Metallic", 0.8f);
+
+            // White cloth textures, tinted by the material colour, so the shop's colours still work.
+            var quilted = Cloth(folder, true);
+            var twill = Cloth(folder, false);
+            foreach (var m in new[] { jacket, jacketF }) { m.SetTexture("_BaseMap", quilted); EditorUtility.SetDirty(m); }
+            foreach (var m in new[] { pants, pantsF }) { m.SetTexture("_BaseMap", twill); EditorUtility.SetDirty(m); }
+
+            // Profiles from the hem (a little below the hip) to the base of the neck. The arms
+            // leave the body at the edge of the shoulder line, so it is carried out square.
+            var torsoMaleProfile = new[]
+            {
+                new Vector2(0.176f, 0.13f), new Vector2(0.168f, 0.122f), new Vector2(0.16f, 0.115f), new Vector2(0.155f, 0.112f),
+                new Vector2(0.158f, 0.113f), new Vector2(0.168f, 0.118f), new Vector2(0.182f, 0.125f), new Vector2(0.196f, 0.13f),
+                new Vector2(0.207f, 0.127f), new Vector2(0.211f, 0.116f), new Vector2(0.168f, 0.097f), new Vector2(0.075f, 0.07f)
+            };
+            var torsoFemaleProfile = new[]
+            {
+                new Vector2(0.182f, 0.13f), new Vector2(0.172f, 0.124f), new Vector2(0.158f, 0.114f), new Vector2(0.143f, 0.104f),
+                new Vector2(0.137f, 0.1f), new Vector2(0.145f, 0.11f), new Vector2(0.158f, 0.126f), new Vector2(0.17f, 0.134f),
+                new Vector2(0.182f, 0.124f), new Vector2(0.19f, 0.108f), new Vector2(0.15f, 0.09f), new Vector2(0.068f, 0.062f)
+            };
+
+            var animator = rider.AddComponent<RiderAnimator>();
+            animator.motor = motor;
+            animator.body = body;
+
+            var jacketParts = new List<Renderer>();
+            var pantsParts = new List<Renderer>();
+            var accentParts = new List<Renderer>();
+            void Register(Renderer renderer, Material m)
+            {
+                if (m == jacket) jacketParts.Add(renderer);
+                else if (m == pants) pantsParts.Add(renderer);
+                else if (m == accent) accentParts.Add(renderer);
+            }
+
+            Transform Make(string name, Transform parent, PrimitiveType type, Material m, Vector3 position, Vector3 scale)
+            {
+                var part = PrototypeSceneBuilder.Part(type, parent, m, position, scale);
+                part.name = name;
+                Register(part.GetComponent<Renderer>(), m);
+                return part;
+            }
+            Transform Ball(string name, Material m, float x, float y, float z) =>
+                Make(name, body, PrimitiveType.Sphere, m, Vector3.zero, new Vector3(x, y, z));
+            Transform Group(string name, Transform parent)
+            {
+                var group = new GameObject(name).transform;
+                group.SetParent(parent, false);
+                return group;
+            }
+            Transform Piece(string name, Transform parent, Mesh mesh, Material m, Vector3 position = default, Quaternion? rotation = null)
+            {
+                var go = new GameObject(name, typeof(MeshFilter), typeof(MeshRenderer));
+                go.transform.SetParent(parent, false);
+                go.transform.localPosition = position;
+                go.transform.localRotation = rotation ?? Quaternion.identity;
+                go.GetComponent<MeshFilter>().sharedMesh = mesh;
+                var renderer = go.GetComponent<MeshRenderer>();
+                renderer.sharedMaterial = m;
+                Register(renderer, m);
+                return go.transform;
+            }
+
+            // Fuses everything under a group that moves as one into a mesh per material.
+            void Merge(Transform group, string name)
+            {
+                var toLocal = group.worldToLocalMatrix;
+                var byMaterial = new List<(Material material, List<CombineInstance> parts)>();
+                var temporary = new HashSet<Mesh>();
+                foreach (var renderer in group.GetComponentsInChildren<MeshRenderer>(true))
+                {
+                    var mesh = renderer.GetComponent<MeshFilter>().sharedMesh;
+                    if (!mesh) continue;
+                    if (!EditorUtility.IsPersistent(mesh)) temporary.Add(mesh);
+                    int at = byMaterial.FindIndex(g => g.material == renderer.sharedMaterial);
+                    if (at < 0)
+                    {
+                        at = byMaterial.Count;
+                        byMaterial.Add((renderer.sharedMaterial, new List<CombineInstance>()));
+                    }
+                    byMaterial[at].parts.Add(new CombineInstance { mesh = mesh, transform = toLocal * renderer.transform.localToWorldMatrix });
+                    jacketParts.Remove(renderer);
+                    pantsParts.Remove(renderer);
+                    accentParts.Remove(renderer);
+                }
+                for (int i = group.childCount - 1; i >= 0; i--) Object.DestroyImmediate(group.GetChild(i).gameObject);
+                foreach (var (m, parts) in byMaterial)
+                {
+                    var mesh = new Mesh { name = $"{name} {m.name}" };
+                    mesh.CombineMeshes(parts.ToArray(), true, true);
+                    mesh.RecalculateBounds();
+                    Piece(m.name, group, Save(folder, mesh), m);
+                }
+                foreach (var mesh in temporary) Object.DestroyImmediate(mesh);
+            }
+
+            // ---------------------------------------------------------------- body and limbs
+
+            // Strips of cloth over a skin share an (initially empty) mesh until the skin is shaped.
+            var placeholder = Save(folder, new Mesh { name = "Cloth Strip" });
+            BodyTube Tube(string name, Material m, Vector2[] profile)
+            {
+                var go = new GameObject(name);
+                go.transform.SetParent(body, false);
+                var tube = go.AddComponent<BodyTube>();
+                tube.profile = profile;
+                var renderer = go.GetComponent<MeshRenderer>();
+                renderer.sharedMaterial = m;
+                Register(renderer, m);
+                return tube;
+            }
+            void Strips(BodyTube tube, params (Material m, float start, float end, float arcFrom, float arcTo, float lift, float swell)[] strips)
+            {
+                var filters = new Dictionary<Material, MeshFilter>();
+                var bands = new List<BodyTube.Band>();
+                foreach (var s in strips)
+                {
+                    if (!filters.TryGetValue(s.m, out var filter))
+                    {
+                        filter = Piece(s.m.name, tube.transform, placeholder, s.m).GetComponent<MeshFilter>();
+                        filters[s.m] = filter;
+                    }
+                    bands.Add(new BodyTube.Band { filter = filter, from = s.start, to = s.end, arcFrom = s.arcFrom, arcTo = s.arcTo, lift = s.lift, swell = s.swell });
+                }
+                tube.bands = bands.ToArray();
+            }
+
+            // The jacket from its hem to the collar: waist, chest and square shoulders, with a
+            // contrasting yoke, dark hem, side panels, a zip and pockets.
+            animator.torso = Tube("Torso", jacket, torsoMaleProfile);
+            animator.torso.squareness = 1.3f;
+            Strips(animator.torso,
+                (accent, 0.76f, 1f, 0f, 360f, 0.003f, 0f),              // yoke over the shoulders
+                (gear, 0f, 0.06f, 0f, 360f, 0.004f, 0f),                // elastic hem
+                (pants, 0.06f, 0.76f, -16f, 16f, 0.002f, 0f),           // side panels
+                (pants, 0.06f, 0.76f, 164f, 196f, 0.002f, 0f),
+                (gear, 0f, 0.985f, 87.5f, 92.5f, 0.007f, 0f),           // the zip
+                (jacket, 0.58f, 0.7f, 106f, 138f, 0.004f, 0.004f),      // chest pocket and its zip
+                (gear, 0.685f, 0.697f, 108f, 136f, 0.0085f, 0f),
+                (gear, 0.25f, 0.262f, 36f, 64f, 0.004f, 0f),            // hand pocket zips
+                (gear, 0.25f, 0.262f, 116f, 144f, 0.004f, 0f));
+            animator.pelvis = Ball("Pelvis", pants, 0.31f, 0.2f, 0.23f);
+
+            // Hip to ankle: full thigh, slim knee, then the cuff of the trousers flares over the boot.
+            var legProfile = new[]
+            {
+                new Vector2(0.095f, 0.095f), new Vector2(0.1f, 0.1f), new Vector2(0.097f, 0.097f), new Vector2(0.09f, 0.09f),
+                new Vector2(0.082f, 0.082f), new Vector2(0.075f, 0.075f), new Vector2(0.077f, 0.078f), new Vector2(0.075f, 0.076f),
+                new Vector2(0.08f, 0.08f), new Vector2(0.088f, 0.088f), new Vector2(0.093f, 0.093f)
+            };
+            // Shoulder to wrist: a padded sleeve that ends inside the glove's gauntlet.
+            var armProfile = new[]
+            {
+                new Vector2(0.078f, 0.078f), new Vector2(0.074f, 0.074f), new Vector2(0.07f, 0.07f), new Vector2(0.066f, 0.066f),
+                new Vector2(0.06f, 0.06f), new Vector2(0.056f, 0.056f), new Vector2(0.06f, 0.06f), new Vector2(0.058f, 0.058f),
+                new Vector2(0.054f, 0.054f), new Vector2(0.05f, 0.05f), new Vector2(0.046f, 0.046f)
+            };
+            animator.legL = Tube("Leg L", pants, legProfile);
+            animator.legR = Tube("Leg R", pants, legProfile);
+            // Knees and elbows hinge: the bend is kept tight round the joint, not spread
+            // along the whole limb like a rubber hose.
+            animator.legL.softness = animator.legR.softness = 0.11f;
+            // On a limb that hangs down, 0 degrees is to the right and 270 is the front.
+            foreach (var (leg, outside, inside) in new[] { (animator.legL, 180f, 0f), (animator.legR, 0f, 180f) })
+                Strips(leg,
+                    (gear, 0.9f, 1f, 0f, 360f, 0.003f, 0f),                         // snow gaiter edge
+                    (gear, 0.78f, 0.97f, inside - 32f, inside + 32f, 0.004f, 0f),   // kick patch
+                    (pants, 0.16f, 0.36f, outside - 24f, outside + 24f, 0.005f, 0.006f),    // thigh pocket and its zip
+                    (gear, 0.345f, 0.356f, outside - 22f, outside + 22f, 0.011f, 0f));
+            // A knee guard rides on the front of each joint and turns with it.
+            Transform Knee(string name)
+            {
+                var knee = Group(name, body);
+                Make("Cap", knee, PrimitiveType.Sphere, pants, new Vector3(0f, 0f, 0.022f), new Vector3(0.128f, 0.15f, 0.115f));
+                Make("Patch", knee, PrimitiveType.Sphere, accent, new Vector3(0f, 0.004f, 0.066f), new Vector3(0.08f, 0.1f, 0.03f));
+                Merge(knee, name);
+                return knee;
+            }
+            animator.kneeL = Knee("Knee L");
+            animator.kneeR = Knee("Knee R");
+
+            animator.armL = Tube("Arm L", jacket, armProfile);
+            animator.armR = Tube("Arm R", jacket, armProfile);
+            animator.armL.softness = animator.armR.softness = 0.15f;
+            foreach (var (arm, outside) in new[] { (animator.armL, 180f), (animator.armR, 0f) })
+                Strips(arm,
+                    (accent, 0f, 0.22f, 0f, 360f, 0.003f, 0f),                      // the yoke's colour runs onto the sleeve
+                    (accent, 0.22f, 0.88f, outside - 6f, outside + 6f, 0.003f, 0f));     // piping down the outside
+            // The point of each shoulder: the yoke's colour, filling the corner between the
+            // square jacket and the sleeve.
+            animator.joints = new[]
+            {
+                Ball("Shoulder L", accent, 0.158f, 0.15f, 0.158f), Ball("Shoulder R", accent, 0.158f, 0.15f, 0.158f)
+            };
+
+            // A glove continues the forearm: the fingers point down its local -y, the gauntlet
+            // rises over the sleeve.
+            Transform Hand(string name, float thumbSide)
+            {
+                var hand = Group(name, body);
+                Piece("Gauntlet", hand, Revolve("Gauntlet", 14,
+                    R(0.015f, 0.043f, 0.037f), R(0.055f, 0.05f, 0.045f), R(0.085f, 0.055f, 0.05f),
+                    R(0.091f, 0.051f, 0.046f), R(0.084f, 0.045f, 0.04f), R(0.05f, 0.04f, 0.035f)), gear);
+                Piece("Cinch", hand, Loft("Cinch", Curve(20, Ring(0.066f, 0.0535f, 0.0485f, 12)), 6, _ => new Vector2(0.004f, 0.007f), Vector3.zero,
+                    Outward(Ring(0.066f, 1f, 1f, 12), 20)), accent);
+                var mitt = Curve(14, new Vector3(0f, 0.035f, 0f), new Vector3(0f, -0.02f, 0.004f), new Vector3(0f, -0.07f, 0.014f),
+                                 new Vector3(0f, -0.1f, 0.03f), new Vector3(0f, -0.112f, 0.047f));
+                Piece("Mitt", hand, Loft("Mitt", mitt, 14, t => new Vector2(Mathf.Lerp(0.043f, 0.049f, Mathf.Sin(t * 2f)) * Ends(t, 0.16f),
+                    Mathf.Lerp(0.03f, 0.026f, t) * Ends(t, 0.16f)), Vector3.right, squareness: 1.25f), accent);
+                var thumb = Curve(8, new Vector3(thumbSide * 0.025f, -0.005f, 0.012f), new Vector3(thumbSide * 0.045f, -0.035f, 0.025f),
+                                  new Vector3(thumbSide * 0.047f, -0.062f, 0.04f));
+                Piece("Thumb", hand, Loft("Thumb", thumb, 10, t => Vector2.one * (0.0165f * Ends(t, 0.3f)), Vector3.forward), accent);
+                Make("Palm", hand, PrimitiveType.Sphere, gear, new Vector3(0f, -0.055f, -0.013f), new Vector3(0.078f, 0.07f, 0.04f));
+                Merge(hand, name);
+                return hand;
+            }
+            animator.gloveL = Hand("Glove L", 1f);
+            animator.gloveR = Hand("Glove R", -1f);
+
+            // A high collar that hugs the jaw, with piping round its rolled top.
+            var neck = Group("Collar", body);
+            animator.neck = neck;
+            Piece("Collar", neck, Revolve("Collar", 18,
+                R(-0.095f, 0.1f, 0.092f), R(-0.05f, 0.088f, 0.083f), R(-0.005f, 0.076f, 0.072f), R(0.022f, 0.073f, 0.069f),
+                R(0.031f, 0.067f, 0.063f), R(0.025f, 0.06f, 0.056f), R(-0.03f, 0.057f, 0.053f)), jacket);
+            Piece("Piping", neck, Loft("Piping", Curve(26, Ring(0.029f, 0.071f, 0.067f, 16)), 6, _ => Vector2.one * 0.0045f, Vector3.zero,
+                Outward(Ring(0.029f, 1f, 1f, 16), 26), caps: false), accent);
+            Merge(neck, "Collar");
+
+            // A ski boot: a curved lower shell, a cuff leaning forward, sole, lugs and buckles.
+            // The boot's origin is a little below and ahead of the ankle; +z is the toe.
+            float[] shellTop = { -0.005f, 0.045f, 0.012f, -0.026f, -0.042f };
+            float[] shellWidth = { 0.056f, 0.07f, 0.071f, 0.066f, 0.05f };
+            const float heel = -0.135f, toe = 0.205f, sole = -0.07f;
+            float Along(float z) => (z - heel) / (toe - heel) * (shellTop.Length - 1);
+            Transform Boot(string name, float outside)
+            {
+                var boot = Group(name, body);
+                var line = new Vector3[18];
+                for (int i = 0; i < line.Length; i++)
+                {
+                    float z = Mathf.Lerp(heel, toe, i / (line.Length - 1f));
+                    line[i] = new Vector3(0f, (Spline(Along(z), shellTop) + sole) * 0.5f, z);
+                }
+                Piece("Shell", boot, Loft($"{name} Shell", line, 16, t =>
+                {
+                    float z = Mathf.Lerp(heel, toe, t);
+                    return new Vector2(Spline(Along(z), shellWidth), (Spline(Along(z), shellTop) - sole) * 0.5f) * Ends(t, 0.12f);
+                }, Vector3.right, squareness: 1.5f), boots);
+                Piece("Cuff", boot, Loft("Cuff", Curve(8, new Vector3(0f, -0.035f, -0.045f), new Vector3(0f, 0.155f, -0.012f)), 16,
+                    t => new Vector2(Mathf.Lerp(0.066f, 0.07f, t), Mathf.Lerp(0.076f, 0.079f, t)), Vector3.right, squareness: 1.3f), boots);
+                Piece("Sole", boot, Loft("Sole", Curve(10, new Vector3(0f, sole + 0.004f, heel - 0.006f), new Vector3(0f, sole + 0.004f, toe + 0.006f)), 12,
+                    t => new Vector2(0.071f * Mathf.Lerp(0.85f, 1f, Mathf.Sin(t * Mathf.PI)), 0.008f) * Ends(t, 0.05f), Vector3.right, squareness: 2.5f), gear);
+                Make("Heel Lug", boot, PrimitiveType.Cube, gear, new Vector3(0f, sole + 0.01f, heel - 0.012f), new Vector3(0.09f, 0.022f, 0.026f));
+                Make("Toe Lug", boot, PrimitiveType.Cube, gear, new Vector3(0f, sole + 0.012f, toe + 0.005f), new Vector3(0.085f, 0.018f, 0.024f));
+                foreach (float z in new[] { 0.035f, 0.11f })
+                {
+                    float top = Spline(Along(z), shellTop), slope = (Spline(Along(z + 0.01f), shellTop) - Spline(Along(z - 0.01f), shellTop)) / 0.02f;
+                    var tilt = Quaternion.Euler(-Mathf.Atan(slope) * Mathf.Rad2Deg, 0f, 0f);
+                    float width = Spline(Along(z), shellWidth);
+                    Make("Strap", boot, PrimitiveType.Cube, accent, new Vector3(0f, top + 0.001f, z), new Vector3(width * 2f + 0.006f, 0.01f, 0.02f))
+                        .localRotation = tilt;
+                    Make("Lever", boot, PrimitiveType.Cube, metal, new Vector3(outside * (width + 0.004f), top - 0.016f, z), new Vector3(0.012f, 0.03f, 0.034f))
+                        .localRotation = tilt;
+                }
+                Make("Power Strap", boot, PrimitiveType.Cube, accent, new Vector3(0f, 0.14f, 0.066f), new Vector3(0.12f, 0.03f, 0.012f));
+                Merge(boot, name);
+                return boot;
+            }
+            animator.bootL = Boot("Boot L", -1f);
+            animator.bootR = Boot("Boot R", 1f);
+
+            // ---------------------------------------------------------------- head
+
+            var head = Group("Head", body);
+            animator.head = head;
+            var helmetShell = Helmet();
+            Transform Face(string name, bool female, Material skinTone, Material hairColour, Material helmetColour, Material irisColour,
+                           Material lipColour, Material lensColour)
+            {
+                var face = Group(name, head);
+                Piece("Head", face, Sculpt("Head", 26, 32, d => HeadPoint(d, female)), skinTone);
+
+                // Eyes: whites, irises and pupils looking ahead, an upper lid and a lash line.
+                foreach (float s in new[] { -1f, 1f })
+                {
+                    var socket = new Vector3(s * 0.36f, 0.08f, 0.93f).normalized;
+                    var eye = HeadPoint(socket, female) - socket * 0.0105f;
+                    Make("Eye", face, PrimitiveType.Sphere, eyeWhite, eye, Vector3.one * 0.031f);
+                    Make("Iris", face, PrimitiveType.Sphere, irisColour, eye + new Vector3(0f, 0f, 0.0128f), new Vector3(0.0165f, 0.0165f, 0.007f));
+                    Make("Pupil", face, PrimitiveType.Sphere, gear, eye + new Vector3(0f, 0f, 0.0152f), new Vector3(0.0075f, 0.0075f, 0.003f));
+                    Make("Lid", face, PrimitiveType.Sphere, skinTone, eye + new Vector3(0f, 0.0122f, 0.0015f), new Vector3(0.035f, 0.02f, 0.032f));
+                    Make("Lashes", face, PrimitiveType.Sphere, gear, eye + new Vector3(s * 0.002f, 0.0035f, 0.0155f),
+                         new Vector3(female ? 0.035f : 0.03f, female ? 0.0042f : 0.0026f, 0.005f)).localRotation = Quaternion.Euler(0f, 0f, female ? -s * 6f : 0f);
+                    var browAt = new Vector3(s * 0.36f, 0.27f, 0.89f).normalized;
+                    Make("Brow", face, PrimitiveType.Sphere, hairColour, HeadPoint(browAt, female) + browAt * 0.002f,
+                         new Vector3(0.04f, female ? 0.0065f : 0.0095f, 0.012f)).localRotation = Quaternion.LookRotation(browAt) * Quaternion.Euler(0f, 0f, -s * (female ? 9f : 5f));
+                }
+
+                // The nose: a bridge running down to a rounded tip, and the wings of the nostrils.
+                var bridge = FaceAt(-0.002f, female);
+                var nose = Curve(12, bridge + new Vector3(0f, 0f, -0.006f), new Vector3(0f, -0.02f, bridge.z + 0.011f),
+                                 new Vector3(0f, -0.036f, bridge.z + (female ? 0.018f : 0.021f)), new Vector3(0f, -0.045f, bridge.z + 0.01f));
+                Piece("Nose", face, Loft("Nose", nose, 10, t => new Vector2(Mathf.Lerp(0.0055f, 0.0115f, t), Mathf.Lerp(0.006f, 0.011f, t)) * Ends(t, 0.2f),
+                    Vector3.forward), skinTone);
+                foreach (float s in new[] { -1f, 1f })
+                    Make("Nostril", face, PrimitiveType.Sphere, skinTone, new Vector3(s * 0.0105f, -0.04f, bridge.z + 0.006f), new Vector3(0.014f, 0.012f, 0.016f));
+
+                // Lips and the line between them.
+                var mouth = FaceAt(-0.076f, female);
+                Make("Upper Lip", face, PrimitiveType.Sphere, lipColour, mouth + new Vector3(0f, 0.0055f, -0.0015f),
+                     new Vector3(female ? 0.044f : 0.046f, female ? 0.011f : 0.008f, 0.014f));
+                Make("Lower Lip", face, PrimitiveType.Sphere, lipColour, mouth + new Vector3(0f, -0.0065f, -0.0025f),
+                     new Vector3(female ? 0.04f : 0.042f, female ? 0.013f : 0.01f, 0.015f));
+                Make("Mouth", face, PrimitiveType.Sphere, gear, mouth + new Vector3(0f, 0f, 0.002f), new Vector3(0.041f, 0.0022f, 0.008f));
+
+                // The helmet: shell, dark vent slots in the grooves, ear pads, a short peak and a chin strap.
+                Piece("Shell", face, helmetShell, helmetColour);
+                foreach (float x in Vents)
+                    foreach (var (front, back) in new[] { (0.55f, 0.12f), (-0.2f, -0.62f) })
+                    {
+                        var slot = new Vector3[6];
+                        var outward = new Vector3[6];
+                        for (int i = 0; i < slot.Length; i++)
+                        {
+                            var d = new Vector3(x, 0.82f, Mathf.Lerp(front, back, i / 5f)).normalized;
+                            slot[i] = HelmetPoint(d) + HelmetNormal(d) * 0.0008f;
+                            outward[i] = HelmetNormal(d);
+                        }
+                        Piece("Vent", face, Loft("Vent", slot, 8, t => new Vector2(0.0018f, 0.0065f * Ends(t, 0.25f)), Vector3.zero, outward), gear);
+                    }
+                foreach (float s in new[] { -1f, 1f })
+                    Make("Ear Pad", face, PrimitiveType.Sphere, gear, new Vector3(s * 0.104f, -0.034f, -0.012f), new Vector3(0.034f, 0.072f, 0.068f));
+                var peak = new Vector3[16];
+                var peakOut = new Vector3[16];
+                for (int i = 0; i < peak.Length; i++)
+                {
+                    var flat = Dir(Mathf.Lerp(-50f, 50f, i / 15f), 0f);
+                    var d = flat * Mathf.Sqrt(1f - 0.0289f) + Vector3.up * 0.17f;
+                    peak[i] = HelmetPoint(d) + flat * 0.008f + Vector3.down * 0.002f;
+                    peakOut[i] = flat;
+                }
+                Piece("Peak", face, Loft("Peak", peak, 8, t => new Vector2(0.014f, 0.0035f) * Ends(t, 0.2f), Vector3.zero, peakOut), helmetColour);
+                var strap = new List<Vector3>();
+                var strapOut = new List<Vector3>();
+                foreach (var d in Curve(22, new Vector3(-1f, -0.15f, 0f), new Vector3(-0.9f, -0.5f, 0.15f), new Vector3(-0.55f, -0.82f, 0.45f),
+                                        new Vector3(0f, -0.88f, 0.55f), new Vector3(0.55f, -0.82f, 0.45f), new Vector3(0.9f, -0.5f, 0.15f), new Vector3(1f, -0.15f, 0f)))
+                {
+                    strap.Add(HeadPoint(d, female) + d.normalized * 0.004f);
+                    strapOut.Add(d.normalized);
+                }
+                Piece("Chin Strap", face, Loft("Chin Strap", strap, 6, t => new Vector2(0.0022f, 0.0062f), Vector3.zero, strapOut, 2f), gear);
+                Make("Strap Buckle", face, PrimitiveType.Cube, metal, strap[6] + strapOut[6] * 0.002f, new Vector3(0.012f, 0.016f, 0.008f))
+                    .localRotation = Quaternion.LookRotation(strapOut[6]);
+
+                // Goggles pushed up onto the front of the helmet: a frame, a curved mirrored lens,
+                // and the strap round the back in the trim colour.
+                Vector3[] Arc(float from, float to, int count, float height, float off, out Vector3[] normals)
+                {
+                    var points = new Vector3[count];
+                    normals = new Vector3[count];
+                    for (int i = 0; i < count; i++)
+                    {
+                        var d = Dir(Mathf.Lerp(from, to, i / (count - 1f)), height);
+                        normals[i] = HelmetNormal(d);
+                        points[i] = HelmetPoint(d) + normals[i] * off;
+                    }
+                    return points;
+                }
+                Piece("Goggle Frame", face, Loft("Goggle Frame", Arc(-66f, 66f, 26, 0.45f, 0.01f, out var frameOut), 12,
+                    t => new Vector2(0.0095f, 0.027f * Ends(t, 0.07f)), Vector3.zero, frameOut, 1.8f), gear);
+                Piece("Goggle Lens", face, Loft("Goggle Lens", Arc(-60f, 60f, 24, 0.45f, 0.0165f, out var lensOut), 12,
+                    t => new Vector2(0.006f, 0.021f * Ends(t, 0.06f)), Vector3.zero, lensOut, 1.6f), lensColour);
+                Piece("Goggle Strap", face, Loft("Goggle Strap", Arc(60f, 300f, 30, 0.45f, 0.004f, out var strapAround), 6,
+                    t => new Vector2(0.003f, 0.016f), Vector3.zero, strapAround, 2f), accent);
+
+                // Hair that shows below the helmet.
+                if (!female)
+                {
+                    // Short at the nape, with sideburns.
+                    Piece("Nape", face, Grid("Nape", 8, 14, (u, v) =>
+                    {
+                        var d = Dir(Mathf.Lerp(245f, 115f, u), Mathf.Lerp(-0.52f, 0.2f, v));
+                        return HeadPoint(d, false) + d * 0.004f;
+                    }, false), hairColour);
+                    foreach (float s in new[] { -1f, 1f })
+                    {
+                        var d = Dir(s * 72f, 0.02f);
+                        Make("Sideburn", face, PrimitiveType.Sphere, hairColour, HeadPoint(d, false) + d * 0.001f, new Vector3(0.012f, 0.04f, 0.02f))
+                            .localRotation = Quaternion.LookRotation(d);
+                    }
+                }
+                else
+                {
+                    // A fringe under the peak, locks framing the face and a ponytail with a band.
+                    Piece("Fringe", face, Grid("Fringe", 6, 24, (u, v) =>
+                    {
+                        float low = 0.355f + 0.05f * Mathf.Abs(Mathf.Sin(u * Mathf.PI * 4.5f));
+                        var d = Dir(Mathf.Lerp(44f, -44f, u), Mathf.Lerp(low, 0.6f, v));
+                        return HeadPoint(d, true) + d * 0.005f;
+                    }, false), hairColour);
+                    foreach (float s in new[] { -1f, 1f })
+                    {
+                        var points = new List<Vector3>();
+                        foreach (var d in new[] { Dir(s * 50f, 0.32f), Dir(s * 62f, 0.05f), Dir(s * 66f, -0.3f), Dir(s * 62f, -0.55f) })
+                            points.Add(HeadPoint(d, true) + d * 0.009f);
+                        Piece("Lock", face, Loft("Lock", Curve(12, points.ToArray()), 8,
+                            t => new Vector2(Mathf.Lerp(0.009f, 0.006f, t), Mathf.Lerp(0.014f, 0.008f, t)) * Ends(t, 0.12f),
+                            new Vector3(s, 0f, 0f)), hairColour);
+                    }
+                    var tail = Curve(16, new Vector3(0f, 0.002f, -0.115f), new Vector3(0f, -0.025f, -0.15f), new Vector3(0f, -0.08f, -0.18f),
+                                     new Vector3(0f, -0.16f, -0.192f), new Vector3(0f, -0.235f, -0.17f));
+                    Piece("Ponytail", face, Loft("Ponytail", tail, 12, t =>
+                    {
+                        float r = t < 0.15f ? Mathf.Lerp(0.024f, 0.02f, t / 0.15f) : Mathf.Lerp(0.03f, 0.008f, Mathf.Pow((t - 0.15f) / 0.85f, 1.4f));
+                        return new Vector2(r * 1.15f, r) * Ends(t, 0.06f);
+                    }, Vector3.right), hairColour);
+                    Make("Hair Band", face, PrimitiveType.Sphere, accent, tail[3], new Vector3(0.05f, 0.03f, 0.045f));
+                }
+                Merge(face, name);
+                return face;
+            }
+            var faceMale = Face("Erkek", false, skin, hair, helmet, iris, lips, lens);
+            var faceFemale = Face("Kadın", true, skinF, hairF, helmetF, irisF, lipsF, lensF);
+            faceFemale.gameObject.SetActive(false);
+            Object.DestroyImmediate(helmetShell);
+
+            // ---------------------------------------------------------------- backpack
+
+            // Against the back, turned with the torso. Its back face stays clear of skis carried
+            // against it.
+            var pack = Group("Backpack", body);
+            animator.backpack = pack;
+            Piece("Bag", pack, Loft("Bag", Curve(14, new Vector3(0f, -0.165f, -0.004f), new Vector3(0f, 0.175f, -0.004f)), 16,
+                t => new Vector2(Mathf.Lerp(0.118f, 0.104f, t), Mathf.Lerp(0.058f, 0.048f, t)) * Ends(t, 0.16f),
+                Vector3.right, squareness: 1.7f), accent);
+            Piece("Pocket", pack, Loft("Pack Pocket", Curve(10, new Vector3(0f, -0.15f, -0.05f), new Vector3(0f, 0.02f, -0.052f)), 14,
+                t => new Vector2(0.085f, 0.02f) * Ends(t, 0.2f), Vector3.right, squareness: 1.8f), gear);
+            Make("Pocket Zip", pack, PrimitiveType.Cube, metal, new Vector3(0.03f, 0.008f, -0.07f), new Vector3(0.012f, 0.022f, 0.004f));
+            Piece("Handle", pack, Loft("Handle", Curve(10, new Vector3(-0.035f, 0.16f, 0.005f), new Vector3(0f, 0.2f, 0.005f), new Vector3(0.035f, 0.16f, 0.005f)), 6,
+                _ => new Vector2(0.004f, 0.01f), Vector3.forward, squareness: 2f, caps: true), gear);
+            foreach (float y in new[] { -0.08f, 0.07f })
+                Make("Compression Strap", pack, PrimitiveType.Cube, gear, new Vector3(0f, y, -0.05f), new Vector3(0.24f, 0.016f, 0.08f));
+            foreach (float s in new[] { -1f, 1f })
+            {
+                // Over the top of the shoulder and down the chest.
+                var path = Curve(18, new Vector3(s * 0.1f, 0.14f, 0.03f), new Vector3(s * 0.1f, 0.21f, 0.095f), new Vector3(s * 0.1f, 0.24f, 0.175f),
+                                 new Vector3(s * 0.1f, 0.215f, 0.255f), new Vector3(s * 0.1f, 0.15f, 0.292f), new Vector3(s * 0.098f, 0.05f, 0.3f),
+                                 new Vector3(s * 0.095f, -0.08f, 0.292f));
+                Piece("Shoulder Strap", pack, Loft("Shoulder Strap", path, 8, t => new Vector2(0.021f, 0.006f), Vector3.right, squareness: 2f), gear);
+            }
+            Make("Chest Strap", pack, PrimitiveType.Cube, gear, new Vector3(0f, 0.06f, 0.305f), new Vector3(0.19f, 0.014f, 0.006f));
+            Make("Chest Buckle", pack, PrimitiveType.Cube, accent, new Vector3(0f, 0.06f, 0.309f), new Vector3(0.03f, 0.022f, 0.008f));
+            Merge(pack, "Backpack");
+
+            // Things to hold: beer, a hot drink, food and a cigarette.
+            var amber = material("Beer", new Color(0.85f, 0.52f, 0.06f), 0.8f);
+            var foam = material("Foam", new Color(0.97f, 0.95f, 0.88f), 0.2f);
+            var cup = material("Cup", new Color(0.66f, 0.1f, 0.08f), 0.4f);
+            var bun = material("Bun", new Color(0.75f, 0.5f, 0.22f), 0.15f);
+            var meat = material("Sausage", new Color(0.55f, 0.2f, 0.1f), 0.4f);
+            var paper = material("Paper", new Color(0.95f, 0.94f, 0.9f), 0.1f);
+            var ember = material("Ember", new Color(1f, 0.35f, 0.04f), 0.2f);
+            ember.EnableKeyword("_EMISSION");
+            ember.SetColor("_EmissionColor", new Color(2.2f, 0.6f, 0.05f));
+            Transform Held(string name)
+            {
+                var group = Group(name, body);
+                group.gameObject.SetActive(false);
+                return group;
+            }
+            var beer = Held("Beer");
+            Make("Glass", beer, PrimitiveType.Cylinder, amber, Vector3.zero, new Vector3(0.08f, 0.075f, 0.08f));
+            Make("Foam", beer, PrimitiveType.Cylinder, foam, new Vector3(0f, 0.085f, 0f), new Vector3(0.083f, 0.014f, 0.083f));
+            var hot = Held("Hot Drink");
+            Make("Cup", hot, PrimitiveType.Cylinder, cup, Vector3.zero, new Vector3(0.085f, 0.055f, 0.085f));
+            Make("Top", hot, PrimitiveType.Cylinder, boots, new Vector3(0f, 0.058f, 0f), new Vector3(0.072f, 0.004f, 0.072f));
+            var food = Held("Food");
+            Make("Bun", food, PrimitiveType.Capsule, bun, Vector3.zero, new Vector3(0.075f, 0.09f, 0.065f)).localRotation = Quaternion.Euler(0f, 0f, 90f);
+            Make("Filling", food, PrimitiveType.Capsule, meat, new Vector3(0f, 0.03f, 0f), new Vector3(0.04f, 0.11f, 0.04f)).localRotation = Quaternion.Euler(0f, 0f, 90f);
+            var cigarette = Held("Cigarette");
+            Make("Stick", cigarette, PrimitiveType.Cylinder, paper, new Vector3(0f, 0f, 0.03f), new Vector3(0.016f, 0.05f, 0.016f)).localRotation = Quaternion.Euler(90f, 0f, 0f);
+            Make("Tip", cigarette, PrimitiveType.Sphere, ember, new Vector3(0f, 0f, 0.083f), Vector3.one * 0.018f);
+            animator.props = new[] { beer, hot, food, cigarette };
+
+            // ---------------------------------------------------------------- poles, skis, board
+
+            // A pole is stretched like a 2-unit cylinder of radius 0.5 from the hand (-y) to the
+            // tip (+y), 0.025 m across, so its shape is drawn in those units: a grip above the
+            // hand, the shaft, a basket and a steel tip. Its colours come from a strip of texture.
+            const float poleTop = -1.14f, poleBottom = 1.05f;
+            var poleMesh = Revolve("Pole", 10,
+                R(poleTop, 0.5f, 0.5f), R(-1.13f, 0.82f, 0.82f), R(-1.1f, 0.94f, 0.94f), R(-1.05f, 0.9f, 0.9f), R(-1f, 0.84f, 0.84f),
+                R(-0.95f, 0.9f, 0.9f), R(-0.9f, 0.84f, 0.84f), R(-0.84f, 0.9f, 0.9f), R(-0.79f, 1f, 1f), R(-0.775f, 0.62f, 0.62f),
+                R(-0.76f, 0.5f, 0.5f), R(0.82f, 0.46f, 0.46f), R(0.845f, 0.46f, 0.46f), R(0.85f, 1.9f, 1.9f), R(0.875f, 1.9f, 1.9f),
+                R(0.88f, 0.42f, 0.42f), R(0.96f, 0.34f, 0.34f), R(1f, 0.2f, 0.2f), R(poleBottom, 0.04f, 0.04f));
+            var poleVertices = poleMesh.vertices;
+            var poleUv = new Vector2[poleVertices.Length];
+            for (int i = 0; i < poleVertices.Length; i++) poleUv[i] = new Vector2(0.5f, Mathf.InverseLerp(poleTop, poleBottom, poleVertices[i].y));
+            poleMesh.uv = poleUv;
+            Save(folder, poleMesh);
+            var pole = material("Pole", Color.white, 0.6f);
+            pole.SetFloat("_Metallic", 0.45f);
+            pole.SetTexture("_BaseMap", Paint(folder, "Pole Colours", 4, 128, (x, y, u, v) =>
+            {
+                float at = Mathf.Lerp(poleTop, poleBottom, v);
+                if (at < -0.77f) return new Color(0.07f, 0.07f, 0.08f);                       // rubber grip
+                if (at < -0.62f) return new Color(0.85f, 0.12f, 0.08f);                       // a band of colour
+                if (at > 0.835f && at < 0.885f) return new Color(0.06f, 0.06f, 0.07f);         // basket
+                if (at > 0.9f) return new Color(0.4f, 0.41f, 0.43f);                          // tip
+                return new Color(0.78f, 0.8f, 0.83f);                                         // aluminium
+            }, false));
+            EditorUtility.SetDirty(pole);
+            for (int i = 0; i < 2; i++)
+            {
+                var stick = Make(i == 0 ? "Pole L" : "Pole R", body, PrimitiveType.Cylinder, pole, Vector3.zero, Vector3.one);
+                stick.GetComponent<MeshFilter>().sharedMesh = poleMesh;
+                if (i == 0) animator.poleL = stick;
+                else animator.poleR = stick;
+            }
+
+            SkiShape Ski(string name, Material m)
+            {
+                var ski = new GameObject(name);
+                ski.transform.SetParent(body, false);
+                var shape = ski.AddComponent<SkiShape>();
+                ski.GetComponent<MeshRenderer>().sharedMaterial = m;
+                return shape;
+            }
+            var skiTop = material("SkiTop", Color.white, 0.7f);
+            skiTop.SetTexture("_BaseMap", SkiPrint(folder, "Ski Print", new Color(0.86f, 0.13f, 0.08f), new Color(0.07f, 0.07f, 0.09f), new Color(0.96f, 0.95f, 0.92f), false));
+            EditorUtility.SetDirty(skiTop);
+            var boardTop = material("BoardTop", Color.white, 0.7f);
+            boardTop.SetTexture("_BaseMap", SkiPrint(folder, "Board Print", new Color(0.96f, 0.73f, 0.06f), new Color(0.07f, 0.07f, 0.09f), new Color(0.97f, 0.96f, 0.93f), true));
+            EditorUtility.SetDirty(boardTop);
+            animator.skiL = Ski("Ski L", skiTop);
+            animator.skiR = Ski("Ski R", skiTop);
+            animator.board = Ski("Snowboard", boardTop);
+            animator.board.halfLength = 0.76f;
+            animator.board.waistHalfWidth = 0.125f;
+            animator.board.endHalfWidth = 0.15f;
+            animator.board.mountOffset = 0f;
+            animator.board.tipRise = animator.board.tailRise = 0.09f;
+            animator.board.bindings = false;
+
+            var look = rider.AddComponent<RiderLook>();
+            look.torso = animator.torso;
+            look.pelvis = animator.pelvis;
+            look.jacketParts = jacketParts.ToArray();
+            look.pantsParts = pantsParts.ToArray();
+            look.accentParts = accentParts.ToArray();
+            look.outfits = new[]
+            {
+                new RiderLook.Outfit { name = "Erkek", jacket = jacket, pants = pants, accent = accent, torso = torsoMaleProfile, hair = faceMale.gameObject },
+                new RiderLook.Outfit
+                {
+                    name = "Kadın", jacket = jacketF, pants = pantsF, accent = accentF, torso = torsoFemaleProfile,
+                    pelvisScale = new Vector3(0.36f, 0.23f, 0.26f), hair = faceFemale.gameObject
+                }
+            };
+        }
+
+        /// <summary>count points round a level ring at a height.</summary>
+        static Vector3[] Ring(float y, float width, float depth, int count)
+        {
+            var points = new Vector3[count + 1];
+            for (int i = 0; i <= count; i++)
+            {
+                float a = i * Mathf.PI * 2f / count;
+                points[i] = new Vector3(Mathf.Cos(a) * width, y, Mathf.Sin(a) * depth);
+            }
+            return points;
+        }
+
+        /// <summary>Directions straight out from the up axis through a ring, resampled to count.</summary>
+        static Vector3[] Outward(Vector3[] ring, int count)
+        {
+            var points = Curve(count, ring);
+            for (int i = 0; i < points.Length; i++) points[i] = new Vector3(points[i].x, 0f, points[i].z).normalized;
+            return points;
+        }
+    }
+}

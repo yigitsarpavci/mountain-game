@@ -1,0 +1,115 @@
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace Mountain
+{
+    /// <summary>
+    /// Reads the keyboard in Update. One-shot presses are latched until the physics
+    /// step consumes them, so a press between two FixedUpdates is never lost.
+    /// </summary>
+    public class KeyboardInputReader : MonoBehaviour
+    {
+        /// <summary>Set by tests and tools to drive the rider without a keyboard.</summary>
+        [System.NonSerialized] public RiderInput? Override;
+
+        bool jump, toggle, board, atv, car, sled, carry, reset, sledge, horse, wing;
+        int station;
+
+        void Update()
+        {
+            var pad = Gamepad.current;
+            if (pad != null)
+            {
+                jump |= pad.buttonSouth.wasPressedThisFrame;            // A / Cross
+                toggle |= pad.buttonWest.wasPressedThisFrame;           // X / Square: skis
+                board |= pad.buttonNorth.wasPressedThisFrame;           // Y / Triangle: board
+                reset |= pad.selectButton.wasPressedThisFrame;
+                carry |= pad.dpad.down.wasPressedThisFrame;
+                atv |= pad.dpad.left.wasPressedThisFrame;
+                sled |= pad.dpad.right.wasPressedThisFrame;
+                car |= pad.dpad.up.wasPressedThisFrame;
+            }
+
+            var kb = Keyboard.current;
+            if (kb == null) return;
+            jump |= kb.spaceKey.wasPressedThisFrame;
+            toggle |= kb.eKey.wasPressedThisFrame;
+            board |= kb.bKey.wasPressedThisFrame;
+            atv |= kb.vKey.wasPressedThisFrame;
+            car |= kb.xKey.wasPressedThisFrame;
+            sled |= kb.yKey.wasPressedThisFrame;
+            sledge |= kb.lKey.wasPressedThisFrame;
+            horse |= kb.pKey.wasPressedThisFrame;
+            wing |= kb.oKey.wasPressedThisFrame;
+            carry |= kb.nKey.wasPressedThisFrame;
+            reset |= kb.rKey.wasPressedThisFrame;
+            var digits = new[] { kb.digit1Key, kb.digit2Key, kb.digit3Key, kb.digit4Key, kb.digit5Key,
+                                 kb.digit6Key, kb.digit7Key, kb.digit8Key, kb.digit9Key };
+            for (int i = 0; i < digits.Length; i++)
+                if (digits[i].wasPressedThisFrame) station = i + 1;
+        }
+
+        public RiderInput Consume()
+        {
+            if (Override.HasValue)
+            {
+                var forced = Override.Value;
+                var once = forced;
+                once.JumpPressed = once.ToggleSkiPressed = once.ResetPressed = false;
+                once.ToggleSnowboardPressed = once.ToggleAtvPressed = once.ToggleCarPressed = once.ToggleCarryPressed = once.ToggleSnowmobilePressed = false;
+                once.ToggleSledPressed = once.ToggleHorsePressed = once.ToggleWingPressed = false;
+                once.StationPressed = 0;
+                Override = once;
+                return forced;
+            }
+
+            // While a window is open the keys belong to it, not to the rider.
+            if (InteractionSystem.MenuOpen || MapView.IsOpen)
+            {
+                jump = toggle = board = atv = car = sled = carry = reset = sledge = horse = wing = false;
+                station = 0;
+                return default;
+            }
+
+            var input = new RiderInput
+            {
+                JumpPressed = jump, ToggleSkiPressed = toggle, ResetPressed = reset, StationPressed = station,
+                ToggleSnowboardPressed = board, ToggleAtvPressed = atv, ToggleCarPressed = car, ToggleCarryPressed = carry, ToggleSnowmobilePressed = sled,
+                ToggleSledPressed = sledge, ToggleHorsePressed = horse, ToggleWingPressed = wing
+            };
+            jump = toggle = board = atv = car = sled = carry = reset = sledge = horse = wing = false;
+            station = 0;
+
+            var kb = Keyboard.current;
+            var pad = Gamepad.current;
+            if (kb == null) return WithPad(input, pad);
+            input.Steer = Axis(kb.aKey.isPressed || kb.leftArrowKey.isPressed,
+                               kb.dKey.isPressed || kb.rightArrowKey.isPressed);
+            input.Throttle = Axis(kb.sKey.isPressed || kb.downArrowKey.isPressed,
+                                  kb.wKey.isPressed || kb.upArrowKey.isPressed);
+            input.Sprint = kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed;
+            input.Grab = kb.qKey.isPressed;
+            return WithPad(input, pad);
+        }
+
+        /// <summary>
+        /// Left stick steers and pushes; triggers are throttle and brake for vehicles and
+        /// skiers alike; the left shoulder runs or flips, the right one grabs.
+        /// </summary>
+        static RiderInput WithPad(RiderInput input, Gamepad pad)
+        {
+            if (pad == null) return input;
+            var stick = pad.leftStick.ReadValue();
+            float pedals = pad.rightTrigger.ReadValue() - pad.leftTrigger.ReadValue();
+            float forward = Mathf.Abs(pedals) > 0.25f ? pedals : stick.y;
+            // Whichever is pushed further wins, so a drifting stick can't overrule the keys.
+            if (Mathf.Abs(stick.x) > 0.18f && Mathf.Abs(stick.x) > Mathf.Abs(input.Steer)) input.Steer = stick.x;
+            if (Mathf.Abs(forward) > 0.25f && Mathf.Abs(forward) > Mathf.Abs(input.Throttle)) input.Throttle = forward;
+            input.Sprint |= pad.leftShoulder.isPressed;
+            input.Grab |= pad.rightShoulder.isPressed;
+            return input;
+        }
+
+        static float Axis(bool negative, bool positive) => (positive ? 1f : 0f) - (negative ? 1f : 0f);
+    }
+}

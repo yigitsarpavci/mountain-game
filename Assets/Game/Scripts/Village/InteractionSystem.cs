@@ -1,0 +1,204 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace Mountain
+{
+    /// <summary>
+    /// Doing things in the village: sitting down, ordering, eating and drinking, the
+    /// wardrobe and the casino. Also the emote keys, which work anywhere on foot.
+    /// </summary>
+    [DefaultExecutionOrder(-4)]
+    public class InteractionSystem : MonoBehaviour
+    {
+        public enum Screen_ { None, Cafe, Food, Bar, Casino, Shop }
+
+        public RiderMotor rider;
+        public HeliSki heli;
+
+        public static bool MenuOpen { get; private set; }
+
+        public Screen_ Open { get; private set; }
+        public Interactable Nearby { get; private set; }
+        public string Prompt { get; private set; } = "";
+        public string Message { get; private set; } = "";
+        public float MessageAt { get; private set; } = -100f;
+
+        Interactable[] places;
+        CasinoFloor casino;
+        bool inCasino;
+        int lastScore;
+
+        /// <summary>The cashier's window being used, if any.</summary>
+        public CashierStation Counter { get; private set; }
+
+        void Start()
+        {
+            places = FindObjectsByType<Interactable>(FindObjectsInactive.Exclude);
+            casino = FindAnyObjectByType<CasinoFloor>();
+            Wallet.CashOut();           // chips never leave the casino
+        }
+
+        void OnDisable()
+        {
+            MenuOpen = false;
+            CasinoStation.Active = null;
+            CashierStation.Watching = null;
+        }
+
+        /// <summary>Chips are for the casino only: leaving with some, they are cashed out.</summary>
+        void WatchTheDoor()
+        {
+            if (!casino || !casino.room) return;
+            bool inside = casino.room.Contains(rider.transform.position, 0.3f);
+            if (inCasino && !inside && Wallet.Chips > 0) Say($"Çıkarken fişlerin bozduruldu: +{Wallet.CashOut():N0}");
+            inCasino = inside;
+        }
+
+        public void Say(string text)
+        {
+            Message = text;
+            MessageAt = Time.time;
+        }
+
+        public void Show(Screen_ screen)
+        {
+            Open = screen;
+            MenuOpen = screen != Screen_.None;
+            if (screen != Screen_.Casino) Counter = CashierStation.Watching = null;
+            if (screen == Screen_.Casino && Wallet.TopUpIfBroke()) Say($"Kasadan hediye: {Wallet.Gift} kar parası");
+        }
+
+        void Update()
+        {
+            EarnFromTricks();
+            WatchTheDoor();
+            // Standing up from a table leaves the game.
+            if (CasinoStation.Active && !rider.Sitting)
+            {
+                CasinoStation.Active = null;
+                if (Open == Screen_.Casino) Show(Screen_.None);
+            }
+            var keys = Keyboard.current;
+            var pad = Gamepad.current;
+            bool use = (keys != null && keys.fKey.wasPressedThisFrame) || (pad != null && pad.buttonEast.wasPressedThisFrame);
+            bool close = (keys != null && keys.escapeKey.wasPressedThisFrame) || (pad != null && pad.startButton.wasPressedThisFrame);
+
+            EmoteKeys(keys);
+
+            if (heli && heli.Flying)
+            {
+                Prompt = heli.Prompt;
+                return;
+            }
+
+            if (Open != Screen_.None)
+            {
+                Prompt = "";
+                bool walkedOff = Counter && (rider.transform.position - Counter.yours.position).sqrMagnitude > 9f;
+                if (use || close || walkedOff || MapView.IsOpen) Show(Screen_.None);
+                return;
+            }
+
+            if (rider.Sitting)
+            {
+                var seat = Nearby;
+                Prompt = CasinoStation.Active ? "F: oyun paneli  •  Boşluk: kalk"
+                       : seat && seat.kind == PlaceKind.CafeSeat ? "F: sipariş ver  •  Boşluk: kalk" : "F veya Boşluk: kalk";
+                if (use)
+                {
+                    if (CasinoStation.Active) Show(Screen_.Casino);
+                    else if (seat && seat.kind == PlaceKind.CafeSeat) Show(Screen_.Cafe);
+                    else rider.StandUp();
+                }
+                return;
+            }
+
+            Nearby = FindNearby();
+            Prompt = "";
+            if (!Nearby) return;
+            Prompt = Nearby.kind switch
+            {
+                PlaceKind.Seat or PlaceKind.CafeSeat => $"F: {Nearby.title} (otur)",
+                PlaceKind.FoodStand => $"F: {Nearby.title} (ayaküstü bir şeyler al)",
+                PlaceKind.Bar => $"F: {Nearby.title} (bir şey iç)",
+                PlaceKind.CasinoSeat => $"F: {Nearby.title} (otur ve oyna)",
+                PlaceKind.Cashier => "F: Kasa (fiş al / bozdur)",
+                PlaceKind.Heli => "F: helikoptere bin (heli-ski: pist dışı zirveye)",
+                _ => $"F: {Nearby.title} (kıyafetlere bak)"
+            };
+            if (use) Use(Nearby);
+        }
+
+        /// <summary>The closest thing to do within reach, on foot.</summary>
+        public Interactable FindNearby()
+        {
+            if (places == null || rider.Kind != MoveKind.Walk || rider.Crashed || rider.Carried) return null;
+            Interactable best = null;
+            float nearest = float.MaxValue;
+            foreach (var place in places)
+            {
+                float d = (place.transform.position - rider.transform.position).sqrMagnitude;
+                if (d < place.reach * place.reach && d < nearest)
+                {
+                    nearest = d;
+                    best = place;
+                }
+            }
+            return best;
+        }
+
+        public void Use(Interactable place)
+        {
+            Nearby = place;
+            if (place.kind == PlaceKind.CasinoSeat)
+            {
+                rider.SitDown(place.transform.position, place.transform.eulerAngles.y);
+                CasinoStation.Active = place.station;
+                Show(Screen_.Casino);
+            }
+            else if (place.kind == PlaceKind.Cashier)
+            {
+                Counter = CashierStation.Watching = place.cashier;
+                Show(Screen_.Casino);
+            }
+            else if (place.IsSeat) rider.SitDown(place.transform.position, place.transform.eulerAngles.y);
+            else if (place.kind == PlaceKind.Heli) { if (heli) heli.Board(); }
+            else Show(place.kind switch
+            {
+                PlaceKind.FoodStand => Screen_.Food, PlaceKind.Bar => Screen_.Bar,
+                _ => Screen_.Shop
+            });
+        }
+
+        /// <summary>Pays and starts holding what was bought. False if there isn't enough money.</summary>
+        public bool Buy(string what, int price, Emote emote)
+        {
+            if (!Wallet.Spend(price))
+            {
+                Say("Yeterli kar paran yok. Biraz numara yapıp kazanabilirsin.");
+                return false;
+            }
+            rider.StartEmote(emote);
+            Say($"{what} alındı  (-{price})");
+            return true;
+        }
+
+        void EmoteKeys(Keyboard keys)
+        {
+            if (keys == null || Open != Screen_.None || MapView.IsOpen) return;
+            Emote? wanted = keys.jKey.wasPressedThisFrame ? Emote.Beer
+                          : keys.uKey.wasPressedThisFrame ? Emote.Cigarette : null;
+            if (wanted == null) return;
+            if (rider.Emote == wanted) rider.StopEmote();
+            else if (!rider.StartEmote(wanted.Value)) Say("Bunun için yürüyor ya da oturuyor olmalısın.");
+        }
+
+        /// <summary>Tricks pay: a tenth of their points in play money.</summary>
+        void EarnFromTricks()
+        {
+            if (rider.Score > lastScore) Wallet.Earn((rider.Score - lastScore) / 10);
+            lastScore = rider.Score;
+        }
+    }
+}

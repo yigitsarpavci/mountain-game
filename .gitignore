@@ -1,0 +1,32 @@
+# Unity caches and local settings
+/Library/
+/Temp/
+/Obj/
+/Logs/
+/UserSettings/
+/Build/
+/Builds/
+/Data/
+/MemoryCaptures/
+*.csproj
+*.sln
+*.slnx
+.vscode/
+.idea/
+.DS_Store
+
+# Built from code by "Mountain > Build ..." in the Editor; large and reproducible
+/Assets/Game/Generated/
+/Assets/Game/Generated.meta
+/Assets/Game/*.unity
+/Assets/Game/*.unity.meta
+
+# Leftovers of Unity's project template
+/Assets/TutorialInfo/
+/Assets/TutorialInfo.meta
+/Assets/Readme.asset
+/Assets/Readme.asset.meta
+
+# Local hand-off notes, not for publishing
+/DEVIR-ANTIGRAVITY.md
+/devir/

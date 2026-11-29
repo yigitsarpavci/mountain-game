@@ -1,0 +1,6 @@
+{
+    "name": "Mountain.Editor",
+    "rootNamespace": "Mountain.EditorTools",
+    "references": ["Mountain.Runtime", "Unity.RenderPipelines.Universal.Runtime", "Unity.RenderPipelines.Core.Runtime"],
+    "includePlatforms": ["Editor"]
+}

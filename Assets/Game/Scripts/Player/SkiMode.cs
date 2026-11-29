@@ -1,0 +1,148 @@
+using UnityEngine;
+
+namespace Mountain
+{
+    public class SkiMode : ILocomotionMode
+    {
+        readonly SkiSettings s;
+
+        public MoveKind Kind { get; }
+        public string DisplayName { get; }
+
+        /// <summary>Skis and snowboard share the snow physics; only their tuning differs.</summary>
+        public SkiMode(SkiSettings settings, MoveKind kind, string name)
+        {
+            s = settings;
+            Kind = kind;
+            DisplayName = name;
+        }
+
+        public void Tick(RiderMotor motor, RiderInput input, float dt)
+        {
+            if (motor.Grounded) TickSnow(motor, input, dt);
+            else TickAir(motor, input, dt);
+        }
+
+        void TickSnow(RiderMotor motor, RiderInput input, float dt)
+        {
+            var body = motor.Body;
+            var normal = motor.GroundNormal;
+            var velocity = body.linearVelocity;
+            var alongGround = Vector3.ProjectOnPlane(velocity, normal);
+            float speed = alongGround.magnitude;
+
+            motor.Braking = input.Throttle < 0f;
+            // What W can do depends on the slope the skis point up.
+            float rise = Uphill.Angle(motor.ForwardOn(normal));
+            float power = Uphill.SkatePower(rise);
+            float climbPace = Kind == MoveKind.Ski ? Uphill.HerringboneSpeed(rise) : 0f;
+            bool herringbone = input.Throttle > 0f && climbPace > 0f && speed < climbPace + 0.7f;
+            motor.Herringbone = herringbone;
+            motor.FlipRate = 0f;
+            motor.Pushing = input.Throttle > 0f && !herringbone && power > 0f && speed < s.pushMaxSpeed * Mathf.Lerp(0.35f, 1f, power);
+            // The skis take a moment to come round and bite, and to release again. Which way
+            // they swing follows the steering, or else the turn already being made.
+            if (motor.BrakeAmount < 0.15f)
+            {
+                if (Mathf.Abs(input.Steer) > 0.1f) motor.BrakeSide = Mathf.Sign(input.Steer);
+                else if (Mathf.Abs(motor.Edge) > 0.15f) motor.BrakeSide = Mathf.Sign(motor.Edge);
+            }
+            motor.BrakeAmount = Mathf.MoveTowards(motor.BrakeAmount, motor.Braking ? 1f : 0f,
+                                                  (motor.Braking ? 2.8f : 4.5f) * dt);
+            bool wantsTuck = input.Throttle > 0f && !motor.Pushing && !herringbone && rise < Uphill.HerringboneFrom;
+            motor.Tuck = Mathf.MoveTowards(motor.Tuck, wantsTuck ? 1f : 0f, s.tuckRate * dt);
+
+            motor.Edge = SkiPhysics.UpdateEdge(motor.Edge, input.Steer, s.edgeEngageRate, s.edgeReleaseRate, dt);
+            motor.YawRate = motor.Edge * SkiPhysics.GroundTurnRate(s, speed, motor.Braking)
+                            * (1f - s.tuckTurnPenalty * motor.Tuck);
+            motor.Heading += motor.YawRate * dt;
+
+            var forward = motor.ForwardOn(normal);
+            var right = Vector3.Cross(normal, forward);
+            var local = new Vector2(Vector3.Dot(alongGround, right), Vector3.Dot(alongGround, forward));
+            motor.SlipSpeed = Mathf.Abs(local.x);
+
+            // Flat skis can drift a little sideways; set on edge, they bite.
+            float bite = motor.Braking ? s.brakeGrip : s.edgeGrip * SkiPhysics.EdgeBite(motor.Edge);
+            local = SkiPhysics.ApplyEdgeGrip(local, bite,
+                                             motor.Braking ? 0f : SkiPhysics.SlipRetention(s, local.x), dt);
+
+            float normalAccel = Mathf.Abs(Vector3.Dot(Physics.gravity, normal));
+            var pos = motor.transform.position;
+            float powder = MountainShape.Powder(pos.x, pos.z);
+            local.y = SkiPhysics.ApplyResistance(local.y, s.snowFriction * motor.SnowFrictionScale * (1f + 0.45f * powder), normalAccel,
+                                                 Mathf.Lerp(s.dragUpright, s.dragTuck, motor.Tuck),
+                                                 SkiPhysics.BrakeDeceleration(s, motor.BrakeAmount, speed), dt);
+
+            if (motor.Pushing) local.y += s.pushAccel * power * dt;
+
+            if (herringbone)
+            {
+                // Tips apart, inside edges dug in, one small step at a time: the edges hold
+                // against the slope, so nothing slides back between steps.
+                local.y = Mathf.MoveTowards(local.y, climbPace, 4f * dt);
+                local.x = Mathf.MoveTowards(local.x, 0f, 12f * dt);
+                body.AddForce(-Vector3.ProjectOnPlane(Physics.gravity, normal), ForceMode.Acceleration);
+                motor.Pushing = true;       // arms and poles work all the way up
+            }
+
+            body.linearVelocity = right * local.x + forward * local.y + Vector3.Project(velocity, normal);
+
+            // A strong wind pushes the rider around a little.
+            body.AddForce(motor.Wind * 0.035f, ForceMode.Acceleration);
+
+            if (input.JumpPressed)
+            {
+                // With the wing open on a downhill pitch and enough speed, a hop lifts off into glide.
+                if (motor.WingOpen && speed > RiderMotor.TakeOffSpeed && forward.y < -0.12f) motor.Jump(Mathf.Max(s.jumpSpeed, 3.8f));
+                else if (s.jumpSpeed > 0f) motor.Jump(s.jumpSpeed);
+            }
+        }
+
+        /// <summary>In the air: spin with steer, flip with Shift + W/S, grab with Q.</summary>
+        void TickAir(RiderMotor motor, RiderInput input, float dt)
+        {
+            if (motor.WingOpen)
+            {
+                motor.Herringbone = false;
+                motor.FlipRate = 0f;
+                // Flying: lean into turns with A and D; W lets the wing dive, S flares it.
+                motor.Edge = Mathf.MoveTowards(motor.Edge, input.Steer, 2f * dt);
+                motor.YawRate = motor.Edge * GlidePhysics.TurnRate;
+                motor.Heading += motor.YawRate * dt;
+                motor.Tuck = 0f;
+                motor.Tricks.Right(220f * dt);      // the wing pulls the rider upright under it
+                var heading = Quaternion.Euler(0f, motor.Heading, 0f) * Vector3.forward;
+                motor.Body.linearVelocity = GlidePhysics.Step(motor.Body.linearVelocity - motor.Wind * 0.3f, heading, input.Throttle, dt)
+                                            + motor.Wind * 0.3f;
+                motor.Body.AddForce(-Physics.gravity, ForceMode.Acceleration);     // the wing carries the weight
+                return;
+            }
+
+            motor.Edge = Mathf.MoveTowards(motor.Edge, 0f, s.edgeReleaseRate * dt);
+            // Only just off a crest or lip: the jump still goes.
+            if (input.JumpPressed && motor.JustLeftSnow && s.jumpSpeed > 0f) motor.Jump(s.jumpSpeed * 0.85f);
+
+            motor.Herringbone = false;
+            bool flipping = input.Sprint && input.Throttle != 0f && motor.LaunchSpeed >= RiderMotor.TrickRunUp;
+            motor.FlipRate = flipping ? input.Throttle * s.flipRate : 0f;
+            motor.Tuck = Mathf.MoveTowards(motor.Tuck, !flipping && input.Throttle > 0f ? 1f : 0f, s.tuckRate * dt);
+
+            // A spin takes a moment to get going and to stop: the body has angular momentum.
+            motor.YawRate = Mathf.MoveTowards(motor.YawRate, input.Steer * s.airSpinRate, 320f * dt);
+            float spin = motor.YawRate * dt;
+            motor.Heading += spin;
+            motor.Tricks.AddSpin(spin);
+
+            if (flipping) motor.Tricks.AddFlip(input.Throttle * s.flipRate * dt);
+            else motor.Tricks.SettleFlip(90f * dt);
+
+            motor.Grabbing = input.Grab;
+            if (input.Grab) motor.Tricks.AddGrab(dt);
+
+            var air = motor.Body.linearVelocity - motor.Wind;
+            float drag = Mathf.Lerp(s.dragUpright, s.dragTuck, motor.Tuck) * 0.5f;
+            motor.Body.AddForce(-air * (air.magnitude * drag), ForceMode.Acceleration);
+        }
+    }
+}

@@ -1,0 +1,175 @@
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace Mountain.EditorTools
+{
+    /// <summary>
+    /// Poses a copy of the player's figure in a handful of ways and freezes each pose into
+    /// one mesh, for the other people on the mountain.
+    /// </summary>
+    static class NpcBuilder
+    {
+        public static NpcCrowd Build(string folder, System.Func<string, Color, float, Material> material,
+                                     Transform viewer, Transform[] seats)
+        {
+            var temp = new GameObject("NPC Mannequin");
+            var motor = temp.AddComponent<RiderMotor>();        // not awake in the editor: only holds state
+            var body = new GameObject("Body").transform;
+            body.SetParent(temp.transform, false);
+            // Its own folder: building a second figure must not overwrite the shapes the
+            // player's figure is already using.
+            System.IO.Directory.CreateDirectory(folder + "/Mannequin");
+            AssetDatabase.Refresh();
+            CharacterBuilder.Build(folder + "/Mannequin", temp, motor, body, material);
+            var animator = temp.GetComponent<RiderAnimator>();
+            var look = temp.GetComponent<RiderLook>();
+
+            // From here the figure is posed by hand: nothing is carried, whatever the motor holds.
+            animator.motor = null;
+
+            string path = $"{folder}/Crowd.asset";
+            AssetDatabase.DeleteAsset(path);
+            bool first = true;
+
+            // Each entry: the wardrobe field, its place if it is a series, and the pose.
+            var poses = new List<(string field, int index, PoseInput input, MoveKind kind)>();
+            void One(string field, PoseInput input, MoveKind kind = MoveKind.Walk) => poses.Add((field, -1, input, kind));
+            // Seven steps from a hard left turn to a hard right one.
+            for (int i = 0; i < 7; i++)
+            {
+                float turn = (i - 3) / 3f;
+                poses.Add(("ski", i, new PoseInput { Skiing = true, Tuck = 0.12f * (1f - Mathf.Abs(turn)), Edge = turn, Lean = turn * 38f, CarveL = turn * 0.75f, CarveR = turn * 0.75f }, MoveKind.Ski));
+                poses.Add(("board", i, new PoseInput { Skiing = true, Board = true, Edge = turn, Lean = turn * 34f }, MoveKind.Snowboard));
+            }
+            // Eight frames of one stride.
+            for (int i = 0; i < 8; i++)
+                poses.Add(("walk", i, new PoseInput { Walk = 0.9f, WalkPhase = i * Mathf.PI * 2f / 8f }, MoveKind.Walk));
+            One("tuck", new PoseInput { Skiing = true, Tuck = 0.85f }, MoveKind.Ski);
+            One("plough", new PoseInput { Skiing = true, Brake = 1f }, MoveKind.Ski);
+            One("stand", new PoseInput());
+            One("standRelaxed", new PoseInput { Edge = 0.25f, HandCarry = 0.35f });
+            One("talk", new PoseInput { Hold = 0.75f, Sip = 0.28f });
+            One("drink", new PoseInput { Hold = 1f, Sip = 1f });
+            One("sit", new PoseInput { Sit = 1f });
+            One("sitDrink", new PoseInput { Sit = 1f, Hold = 1f, Sip = 1f });
+            One("chairSit", new PoseInput { Sit = 1f, Skiing = true, Chair = true, Bar = 1f }, MoveKind.Ski);
+            // The same with the bar still up, for going through the stations.
+            One("chairOpen", new PoseInput { Sit = 1f, Skiing = true, Chair = true }, MoveKind.Ski);
+
+            // Colours: jacket, trousers, trim.
+            var colours = new[]
+            {
+                (new Color(0.12f, 0.32f, 0.75f), new Color(0.08f, 0.09f, 0.12f), new Color(0.9f, 0.9f, 0.92f)),
+                (new Color(0.7f, 0.08f, 0.12f), new Color(0.1f, 0.1f, 0.11f), new Color(0.12f, 0.12f, 0.14f)),
+                (new Color(0.1f, 0.45f, 0.22f), new Color(0.22f, 0.18f, 0.12f), new Color(0.95f, 0.75f, 0.1f)),
+                (new Color(0.95f, 0.78f, 0.12f), new Color(0.09f, 0.12f, 0.24f), new Color(0.1f, 0.1f, 0.1f)),
+                (new Color(0.46f, 0.18f, 0.6f), new Color(0.12f, 0.12f, 0.14f), new Color(0.1f, 0.75f, 0.7f))
+            };
+            var jackets = new Material[colours.Length];
+            var trousers = new Material[colours.Length];
+            var trims = new Material[colours.Length];
+            for (int i = 0; i < colours.Length; i++)
+            {
+                jackets[i] = material($"NpcJacket{i}", colours[i].Item1, 0.25f);
+                trousers[i] = material($"NpcPants{i}", colours[i].Item2, 0.18f);
+                trims[i] = material($"NpcTrim{i}", colours[i].Item3, 0.3f);
+            }
+
+            var wardrobes = new NpcCrowd.Wardrobe[colours.Length];
+            for (int i = 0; i < wardrobes.Length; i++)
+                wardrobes[i] = new NpcCrowd.Wardrobe { ski = new NpcCrowd.Look[7], board = new NpcCrowd.Look[7], walk = new NpcCrowd.Look[8] };
+
+            foreach (int figure in new[] { 0, 1 })
+            {
+                look.Wear(figure);
+                var outfit = look.outfits[figure];
+                foreach (var (field, index, input, kind) in poses)
+                {
+                    animator.Strike(input, kind);
+                    var (mesh, materials) = Freeze(body);
+                    mesh.name = $"{outfit.name} {field} {index}";
+                    if (first) AssetDatabase.CreateAsset(mesh, path);
+                    else AssetDatabase.AddObjectToAsset(mesh, path);
+                    first = false;
+
+                    // Colours alternate between the two figures.
+                    for (int c = figure; c < colours.Length; c += 2)
+                    {
+                        var dressed = new Material[materials.Length];
+                        for (int m = 0; m < materials.Length; m++)
+                            dressed[m] = materials[m] == outfit.jacket ? jackets[c]
+                                       : materials[m] == outfit.pants ? trousers[c]
+                                       : materials[m] == outfit.accent ? trims[c] : materials[m];
+                        var entry = new NpcCrowd.Look { mesh = mesh, materials = dressed };
+                        var slot = typeof(NpcCrowd.Wardrobe).GetField(field);
+                        if (index < 0) slot.SetValue(wardrobes[c], entry);
+                        else ((NpcCrowd.Look[])slot.GetValue(wardrobes[c]))[index] = entry;
+                    }
+                }
+            }
+            // The figure itself is kept, switched off, as the pattern for the people who
+            // are posed live: casino staff, and whoever is near enough to be watched.
+            animator.motor = null;
+            animator.puppetCarry = MoveKind.Walk;
+            Object.DestroyImmediate(motor);
+            Object.DestroyImmediate(temp.GetComponent<CapsuleCollider>());
+            Object.DestroyImmediate(temp.GetComponent<Rigidbody>());
+            look.Wear(0);
+            look.enabled = false;               // it must not answer the character key
+            var puppet = temp.AddComponent<Puppet>();
+            puppet.animator = animator;
+            puppet.look = look;
+            temp.name = "Puppet Template";
+            temp.SetActive(false);
+
+            var crowd = new GameObject("Crowd").AddComponent<NpcCrowd>();
+            crowd.template = puppet;
+            crowd.jackets = jackets;
+            crowd.trousers = trousers;
+            crowd.trims = trims;
+            crowd.wardrobes = wardrobes;
+            crowd.viewer = viewer;
+            crowd.seats = seats;
+            return crowd;
+        }
+
+        /// <summary>Fuses everything visible under a body into one mesh with a part per material.</summary>
+        static (Mesh, Material[]) Freeze(Transform body)
+        {
+            var groups = new List<(Material material, List<CombineInstance> parts)>();
+            foreach (var renderer in body.GetComponentsInChildren<MeshRenderer>(false))
+            {
+                var filter = renderer.GetComponent<MeshFilter>();
+                if (!filter || !filter.sharedMesh) continue;
+                int at = groups.FindIndex(g => g.material == renderer.sharedMaterial);
+                if (at < 0)
+                {
+                    at = groups.Count;
+                    groups.Add((renderer.sharedMaterial, new List<CombineInstance>()));
+                }
+                groups[at].parts.Add(new CombineInstance
+                {
+                    mesh = filter.sharedMesh,
+                    transform = body.worldToLocalMatrix * renderer.transform.localToWorldMatrix
+                });
+            }
+
+            var combined = new CombineInstance[groups.Count];
+            var materials = new Material[groups.Count];
+            for (int i = 0; i < groups.Count; i++)
+            {
+                var part = new Mesh { indexFormat = IndexFormat.UInt32 };
+                part.CombineMeshes(groups[i].parts.ToArray(), true, true);
+                combined[i] = new CombineInstance { mesh = part, transform = Matrix4x4.identity };
+                materials[i] = groups[i].material;
+            }
+            var mesh = new Mesh { indexFormat = IndexFormat.UInt32 };
+            mesh.CombineMeshes(combined, false, false);
+            mesh.RecalculateBounds();
+            foreach (var c in combined) Object.DestroyImmediate(c.mesh);
+            return (mesh, materials);
+        }
+    }
+}

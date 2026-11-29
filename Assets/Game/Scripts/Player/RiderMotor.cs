@@ -1,0 +1,804 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Mountain
+{
+    /// <summary>
+    /// The character's body: finds the ground, runs the active movement mode,
+    /// handles jumping, landing, crashing and respawning.
+    /// </summary>
+    [DefaultExecutionOrder(-20)]    // turns the visual before the animator places feet through it
+    [RequireComponent(typeof(Rigidbody), typeof(CapsuleCollider), typeof(KeyboardInputReader))]
+    public class RiderMotor : MonoBehaviour
+    {
+        const float CrashDuration = 3.1f;
+        const float MaxRideChangeSpeed = 3f;
+        public const float TrickRunUp = 4f;     // m/s needed at take-off for a trick to score
+
+        public SkiSettings ski = new SkiSettings();
+        public SkiSettings board = SkiSettings.Snowboard();
+        public SkiSettings sledge = SkiSettings.Sled();
+        public LayerMask groundMask = ~0;
+        public Transform visual;
+
+        public Rigidbody Body { get; private set; }
+        public float Heading { get; set; }          // yaw in degrees, 0 = downhill (+z)
+        public bool Grounded { get; private set; }
+        public Vector3 GroundNormal { get; private set; } = Vector3.up;
+        public bool Crashed => crashTimer > 0f;
+        /// <summary>How far through a fall: 0 when it starts, 1 once back on the feet.</summary>
+        public float CrashProgress => Crashed ? Mathf.Clamp01(1f - crashTimer / CrashDuration) : 0f;
+        public float CrashSpeed { get; private set; }
+        public float CrashSide { get; private set; } = 1f;
+        public Collider GroundCollider { get; private set; }
+        public MoveKind Kind => mode?.Kind ?? MoveKind.Walk;
+        public bool IsSkiing => Kind == MoveKind.Ski;
+        /// <summary>Standing on skis or a snowboard.</summary>
+        public bool IsSliding => Kind is MoveKind.Ski or MoveKind.Snowboard or MoveKind.Sled;
+        public SkiSettings ActiveSettings => Kind == MoveKind.Snowboard ? board : Kind == MoveKind.Sled ? sledge : ski;
+        public float Throttle { get; set; }
+        public bool Climbing { get; set; }
+        public bool IsDriving => Kind is MoveKind.Atv or MoveKind.Car or MoveKind.Snowmobile or MoveKind.Horse;
+        /// <summary>The speed-riding wing: only with skis on.</summary>
+        public bool WingOpen { get; private set; }
+        public const float TakeOffSpeed = 9f;
+        /// <summary>Skis or board that have been taken off and are carried (Walk = nothing).</summary>
+        public MoveKind StoredGear { get; private set; } = MoveKind.Ski;
+        public bool CarryOnBack { get; set; } = true;
+        /// <summary>Riding a lift: the lift moves the rider.</summary>
+        public bool Carried { get; private set; }
+        public LiftKind CarriedBy { get; private set; }
+        public bool InCabin => Carried && CarriedBy == LiftKind.Gondola;
+        /// <summary>On a seat: a lift cabin or chair, or a seat somewhere in the village.</summary>
+        public bool Seated => Sitting || (Carried && !LiftLayout.OnSnowAllTheWay(CarriedBy) && (!Boarding || sittingDown));
+        /// <summary>On the way from a lift gate into a chair or cabin.</summary>
+        public bool Boarding { get; private set; }
+        bool sittingDown;
+        /// <summary>Waiting for or riding a chair or cabin: skis that are off are held in the hand.</summary>
+        public bool HoldingForLift { get; set; }
+        /// <summary>0..1, how far down the safety bar of the chair being ridden is.</summary>
+        public float BarAmount { get; set; }
+
+        public void SetBoarding(bool walking, bool sitting)
+        {
+            Boarding = walking && Carried;
+            sittingDown = sitting;
+        }
+        public bool Sitting { get; private set; }
+        /// <summary>Doing something that stops the ordinary keys, like sitting at a table.</summary>
+        public bool Busy => Sitting;
+        public string ModeName => mode.DisplayName;
+        public float SpeedKmh => Body.linearVelocity.magnitude * 3.6f;
+        public float LastAirTime { get; private set; }
+        public float LaunchSpeed => takeOffSpeed;
+        /// <summary>Raised when the rider comes down from the air, with the speed into the snow.</summary>
+        public event System.Action<float> Landed;
+
+        // State of the current movement; written by the modes, read by animation, camera and HUD.
+        public float Edge { get; set; }             // -1..1, how far the skis are tipped
+        public float YawRate { get; set; }          // deg/s
+        public float Tuck { get; set; }             // 0 upright .. 1 aerodynamic crouch
+        public float SlipSpeed { get; set; }        // sideways sliding, m/s
+        public bool Braking { get; set; }
+        public bool Pushing { get; set; }
+        public bool Herringbone { get; set; }
+        public float FlipRate { get; set; }         // deg/s in the air (+ forward, - back)
+        public float BrakeAmount { get; set; }      // 0..1, how far into a stop
+        public float BrakeSide { get; set; } = 1f;  // which way the skis swing when stopping
+        public bool Grabbing { get; set; }
+
+        /// <summary>Sliding along a park rail.</summary>
+        public bool Grinding => grind != null;
+        /// <summary>+1 or -1 while sliding with the skis turned across a rail, otherwise 0.</summary>
+        public float RailAcross => grind != null && IsSkiing ? grind.Across : 0f;
+        /// <summary>The line being ground, so that skis and board can rest on top of it.</summary>
+        public LiftPath RailPath => grind?.Path;
+        public float RailHalfWidth => grind != null ? RailLayout.HalfWidth(grind.Kind) : 0f;
+
+        // Set by the weather.
+        public Vector3 Wind { get; set; }
+        public float SnowFrictionScale { get; set; } = 1f;
+
+        /// <summary>What is being eaten, drunk or smoked right now.</summary>
+        public Emote Emote { get; private set; }
+        public float EmoteTime { get; private set; }
+
+        /// <summary>Only possible with free hands: on foot, or sitting down.</summary>
+        public bool StartEmote(Emote emote)
+        {
+            if (Kind != MoveKind.Walk || Crashed || Carried) return false;
+            Emote = emote;
+            EmoteTime = 0f;
+            return true;
+        }
+
+        public void StopEmote() => Emote = Emote.None;
+
+        void TickEmote(float dt)
+        {
+            if (Emote == Emote.None) return;
+            EmoteTime += dt;
+            if (EmoteTime > EmoteInfo.Duration(Emote) || Kind != MoveKind.Walk || Crashed || Carried) Emote = Emote.None;
+        }
+
+        public TrickTracker Tricks { get; } = new TrickTracker();
+        public TrickResult LastTrick { get; private set; }
+        public float LastTrickAt { get; private set; } = -100f;
+        public int Score { get; private set; }
+
+        readonly RaycastHit[] groundHits = new RaycastHit[16];
+        GrindState grind;
+        LiftPath[] rails;
+        float grindCooldown;
+        Vector3 railOffset;     // how far off the rail the catch was; eased away
+        float swivel;           // how far A/D have turned the skis or board on the rail
+        readonly Collider[] overlaps = new Collider[16];
+        KeyboardInputReader reader;
+        CapsuleCollider capsule;
+        ILocomotionMode walkMode, skiMode, boardMode, atvMode, carMode, sledMode, sledgeMode, horseMode, mode, modeBeforeLift;
+        float bodyRadius;
+        Vector3 spawnPoint, lastVelocity;
+        float spawnHeading, crashTimer, airTime, jumpLock, lastSpeed, bodyDip, takeOffSpeed, sinceTouch;
+
+        void Awake()
+        {
+            Body = GetComponent<Rigidbody>();
+            capsule = GetComponent<CapsuleCollider>();
+            reader = GetComponent<KeyboardInputReader>();
+
+            // Rotation is controlled by code; all friction is computed by the movement modes.
+            Body.freezeRotation = true;
+            Body.interpolation = RigidbodyInterpolation.Interpolate;
+            Body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+            capsule.material = new PhysicsMaterial("RiderSlip")
+            {
+                dynamicFriction = 0f, staticFriction = 0f, bounciness = 0f,
+                frictionCombine = PhysicsMaterialCombine.Minimum,
+                bounceCombine = PhysicsMaterialCombine.Minimum
+            };
+
+            rails = new LiftPath[RailLayout.Count];
+            for (int i = 0; i < rails.Length; i++) rails[i] = RailLayout.Path(i);
+
+            walkMode = new WalkMode();
+            skiMode = new SkiMode(ski, MoveKind.Ski, "Kayak");
+            boardMode = new SkiMode(board, MoveKind.Snowboard, "Snowboard");
+            atvMode = new VehicleMode(VehicleTuning.Atv, MoveKind.Atv, "ATV");
+            carMode = new VehicleMode(VehicleTuning.Car, MoveKind.Car, "Araba");
+            sledMode = new VehicleMode(VehicleTuning.Snowmobile, MoveKind.Snowmobile, "Kar motoru");
+            sledgeMode = new SkiMode(sledge, MoveKind.Sled, "Kızak");
+            horseMode = new HorseMode();
+            bodyRadius = capsule.radius;
+            SetMode(walkMode);
+
+            spawnPoint = Body.position;
+            spawnHeading = Heading = transform.eulerAngles.y;
+        }
+
+        void FixedUpdate()
+        {
+            float dt = Time.fixedDeltaTime;
+            var input = reader.Consume();
+            TickEmote(dt);
+            if (Sitting)
+            {
+                Body.linearVelocity = Vector3.zero;
+                if (input.JumpPressed) { StandUp(); return; }      // the same press must not also jump
+                if (input.ResetPressed || input.StationPressed > 0) StandUp();
+                else return;
+            }
+            if (input.ToggleCarryPressed) CarryOnBack = !CarryOnBack;
+            if (input.StationPressed > 0 && input.StationPressed <= Stations.Count)
+            {
+                TravelTo(input.StationPressed - 1);
+                return;
+            }
+            if (input.ResetPressed) { Respawn(); return; }
+            if (Carried)
+            {
+                airTime = 0f;
+                Grounded = true;
+                lastVelocity = Body.linearVelocity;
+                return;
+            }
+
+            Braking = Pushing = Herringbone = Grabbing = false;
+            FlipRate = 0f;
+            grindCooldown -= dt;
+            if (grind != null) { TickGrind(input, dt); lastVelocity = Body.linearVelocity; return; }
+            if (TryStartGrind()) { lastVelocity = Body.linearVelocity; return; }
+            UpdateGround(dt);
+
+            if (Crashed)
+            {
+                TickCrash(dt);
+            }
+            else
+            {
+                if (!IndoorArea.At(Body.position))       // nothing is put on or got on indoors
+                {
+                    if (input.ToggleSkiPressed) Toggle(skiMode);
+                    if (input.ToggleSnowboardPressed) Toggle(boardMode);
+                    if (input.ToggleAtvPressed) Toggle(atvMode);
+                    if (input.ToggleCarPressed) Toggle(carMode);
+                    if (input.ToggleSnowmobilePressed) Toggle(sledMode);
+                    if (input.ToggleSledPressed) Toggle(sledgeMode);
+                    if (input.ToggleHorsePressed) Toggle(horseMode);
+                    if (input.ToggleWingPressed && IsSkiing && (WingOpen || Grounded || new Vector2(Body.linearVelocity.x, Body.linearVelocity.z).magnitude >= 8f))
+                        WingOpen = !WingOpen;
+                }
+                mode.Tick(this, input, dt);
+            }
+
+            StayInBounds();
+            KeepOutOfStations();
+            KeepOutOfRooms();
+            lastVelocity = Body.linearVelocity;
+        }
+
+        /// <summary>When the safety net was last run into.</summary>
+        public float BoundaryHitAt { get; private set; } = -100f;
+
+        /// <summary>The edge of the ski area stops whatever reaches it.</summary>
+        void StayInBounds()
+        {
+            var at = new Vector2(Body.position.x, Body.position.z);
+            var inside = MountainShape.Map.Inside(at);
+            var over = at - inside;
+            if (over.sqrMagnitude < 1e-4f) return;
+            var outward = new Vector3(over.x, 0f, over.y).normalized;
+            Body.position = new Vector3(inside.x, Body.position.y, inside.y);
+            var velocity = Body.linearVelocity;
+            float leaving = Vector3.Dot(velocity, outward);
+            if (leaving > 0f) Body.linearVelocity = velocity - outward * (leaving * 1.3f);      // the net gives a little back
+            BoundaryHitAt = Time.time;
+        }
+
+        /// <summary>You walk into a building; skis, boards, wheels and horses stop at the door.</summary>
+        void KeepOutOfRooms()
+        {
+            if (Kind == MoveKind.Walk) return;
+            var next = Body.position + Body.linearVelocity * 0.12f;
+            var room = IndoorArea.At(next, 0.7f);
+            if (!room) return;
+            var local = room.transform.InverseTransformPoint(Body.position);
+            float halfX = room.size.x * 0.5f + 0.75f, halfZ = room.size.z * 0.5f + 0.75f;
+            var outward = Mathf.Abs(local.x) / halfX > Mathf.Abs(local.z) / halfZ
+                ? new Vector3(Mathf.Sign(local.x), 0f, 0f) : new Vector3(0f, 0f, Mathf.Sign(local.z));
+            if (room.Contains(Body.position, 0.7f))
+            {
+                if (outward.x != 0f) local.x = outward.x * halfX;
+                else local.z = outward.z * halfZ;
+                Body.position = room.transform.TransformPoint(local);
+            }
+            var away = room.transform.TransformDirection(outward);
+            float into = Vector3.Dot(Body.linearVelocity, -away);
+            if (into > 0f) Body.linearVelocity += away * into;
+        }
+
+        List<Vector2[]> fenced;
+
+        /// <summary>
+        /// The fences are only so tall: whoever comes over one, flying or off a jump, is
+        /// carried back to the nearest edge before the cabins can reach them.
+        /// </summary>
+        void KeepOutOfStations()
+        {
+            fenced ??= LiftFence.All();
+            var at = new Vector2(Body.position.x, Body.position.z);
+            foreach (var area in fenced)
+            {
+                if (!LiftFence.Contains(area, at, -0.1f)) continue;
+                if (Body.position.y - MountainShape.Height(at.x, at.y) > 12f) return;     // well above the cabins' roofs
+                var outside = LiftFence.NearestOutside(area, at, 0.5f);
+                var push = new Vector3(outside.x - at.x, 0f, outside.y - at.y);
+                Body.position += push;
+                var inward = -push.normalized;
+                float into = Vector3.Dot(Body.linearVelocity, inward);
+                if (into > 0f) Body.linearVelocity -= inward * (into * 1.2f);
+                return;
+            }
+        }
+
+        bool TryStartGrind()
+        {
+            if (!IsSliding || Kind == MoveKind.Sled || Crashed || grindCooldown > 0f) return false;
+            for (int i = 0; i < rails.Length; i++)
+            {
+                var found = GrindState.TryCatch(rails[i], RailLayout.Kind(i), Body.position, Body.linearVelocity);
+                if (found == null) continue;
+                // Landing on a rail mid-trick: it must be upright, and the jump's tricks count.
+                if (Tricks.FlipError > ActiveSettings.flipTolerance) { Crash(); return false; }
+                if (!Grounded && airTime > 0.35f && takeOffSpeed >= TrickRunUp) Award(Tricks.Evaluate());
+                Tricks.Reset();
+                grind = found;
+                railOffset = Body.position - found.Position;
+                swivel = 0f;
+                if (IsSkiing && RailLayout.SkisMustTurnAcross(found.Kind))
+                {
+                    // Turn whichever way is already closer.
+                    float turned = Mathf.DeltaAngle(found.HeadingFor(0f, 0f), Heading);
+                    found.Across = turned < 0f ? -1f : 1f;
+                }
+                else
+                {
+                    // Straight on, forwards or backwards: whichever they arrived as.
+                    swivel = Mathf.DeltaAngle(found.HeadingFor(0f, 0f), Heading);
+                    if (IsSkiing) swivel = Mathf.Abs(swivel) > 90f ? 180f : 0f;
+                }
+                airTime = 0f;
+                Body.useGravity = false;
+                capsule.enabled = false;
+                ResetSlideState();
+                MoveOnRail();
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>On a rail: A and D swivel the skis or board, Space pops off.</summary>
+        void TickGrind(RiderInput input, float dt)
+        {
+            if (grind.Across != 0f)
+            {
+                // Skis across a rail: A and D twist a little either side of square.
+                swivel = Mathf.MoveTowards(swivel, input.Steer * 28f, 140f * dt);
+                Heading = Mathf.MoveTowardsAngle(Heading, grind.HeadingFor(grind.Across, swivel), 420f * dt);
+            }
+            else Heading += input.Steer * 190f * dt;
+            grind.Step(Quaternion.Euler(0f, Heading, 0f) * Vector3.forward, dt);
+            if (input.JumpPressed) { LeaveRail(ActiveSettings.jumpSpeed * 0.8f); return; }
+            if (grind.Finished || Mathf.Abs(grind.Speed) < 0.6f) { LeaveRail(0f); return; }
+            MoveOnRail();
+        }
+
+        void MoveOnRail()
+        {
+            Grounded = true;
+            // "Up" leans with the rail, so skis and board lie along its slope instead of
+            // staying level and cutting into it.
+            GroundNormal = Vector3.ProjectOnPlane(Vector3.up, grind.Path.DirectionAt(grind.Along)).normalized;
+            GroundCollider = null;      // the skis rest on the rail, not on the snow below
+            // Slide onto the rail over a few frames. Jumping straight onto it in one physics
+            // step would register as a huge burst of speed.
+            railOffset = Vector3.MoveTowards(railOffset, Vector3.zero, 4.5f * Time.fixedDeltaTime);
+            var target = grind.Position + railOffset;
+            Body.linearVelocity = (target - Body.position) / Time.fixedDeltaTime;
+        }
+
+        void LeaveRail(float pop)
+        {
+            var velocity = grind.Velocity;
+            bool onSkis = IsSkiing;
+            // Come off pointing the way you are going (forwards or backwards, whichever is
+            // closer), so a slide taken sideways doesn't end in a crash.
+            if (velocity.x * velocity.x + velocity.z * velocity.z > 1f)
+            {
+                float travel = Mathf.Atan2(velocity.x, velocity.z) * Mathf.Rad2Deg;
+                // Square across counts as forwards.
+                if (Mathf.Abs(Mathf.DeltaAngle(Heading, travel)) > 100f) travel += 180f;
+                Heading = travel;
+            }
+            Award(GrindState.Score(grind.Kind, grind.Distance, grind.MostSideways, onSkis));
+            EndGrind();
+            Body.linearVelocity = velocity;
+            if (pop > 0f) Jump(pop);
+            else
+            {
+                Grounded = false;
+                Tricks.Reset();
+                takeOffSpeed = new Vector2(velocity.x, velocity.z).magnitude;
+            }
+            airTime = 0f;
+        }
+
+        void EndGrind()
+        {
+            if (grind == null) return;
+            grind = null;
+            grindCooldown = 0.45f;
+            Body.useGravity = true;
+            capsule.enabled = true;
+        }
+
+        void Award(TrickResult trick)
+        {
+            if (trick.Points <= 0) return;
+            LastTrick = trick;
+            LastTrickAt = Time.time;
+            Score += trick.Points;
+        }
+
+        void ResetSlideState() => Edge = YawRate = Tuck = SlipSpeed = BrakeAmount = 0f;
+
+        /// <summary>Puts skis on straight away, e.g. stepping out of the helicopter.</summary>
+        public void PutOnSkis()
+        {
+            if (!IsSkiing) SetMode(skiMode);
+        }
+
+        public bool CanChangeRide() => Grounded && Body.linearVelocity.magnitude < MaxRideChangeSpeed;
+
+        /// <summary>The same key gets on and off; pressing another one swaps rides directly.</summary>
+        void Toggle(ILocomotionMode ride)
+        {
+            if (!CanChangeRide()) return;
+            var next = mode == ride ? walkMode : ride;
+            float needed = RadiusFor(next.Kind);
+            if (needed > bodyRadius + 0.05f && !RoomForRide(needed + 0.05f)) return;
+            SetMode(next);
+        }
+
+        float RadiusFor(MoveKind kind) => kind switch
+        {
+            MoveKind.Car => 0.95f,
+            MoveKind.Atv or MoveKind.Snowmobile or MoveKind.Horse => 0.65f,
+            _ => bodyRadius
+        };
+
+        /// <summary>A wider vehicle or horse must not appear inside a tree or a rock.</summary>
+        bool RoomForRide(float radius)
+        {
+            int count = Physics.OverlapSphereNonAlloc(Body.position + capsule.center, radius, overlaps, groundMask,
+                                                      QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < count; i++)
+                if (overlaps[i].GetComponentInParent<Obstacle>()) return false;
+            return true;
+        }
+
+        public Vector3 ForwardOn(Vector3 normal) =>
+            Vector3.ProjectOnPlane(Quaternion.Euler(0f, Heading, 0f) * Vector3.forward, normal).normalized;
+
+        /// <summary>Forgets what the ground was doing, after being moved or carried.</summary>
+        void ResetGroundState(bool grounded)
+        {
+            Grounded = grounded;
+            GroundNormal = Vector3.up;
+            airTime = 0f;
+            jumpLock = grounded ? 0f : 0.2f;       // blocks JustLeftSnow without faking a 1 s fall
+            takeOffSpeed = 0f;
+            sinceTouch = grounded ? 0f : 1f;
+        }
+
+        /// <summary>Just left the snow: a jump pressed a moment late still counts.</summary>
+        public bool JustLeftSnow => !Grounded && airTime < 0.14f && jumpLock <= 0f && !Carried && !Grinding;
+
+        public void Jump(float speed)
+        {
+            // The legs push away from the slope as much as straight up, and any speed into the
+            // snow is spent first, so a hop on a steep pitch doesn't brake you.
+            var surface = Grounded ? GroundNormal : Vector3.up;
+            var push = Vector3.Slerp(Vector3.up, surface, 0.5f).normalized;
+            if (Grounded)
+            {
+                float into = Vector3.Dot(Body.linearVelocity, surface);
+                if (into < 0f) Body.linearVelocity -= surface * into;
+            }
+            else if (Body.linearVelocity.y < 0f)
+                Body.linearVelocity += Vector3.up * -Body.linearVelocity.y * 0.5f;      // a late hop still lifts a little
+            // A jump is a take-off: its tricks start here, and count only from a real run-up.
+            if (Grounded || JustLeftSnow)
+            {
+                Tricks.Reset();
+                takeOffSpeed = new Vector2(Body.linearVelocity.x, Body.linearVelocity.z).magnitude;
+            }
+            Body.linearVelocity += push * speed;
+            jumpLock = 0.2f;        // don't snap back to "grounded" on the take-off frame
+            Grounded = false;
+        }
+
+        public void Respawn()
+        {
+            if (Sitting) StandUp();
+            if (Carried) EndCarry();
+            EndGrind();
+            Body.position = spawnPoint;
+            Body.linearVelocity = Vector3.zero;
+            transform.position = spawnPoint;
+            Heading = spawnHeading;
+            crashTimer = airTime = jumpLock = 0f;
+            lastVelocity = Vector3.zero;
+            Score = 0;
+            LastTrickAt = -100f;
+            ResetMotionState();
+            SetMode(walkMode);
+        }
+
+        /// <summary>Jumps to a station, which also becomes the place R returns to.</summary>
+        public void TravelTo(int station)
+        {
+            (spawnPoint, spawnHeading) = Stations.Get(station);
+            Respawn();
+        }
+
+        /// <summary>Sits down on a seat at a place, facing a direction.</summary>
+        public void SitDown(Vector3 seatFeet, float heading)
+        {
+            if (Carried || Crashed || IsDriving) return;
+            if (IsSliding) SetMode(walkMode);
+            PlaceAt(seatFeet, heading);
+            Sitting = true;
+            Grounded = true;
+            GroundNormal = Vector3.up;
+            Body.useGravity = false;
+            capsule.enabled = false;
+        }
+
+        public void StandUp()
+        {
+            if (!Sitting) return;
+            Sitting = false;
+            Body.useGravity = true;
+            capsule.enabled = true;
+            // Step back from the seat.
+            PlaceAt(Body.position - Quaternion.Euler(0f, Heading, 0f) * Vector3.forward * 0.55f + Vector3.up * 0.05f, Heading);
+        }
+
+        public void BeginCarry(LiftKind kind)
+        {
+            EndGrind();
+            Carried = true;
+            CarriedBy = kind;
+            modeBeforeLift = mode;
+            crashTimer = 0f;
+            // In a cabin the skis come off. On a chair they stay as they are: on the feet if you
+            // skied up, in the hand if you walked. A drag lift needs them on.
+            if (kind == LiftKind.Gondola) SetMode(walkMode);
+            else if (Kind == MoveKind.Sled || (!IsSliding && LiftLayout.OnSnowAllTheWay(kind))) SetMode(StoredGear == MoveKind.Snowboard ? boardMode : skiMode);
+            ResetMotionState();     // nothing from the moment of boarding may carry over
+            Body.useGravity = false;
+            capsule.enabled = false;
+        }
+
+        public void CarryTo(Vector3 position, float heading, Vector3 velocity)
+        {
+            if (!Carried) return;
+            Heading = heading;
+            if ((position - Body.position).sqrMagnitude > 9f)
+            {
+                Body.position = position;
+                transform.position = position;
+                Body.linearVelocity = Vector3.zero;
+            }
+            else
+            {
+                Body.linearVelocity = (position - Body.position) / Time.fixedDeltaTime;
+            }
+
+            if (!LiftLayout.OnSnowAllTheWay(CarriedBy))
+            {
+                GroundNormal = Vector3.up;
+                GroundCollider = null;
+            }
+            else
+            {
+                GroundNormal = MountainShape.Normal(position.x, position.z);
+                if (SnowSurface.Raycast(position + Vector3.up * 2f, Vector3.down, out var hit, 6f))
+                    GroundCollider = hit.collider;
+            }
+        }
+
+        public void EndCarry(bool keepVelocity = false)
+        {
+            if (!Carried) return;
+            var by = CarriedBy;
+            var preserved = keepVelocity ? Vector3.ClampMagnitude(Body.linearVelocity, LiftLayout.Speed(by)) : Vector3.zero;
+            Carried = false;
+            Boarding = sittingDown = false;
+            ResetGroundState(keepVelocity && LiftLayout.OnSnowAllTheWay(by));
+            Body.useGravity = true;
+            capsule.enabled = true;
+            Body.linearVelocity = lastVelocity = preserved;
+            if (by == LiftKind.Gondola) SetMode(modeBeforeLift);     // skis go back on
+        }
+
+        /// <summary>Moves the rider somewhere, keeping skis or board as they are.</summary>
+        public void PlaceAt(Vector3 position, float heading)
+        {
+            EndGrind();
+            Body.position = position;
+            transform.position = position;
+            Body.linearVelocity = lastVelocity = Vector3.zero;
+            Heading = heading;
+            ResetGroundState(false);
+            Tricks.Reset();
+        }
+
+        public void Crash()
+        {
+            if (Crashed) return;
+            crashTimer = CrashDuration;
+            CrashSpeed = new Vector2(lastVelocity.x, lastVelocity.z).magnitude;
+            CrashSide = Random.value < 0.5f ? -1f : 1f;
+            ResetMotionState();
+        }
+
+        void SetMode(ILocomotionMode next)
+        {
+            // Whatever was under the feet comes along; putting gear on empties the hands.
+            if (next.Kind is MoveKind.Ski or MoveKind.Snowboard) StoredGear = MoveKind.Walk;
+            else if (mode != null && mode.Kind is MoveKind.Ski or MoveKind.Snowboard) StoredGear = mode.Kind;
+            mode = next;
+            // Vehicles and horses are wider than a person. The capsule's base stays where it is.
+            capsule.radius = RadiusFor(next.Kind);
+            ResetMotionState();
+        }
+
+        void ResetMotionState()
+        {
+            Edge = YawRate = Tuck = SlipSpeed = Throttle = BrakeAmount = 0f;
+            Climbing = false;
+            WingOpen = false;
+            Braking = Pushing = Herringbone = Grabbing = false;
+            FlipRate = 0f;
+            Tricks.Reset();
+        }
+
+        void UpdateGround(float dt)
+        {
+            jumpLock -= dt;
+            bool wasGrounded = Grounded;
+
+            float radius = capsule.radius * 0.9f;
+            Vector3 origin = Body.position + capsule.center;
+            float reach = capsule.height * 0.5f - radius + 0.55f;
+            Grounded = false;
+            sinceTouch += dt;
+
+            if (jumpLock <= 0f)
+            {
+                var found = Vector3.up;
+                Collider under = null;
+                float gap = float.MaxValue;
+                int count = Physics.SphereCastNonAlloc(origin, radius, Vector3.down, groundHits, reach, groundMask,
+                                                       QueryTriggerInteraction.Ignore);
+                float nearest = float.MaxValue;
+                for (int i = 0; i < count; i++)
+                {
+                    var hit = groundHits[i];
+                    if (hit.collider == capsule || hit.distance <= 0f || hit.distance >= nearest) continue;
+                    if (hit.collider.GetComponentInParent<Obstacle>() || hit.collider.GetComponent<Barrier>()) continue;
+                    if (hit.normal.y < 0.4f) continue;     // too steep to stand on
+                    nearest = hit.distance;
+                    found = hit.normal;
+                    under = hit.collider;
+                    // How far the feet are above resting on it. On a slope a round-ended body
+                    // naturally sits a little above the point straight below it.
+                    float resting = capsule.height * 0.5f - capsule.radius + (capsule.radius - radius) / Mathf.Max(0.4f, hit.normal.y);
+                    gap = (hit.distance - resting) * hit.normal.y;       // straight out from the slope
+                }
+                if (under)
+                {
+                    float leaving = Vector3.Dot(Body.linearVelocity, found);
+                    if (GroundContact.Counts(Kind, gap, leaving, sinceTouch, wasGrounded))
+                    {
+                        GroundNormal = found;
+                        GroundCollider = under;
+                        Grounded = true;
+                        if (gap <= GroundContact.Touch(Kind)) sinceTouch = 0f;
+                    }
+                }
+            }
+
+            if (!Grounded)
+            {
+                if (wasGrounded)
+                {
+                    Tricks.Reset();     // take-off: a new jump starts
+                    // A trick only counts from a real run-up, not from a hop on the spot.
+                    takeOffSpeed = new Vector2(lastVelocity.x, lastVelocity.z).magnitude;
+                }
+                airTime += dt;
+                GroundNormal = Vector3.up;
+                return;
+            }
+
+            if (!wasGrounded)
+            {
+                LastAirTime = airTime;
+                float impact = Mathf.Max(0f, -Vector3.Dot(lastVelocity, GroundNormal));
+                if (airTime > 0.2f) Landed?.Invoke(impact);
+                if (!Crashed)
+                {
+                    if (IsSliding) Land();
+                    else if (airTime > 0.35f)
+                    {
+                        float limit = Kind == MoveKind.Walk ? 6.5f : Kind == MoveKind.Horse ? 9.5f : 12.5f;
+                        if (impact > limit)
+                        {
+                            if (IsDriving && Kind != MoveKind.Horse) Body.linearVelocity *= 0.25f;
+                            else Crash();
+                        }
+                    }
+                }
+            }
+            airTime = 0f;
+        }
+
+        void Land()
+        {
+            bool realJump = LastAirTime > 0.35f;
+            bool upsideDown = Tricks.FlipError > ActiveSettings.flipTolerance;
+
+            // lastVelocity is from before the physics engine absorbed the impact.
+            float impact = Mathf.Max(0f, -Vector3.Dot(lastVelocity, GroundNormal));
+            var skiForward = Quaternion.Euler(0f, Heading, 0f) * Vector3.forward;
+            float misalignment = SkiPhysics.Misalignment(skiForward, lastVelocity);
+
+            if (upsideDown || (realJump && SkiPhysics.IsCrashLanding(ActiveSettings, misalignment, lastVelocity.magnitude, impact)))
+            {
+                Crash();
+                return;
+            }
+
+            if (realJump)
+            {
+                if (takeOffSpeed >= TrickRunUp) Award(Tricks.Evaluate());
+            }
+            Tricks.Reset();
+        }
+
+        void TickCrash(float dt)
+        {
+            crashTimer -= dt;
+            if (Grounded)      // sliding friction on snow (~0.35g) so fast falls slide naturally
+                Body.linearVelocity = Vector3.MoveTowards(Body.linearVelocity, Vector3.zero, Mathf.Lerp(3.2f, 5.0f, CrashProgress) * dt);
+            if (crashTimer <= 0f) SetMode(walkMode);
+        }
+
+        void OnCollisionEnter(Collision collision)
+        {
+            if (Kind == MoveKind.Walk || !collision.collider.GetComponentInParent<Obstacle>()) return;
+            float hitSpeed = collision.relativeVelocity.magnitude;
+            if (IsDriving && Kind != MoveKind.Horse)
+            {
+                // A vehicle absorbs a tree/rock hit with a damped bounce instead of vanishing.
+                if (hitSpeed > 4f) Body.linearVelocity *= 0.2f;
+                return;
+            }
+            float limit = Kind == MoveKind.Horse ? 9.5f : ActiveSettings.crashObstacleSpeed;
+            if (hitSpeed > limit) Crash();
+        }
+
+        void LateUpdate()
+        {
+            if (!visual) return;
+            var up = Grounded ? GroundNormal : Vector3.up;
+            var target = Quaternion.LookRotation(ForwardOn(up), up);
+            if (!Grounded && IsSliding && !Crashed && !Carried && Body)
+            {
+                // In the air the body keeps some of the line of its flight instead of
+                // snapping level the instant the skis leave the lip.
+                var flight = Body.linearVelocity;
+                float pitch = Mathf.Atan2(flight.y, Mathf.Max(3f, new Vector2(flight.x, flight.z).magnitude)) * Mathf.Rad2Deg;
+                target = Quaternion.Euler(Mathf.Clamp(-pitch * 0.55f, -25f, 30f), Heading, 0f);
+            }
+            if (Grinding)
+            {
+                // Follow the rail's slope without lag: any delay lets an end dip into it.
+                visual.rotation = target;
+                return;
+            }
+            if (Crashed)
+            {
+                // The body's own tumble is part of the animation; here it only lies along the slope.
+                visual.rotation = Quaternion.Slerp(visual.rotation, target, 1f - Mathf.Exp(-9f * Time.deltaTime));
+            }
+            else
+            {
+                if (IsDriving && Kind != MoveKind.Horse)
+                {
+                    // The body rolls out of a turn and dips under braking.
+                    float speed = Body.linearVelocity.magnitude;
+                    float roll = Mathf.Clamp(speed * YawRate * 0.0075f, -7f, 7f);
+                    if (Kind == MoveKind.Snowmobile) roll = -roll * 1.6f;      // ridden by leaning in
+                    float dip = Mathf.Clamp((speed - lastSpeed) / Mathf.Max(Time.deltaTime, 1e-4f) * -0.35f, -4f, 5f);
+                    bodyDip = Mathf.Lerp(bodyDip, dip, 1f - Mathf.Exp(-5f * Time.deltaTime));
+                    lastSpeed = speed;
+                    target *= Quaternion.Euler(bodyDip, 0f, roll);
+                }
+                visual.rotation = Quaternion.Slerp(visual.rotation, target, 1f - Mathf.Exp(-14f * Time.deltaTime));
+            }
+        }
+    }
+}

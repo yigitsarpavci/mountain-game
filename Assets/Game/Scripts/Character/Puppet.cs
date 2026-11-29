@@ -1,0 +1,116 @@
+using UnityEngine;
+
+namespace Mountain
+{
+    /// <summary>
+    /// Another person built like the player and posed anew every frame, so they move as
+    /// smoothly as you do. Whoever drives it says what it should be doing; the puppet eases
+    /// from one pose into the next.
+    /// </summary>
+    public class Puppet : MonoBehaviour
+    {
+        const float StepRadiansPerMetre = 3.1f;
+
+        public RiderAnimator animator;
+        public RiderLook look;
+
+        PoseInput pose;
+        bool posed;
+
+        /// <summary>What the figure looks like it is doing right now (after easing).</summary>
+        public PoseInput Current => pose;
+
+        /// <summary>A copy of the template figure, dressed.</summary>
+        public static Puppet Make(Puppet template, Transform parent, int figure, Material jacket, Material pants, Material accent)
+        {
+            var copy = Instantiate(template, parent);
+            copy.name = "Puppet";
+            copy.gameObject.SetActive(true);
+            copy.Dress(figure, jacket, pants, accent);
+            return copy;
+        }
+
+        public void Dress(int figure, Material jacket, Material pants, Material accent)
+        {
+            var outfit = look.outfits[((figure % look.outfits.Length) + look.outfits.Length) % look.outfits.Length];
+            if (look.torso) look.torso.profile = outfit.torso;
+            if (look.pelvis) look.pelvis.localScale = outfit.pelvisScale;
+            foreach (var o in look.outfits)
+                if (o.hair) o.hair.SetActive(o == outfit);
+            foreach (var part in look.jacketParts) part.sharedMaterial = jacket ? jacket : outfit.jacket;
+            foreach (var part in look.pantsParts) part.sharedMaterial = pants ? pants : outfit.pants;
+            foreach (var part in look.accentParts) part.sharedMaterial = accent ? accent : outfit.accent;
+        }
+
+        /// <summary>Gear held or worn on the back while on foot, and whatever is in the right hand.</summary>
+        public void Hold(MoveKind carry, bool onBack, Emote prop)
+        {
+            animator.puppetCarry = carry;
+            animator.puppetCarryOnBack = onBack;
+            animator.puppetProp = prop;
+        }
+
+        /// <summary>Eases every amount toward the wanted pose; rate is how quickly (per second).</summary>
+        public static PoseInput Ease(PoseInput from, in PoseInput to, float rate, float dt)
+        {
+            float k = 1f - Mathf.Exp(-rate * dt);
+            float F(float a, float b) => Mathf.Lerp(a, b, k);
+            var p = to;                         // switches and phases are taken as they are
+            p.Walk = F(from.Walk, to.Walk); p.Tuck = F(from.Tuck, to.Tuck); p.Brake = F(from.Brake, to.Brake);
+            p.Push = F(from.Push, to.Push); p.Air = F(from.Air, to.Air); p.Edge = F(from.Edge, to.Edge);
+            p.Lean = F(from.Lean, to.Lean); p.CarveL = F(from.CarveL, to.CarveL); p.CarveR = F(from.CarveR, to.CarveR);
+            p.Run = F(from.Run, to.Run);
+            p.Hold = F(from.Hold, to.Hold); p.Sip = F(from.Sip, to.Sip); p.HandCarry = F(from.HandCarry, to.HandCarry);
+            p.Herringbone = F(from.Herringbone, to.Herringbone);
+            p.Turn = F(from.Turn, to.Turn); p.Speed = F(from.Speed, to.Speed); p.Still = F(from.Still, to.Still);
+            p.Switch = F(from.Switch, to.Switch); p.Drag = F(from.Drag, to.Drag);
+            p.Spin = F(from.Spin, to.Spin); p.Flip = F(from.Flip, to.Flip);
+            p.Windmill = F(from.Windmill, to.Windmill); p.Land = F(from.Land, to.Land);
+            p.Lag = Vector3.Lerp(from.Lag, to.Lag, k);
+            p.HandLag = Vector3.Lerp(from.HandLag, to.HandLag, k);
+            return p;
+        }
+
+        float breath = -1f, idle = -1f;
+        BodyDynamics dynamics;
+        Vector3 lastPos;
+        float lastYaw;
+        bool hasLast;
+
+        public void Pose(in PoseInput wanted, MoveKind kind, float dt, float rate = 9f)
+        {
+            var next = wanted;
+            if (breath < 0f) breath = Random.value * Mathf.PI * 2f;        // not all in step
+            if (idle < 0f) idle = Random.value * RiderPoser.IdleWrap;
+            breath = Mathf.Repeat(breath + dt * 1.7f, Mathf.PI * 2f);
+            idle = Mathf.Repeat(idle + dt, RiderPoser.IdleWrap);
+            if (dt > 1e-4f)
+            {
+                var pos = transform.position;
+                float yaw = transform.eulerAngles.y;
+                var vel = hasLast && posed ? (pos - lastPos) / dt : Vector3.zero;
+                float yawRate = hasLast && posed ? Mathf.DeltaAngle(lastYaw, yaw) / dt : 0f;
+                lastPos = pos; lastYaw = yaw; hasLast = true;
+                dynamics.Step(vel, transform.rotation, dt, kind == MoveKind.Walk ? 1f : 0f);
+                next.Lag = dynamics.Lag;
+                next.HandLag = dynamics.HandLag;
+                if (Mathf.Approximately(next.Turn, 0f)) next.Turn = Mathf.Clamp(yawRate / 95f, -1f, 1f);
+                if (Mathf.Approximately(next.Speed, 0f) && (kind == MoveKind.Ski || kind == MoveKind.Snowboard))
+                    next.Speed = Mathf.InverseLerp(2f, 22f, vel.magnitude);
+                if (Mathf.Approximately(next.Still, 0f) && kind == MoveKind.Walk && next.Walk < 0.05f && next.Sit < 0.05f)
+                    next.Still = 1f;
+            }
+            pose = posed ? Ease(pose, next, rate, dt) : next;
+            posed = true;
+            pose.Breath = 0.0001f + breath;
+            pose.Idle = idle;
+            animator.Strike(pose, kind);
+        }
+
+        /// <summary>Advances a walk cycle by the ground covered, so the feet do not skate.</summary>
+        public static float Stride(float phase, float metres) => Mathf.Repeat(phase + metres * StepRadiansPerMetre, Mathf.PI * 2f);
+
+        /// <summary>Next time it is shown it starts straight in the new pose.</summary>
+        public void Snap() { posed = false; hasLast = false; dynamics = default; }
+    }
+}
