@@ -192,6 +192,47 @@ namespace Mountain
             return way;
         }
 
+        const float Settle = 7f;
+
+        /// <summary>
+        /// One instant of walking. People go the way they face: they turn toward where they
+        /// want to go no faster than "turn" (deg/s), and slow while it is off to the side, so
+        /// that to go back they stop and turn round, and never walk backwards.
+        /// </summary>
+        public static void Gait(ref Vector2 facing, ref float speed, Vector2 wanted, float pace, float turn, float accel, float dt)
+        {
+            float off = Vector2.SignedAngle(facing, wanted);
+            // Quickest when far out, easing as they come round, so that small changes of mind
+            // from one instant to the next hardly show.
+            float step = Mathf.Clamp(off * (1f - Mathf.Exp(-Settle * dt)), -turn * dt, turn * dt);
+            facing = Turn(facing, step).normalized;
+            float onward = Mathf.Max(0f, Mathf.Cos((off - step) * Mathf.Deg2Rad));
+            speed = Mathf.MoveTowards(speed, pace * onward, accel * dt);
+        }
+
+        /// <summary>
+        /// The fastest a skier really goes sideways, m/s: never much faster than they are
+        /// going, so that nobody who has pulled up slides off to the side. One who means to
+        /// go on but is held (by a thing, or someone in front) may still side-step slowly.
+        /// </summary>
+        public static float CrabSpeed(float speed, bool stopping) =>
+            Mathf.Max(stopping ? 0f : 0.6f, Mathf.Min(SideSpeed(speed), speed * 1.2f));
+
+        /// <summary>
+        /// Which way a skier's skis point. "Drift" is how fast they are going to the right of
+        /// the run. Slowing to a stop they swing across the slope toward "across" (1 right,
+        /// -1 left), which is only changed while they are properly under way.
+        /// </summary>
+        public static Vector2 SkiHeading(Vector2 downhill, float speed, float drift, ref int across)
+        {
+            if (across == 0 || speed >= 1.2f && Mathf.Abs(drift) > 0.6f) across = drift < 0f ? -1 : 1;
+            var right = new Vector2(downhill.y, -downhill.x);
+            float slope = speed > 0.4f ? Mathf.Clamp(drift / speed, -1.5f, 1.5f) : 0f;
+            var heading = (downhill + right * slope).normalized;
+            if (speed < 1.2f) heading = Vector2.Lerp(right * across, heading, speed / 1.2f).normalized;
+            return heading;
+        }
+
         /// <summary>How far to the side a skier is some metres on, making for a new line.</summary>
         static float SideAt(float side, float target, float perMetre, float ahead) => Mathf.MoveTowards(side, target, perMetre * ahead);
 

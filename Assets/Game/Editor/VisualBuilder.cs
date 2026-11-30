@@ -229,13 +229,33 @@ namespace Mountain.EditorTools
                 return asset;
             }
             var desktop = Tune("PC_RPAsset", 150f, 4, 1f);
-            Tune("Mobile_RPAsset", 70f, 1, 1f);         // 4x edges and HDR are for the desktop only
+            var light = Tune("Mobile_RPAsset", 60f, 1, 1f);     // 4x edges and HDR are for the desktop only
+            // One 1024 map stretched over 70 m made shadows of blocks about 14 cm across. A sharper
+            // map, a close-up slice of its own and soft edges bring that to about 2 cm near the rider.
+            if (light) Shadows(light, 2048, 2, SoftShadowQuality.Low);
             if (!desktop) return;
+            Shadows(desktop, 2048, 3, SoftShadowQuality.Low);
             // Each cascade draws its shadow casters afresh. Three do: about 18, 54 and 150 m.
             desktop.shadowCascadeCount = 3;
             desktop.cascade3Split = new Vector2(0.12f, 0.36f);
             // Nothing here looks through itself, so no copy of the picture is needed.
             desktop.supportsCameraOpaqueTexture = false;
+        }
+
+        /// <summary>
+        /// Shadow sharpness. The pipeline asset offers these only to its inspector, so they are
+        /// written through its saved fields.
+        /// </summary>
+        static void Shadows(UniversalRenderPipelineAsset asset, int resolution, int cascades, SoftShadowQuality quality)
+        {
+            var saved = new SerializedObject(asset);
+            saved.FindProperty("m_MainLightShadowmapResolution").intValue = resolution;
+            saved.FindProperty("m_ShadowCascadeCount").intValue = cascades;
+            saved.FindProperty("m_SoftShadowsSupported").boolValue = true;
+            saved.FindProperty("m_SoftShadowQuality").intValue = (int)quality;
+            if (cascades == 2) saved.FindProperty("m_Cascade2Split").floatValue = 0.22f;
+            saved.ApplyModifiedPropertiesWithoutUndo();
+            EditorUtility.SetDirty(asset);
         }
     }
 }

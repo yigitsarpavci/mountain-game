@@ -36,7 +36,7 @@ namespace Mountain
         BodyDynamics dynamics;
         float retract;
         float idleClock;
-        float plantTimer, plantSide, lastEdgeSign;
+        PolePlanter planter;
         float airTime;
         Vector3 lastVelocity;
         bool wasGrounded = true;
@@ -249,23 +249,9 @@ namespace Mountain
             }
             pose.Land = Blend(pose.Land, landTarget, 10f);
 
-            if (skiing && grounded && !motor.Grinding && !motor.Pushing && !motor.Braking && speed > 4f)
-            {
-                if (Mathf.Abs(motor.Edge) > 0.35f)
-                {
-                    float side = Mathf.Sign(motor.Edge);
-                    if (side != lastEdgeSign && plantTimer <= 0f) { plantSide = side; plantTimer = 0.001f; }
-                    lastEdgeSign = side;
-                }
-                else if (Mathf.Abs(motor.Edge) < 0.15f) lastEdgeSign = 0f;
-            }
-            if (plantTimer > 0f)
-            {
-                plantTimer += dt / 0.42f;
-                if (plantTimer >= 1f) plantTimer = 0f;
-            }
-            pose.Plant = plantTimer;
-            pose.PlantSide = plantSide;
+            planter.Step(motor.Edge, skiing && grounded && !motor.Grinding && !motor.Pushing && !motor.Braking && speed > 4f, dt);
+            pose.Plant = planter.Plant;
+            pose.PlantSide = planter.Side;
 
             idleClock = Mathf.Repeat(idleClock + dt, RiderPoser.IdleWrap);
             pose.Idle = idleClock;
@@ -443,6 +429,8 @@ namespace Mountain
             SetActive(board.transform, boarding || carrying == MoveKind.Snowboard);
             if (skiing) { AtFeet(skiL.transform); AtFeet(skiR.transform); }
             if (boarding) AtFeet(board.transform);
+            // How each boot is tipped to lie flat on the deck under it.
+            Quaternion soleL = Quaternion.identity, soleR = Quaternion.identity;
             if (p.Free) { }     // a fallen body is already clear of the snow; its gear is placed afterwards
             else if (boarding)
             {
@@ -452,18 +440,24 @@ namespace Mountain
                 if (pose.Push > 0.1f) centre = p.FootL;     // the back foot is off the board
                 float moved = board.Shape(body, centre, p.SkiYawL, p.SkiRollL, p.SkiBendL, snow).y - centre.y;
                 if (motor && motor.Grinding) moved += board.RestOnRail(motor.RailPath, motor.RailHalfWidth);
-                footL.y += moved;
-                footR.y += moved;
+                float rail = moved - (board.Stand(centre, out _).y - RiderPoser.AnkleHeight);
+                if (!(motor && motor.Grinding)) rail = 0f;
+                footL = Strapped(board, footL, rail, out soleL);
+                if (pose.Push > 0.1f) footR.y += moved;     // the back foot is on the snow beside it
+                else footR = Strapped(board, footR, rail, out soleR);
             }
             else if (skiing)
             {
-                footL = skiL.Shape(body, p.FootL, p.SkiYawL, p.SkiRollL, p.SkiBendL, snow);
-                footR = skiR.Shape(body, p.FootR, p.SkiYawR, p.SkiRollR, p.SkiBendR, snow);
+                skiL.Shape(body, p.FootL, p.SkiYawL, p.SkiRollL, p.SkiBendL, snow);
+                skiR.Shape(body, p.FootR, p.SkiYawR, p.SkiRollR, p.SkiBendR, snow);
+                float liftL = 0f, liftR = 0f;
                 if (motor && motor.Grinding)
                 {
-                    footL.y += skiL.RestOnRail(motor.RailPath, motor.RailHalfWidth);
-                    footR.y += skiR.RestOnRail(motor.RailPath, motor.RailHalfWidth);
+                    liftL = skiL.RestOnRail(motor.RailPath, motor.RailHalfWidth);
+                    liftR = skiR.RestOnRail(motor.RailPath, motor.RailHalfWidth);
                 }
+                footL = Strapped(skiL, p.FootL, liftL, out soleL);
+                footR = Strapped(skiR, p.FootR, liftR, out soleR);
             }
             else if (kind == MoveKind.Walk)
             {
@@ -528,13 +522,13 @@ namespace Mountain
             }
             else if (boarding)
             {
-                Boot(bootL, footL, p.SkiYawL, p.SkiRollL, 80f);
-                Boot(bootR, footR, p.SkiYawL, p.SkiRollL, 95f);
+                Boot(bootL, footL, p.SkiYawL, p.SkiRollL, 80f, soleL);
+                Boot(bootR, footR, p.SkiYawL, pose.Push > 0.1f ? 0f : p.SkiRollL, 95f, soleR);
             }
             else
             {
-                Boot(bootL, footL, p.SkiYawL, skiing ? p.SkiRollL : 0f, 0f);
-                Boot(bootR, footR, p.SkiYawR, skiing ? p.SkiRollR : 0f, 0f);
+                Boot(bootL, footL, p.SkiYawL, skiing ? p.SkiRollL : 0f, 0f, soleL);
+                Boot(bootR, footR, p.SkiYawR, skiing ? p.SkiRollR : 0f, 0f, soleR);
             }
 
             ShowProp(p);
@@ -543,8 +537,20 @@ namespace Mountain
             SetActive(poleR, poles);
             if (carrying != MoveKind.Walk) Carry(carrying, p);
             if (!poles) return;
+            if (skiing && snow && !p.Free)
+            {
+                p.PoleTipL = OnSnow(p.HandL, p.PoleTipL, snow);
+                p.PoleTipR = OnSnow(p.HandR, p.PoleTipR, snow);
+            }
             Bone(poleL, p.HandL, p.PoleTipL, 0.025f);
             Bone(poleR, p.HandR, p.PoleTipR, 0.025f);
+        }
+
+        /// <summary>A pole's tip rests on the snow where it really is: a bump beside the skis lifts it.</summary>
+        Vector3 OnSnow(Vector3 hand, Vector3 tip, Collider snow)
+        {
+            float floor = SkiShape.GroundHeight(body, tip, snow) + RiderPoser.SnowLine;
+            return tip.y < floor ? RiderPoser.KeepPole(hand, tip, floor) : tip;
         }
 
         /// <summary>Sets a joint's cap at the bend, facing the way the joint points.</summary>
@@ -636,11 +642,20 @@ namespace Mountain
             ski.transform.localPosition = middle - rotation * centre;
         }
 
-        static void Boot(Transform boot, Vector3 ankle, float yaw, float roll, float stance)
+        /// <summary>An ankle moved onto the deck under it, with the tilt its boot needs to lie flat there.</summary>
+        static Vector3 Strapped(SkiShape deck, Vector3 ankle, float lift, out Quaternion sole)
+        {
+            var on = deck.Stand(ankle, out var up);
+            sole = Quaternion.FromToRotation(deck.LaidUp, up);
+            on.y += lift;
+            return on;
+        }
+
+        static void Boot(Transform boot, Vector3 ankle, float yaw, float roll, float stance, Quaternion tilt)
         {
             // Tip with the ski or board first, then turn the boot to its stance angle on it.
-            var rotation = Quaternion.Euler(0f, yaw, 0f) * Quaternion.Euler(0f, 0f, -roll)
-                           * Quaternion.Euler(0f, stance, 0f);
+            var rotation = tilt * (Quaternion.Euler(0f, yaw, 0f) * Quaternion.Euler(0f, 0f, -roll)
+                                   * Quaternion.Euler(0f, stance, 0f));
             boot.localPosition = ankle + rotation * new Vector3(0f, -0.04f, 0.04f);
             boot.localRotation = rotation;
         }

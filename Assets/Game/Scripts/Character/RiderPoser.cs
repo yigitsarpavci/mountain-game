@@ -132,6 +132,46 @@ namespace Mountain
     }
 
     /// <summary>
+    /// When the poles are planted: one touch as each new turn begins, with the pole on the
+    /// inside of it. Pure rules, so they can be tested.
+    /// </summary>
+    public struct PolePlanter
+    {
+        public const float Duration = 0.45f;                // one whole plant, s
+        public const float Starts = 0.35f, Ends = 0.15f;    // edge at which a turn begins, and is over
+        public const float LongestWait = 0.15f;             // how late a plant may still start, s
+
+        public float Plant;     // 0..1 through the plant; 0 = none
+        public float Side;      // which pole, -1 left or 1 right
+        float turn, waiting, waited;
+
+        /// <param name="allowed">Whether this is skiing in which poles are planted at all.</param>
+        public void Step(float edge, bool allowed, float dt)
+        {
+            if (!allowed) waiting = 0f;
+            else if (Mathf.Abs(edge) > Starts)
+            {
+                float side = Mathf.Sign(edge);
+                if (side != turn) { turn = waiting = side; waited = 0f; }
+            }
+            else if (Mathf.Abs(edge) < Ends) turn = waiting = 0f;
+
+            if (waiting != 0f)
+            {
+                // In quick turns the other arm may not have finished: this one follows as soon
+                // as it has, but not so late that it would come in the middle of the turn.
+                if (Plant <= 0f) { Side = waiting; Plant = 0.0001f; waiting = 0f; }
+                else if ((waited += dt) > LongestWait) waiting = 0f;
+            }
+            if (Plant > 0f)
+            {
+                Plant += dt / Duration;
+                if (Plant >= 1f) Plant = 0f;
+            }
+        }
+    }
+
+    /// <summary>
     /// Procedural animation: computes every joint from a few numbers, with no animation files.
     /// It is a pure function, so it can be tested.
     /// </summary>
@@ -144,6 +184,9 @@ namespace Mountain
 
         public const float HockeyAngle = 76f;
         public const float PoleLength = 1.12f, SnowLine = 0.03f;
+        // A pole plant: where the tip touches, as an angle from straight ahead out to its own
+        // side, and the steepest the pole may stand, deg.
+        const float PlantHeading = 35f, SteepestPlant = 70f, PlantDepth = 0.08f;
         public const float IdleWrap = Tau * 100f;      // the idle clock's period: every rate on it is a multiple of 0.01
 
         /// <summary>The ATV's handlebar: the middle it turns about, and how far out each grip is.</summary>
@@ -294,7 +337,9 @@ namespace Mountain
         {
             if ((tip - oldHand).sqrMagnitude < 1e-6f) return hand;      // no pole shown: it rides in the hand
             if (!poles) return tip + (hand - oldHand);
-            if (tip.y > SnowLine + 0.02f) tip += hand - oldHand;        // a tip in the snow stays where it is
+            // A tip in the snow stays where it is; one well clear of it comes along with the
+            // hand; in between, partly, so that it never jumps from one to the other.
+            tip += (hand - oldHand) * Mathf.InverseLerp(SnowLine, SnowLine + 0.2f, tip.y);
             return KeepPole(hand, tip);
         }
 
@@ -302,17 +347,18 @@ namespace Mountain
         /// A pole is rigid: the tip goes a pole's length from the hand, toward where it was
         /// aimed, and if that is under the snow it swings up until it just rests on it.
         /// </summary>
-        public static Vector3 KeepPole(Vector3 hand, Vector3 tip)
+        /// <param name="floor">The lowest the tip may go: the snow under it.</param>
+        public static Vector3 KeepPole(Vector3 hand, Vector3 tip, float floor = SnowLine)
         {
             var along = tip - hand;
             if (along.sqrMagnitude < 1e-6f) return tip;
             tip = hand + along.normalized * PoleLength;
-            if (tip.y >= SnowLine) return tip;
-            float drop = hand.y - SnowLine;
+            if (tip.y >= floor) return tip;
+            float drop = hand.y - floor;
             float reach = Mathf.Sqrt(Mathf.Max(0f, PoleLength * PoleLength - drop * drop));
             var flat = new Vector3(along.x, 0f, along.z);
             flat = flat.sqrMagnitude > 1e-6f ? flat.normalized * reach : Vector3.back * reach;
-            return new Vector3(hand.x + flat.x, SnowLine, hand.z + flat.z);
+            return new Vector3(hand.x + flat.x, floor, hand.z + flat.z);
         }
 
         /// <summary>How the legs answer the ground just ahead: up (positive) for a rise, down for a drop.</summary>
@@ -331,13 +377,19 @@ namespace Mountain
             }
             float down = Mathf.Min(0.35f, Mathf.Max(Excess(p.HipL, footL), Excess(p.HipR, footR)));
             if (down <= 0f) return;
+            bool rigidL = FullLength(p.HandL, p.PoleTipL), rigidR = FullLength(p.HandR, p.PoleTipR);
             var drop = Vector3.down * down;
             p.Hip += drop; p.HipL += drop; p.HipR += drop;
             p.Chest += drop; p.Head += drop;
             p.ShoulderL += drop; p.ShoulderR += drop;
             p.ElbowL += drop; p.ElbowR += drop;
             p.HandL += drop; p.HandR += drop;
+            // Poles come down with the hands, without growing shorter or going into the snow.
+            if (rigidL) p.PoleTipL = KeepPole(p.HandL, p.PoleTipL + drop);
+            if (rigidR) p.PoleTipR = KeepPole(p.HandR, p.PoleTipR + drop);
         }
+
+        static bool FullLength(Vector3 hand, Vector3 tip) => Mathf.Abs((tip - hand).magnitude - PoleLength) < 0.001f;
 
         /// <summary>
         /// On a steep pitch a skier gets forward and lower: shins pressed into the boots,
@@ -717,21 +769,38 @@ namespace Mountain
         }
 
         /// <summary>
-        /// A pole plant: a flick of the wrist takes the hand forward and out, the tip touches the
-        /// snow ahead beside the boot, the skier passes it, and the hand lets it swing back.
+        /// A pole plant: the wrist flicks the hand forward and out, the pole swings round its
+        /// own side until the tip touches the snow ahead, and as the skier passes, it trails
+        /// back again. The pole is swung by its angles. Aiming the tip at a point instead
+        /// would whip it right round whenever that point passed under the hand.
         /// </summary>
         static void PlantPole(in PoseInput i, float side, float weight, ref Vector3 hand, ref Vector3 tip)
         {
             if (i.Plant <= 0f || i.PlantSide * side <= 0f || weight <= 0f) return;
             float t = Mathf.Clamp01(i.Plant);
-            float reach = Mathf.SmoothStep(0f, 1f, t / 0.3f);
-            float letGo = Mathf.SmoothStep(0f, 1f, (t - 0.6f) / 0.4f);
+            float reach = Mathf.SmoothStep(0f, 1f, t / 0.42f);
+            float letGo = Mathf.SmoothStep(0f, 1f, (t - 0.46f) / 0.54f);
             float w = reach * (1f - letGo) * weight;
-            float pass = Mathf.SmoothStep(0f, 1f, (t - 0.25f) / 0.4f);
-            // Aimed below the snow: KeepPole rests it on the surface a pole's length away.
-            var touch = new Vector3(hand.x + side * 0.16f, -0.6f, Mathf.Lerp(hand.z + 0.45f, hand.z - 0.15f, pass));
-            hand = Vector3.Lerp(hand, hand + new Vector3(side * 0.06f, -0.06f, 0.18f), w);
-            tip = Vector3.Lerp(tip, touch, w);
+            var rest = AboveSnow(tip) - hand;       // as the pole would lie without the plant
+            hand += new Vector3(side * 0.06f, -0.06f, 0.18f) * w;
+            float length = rest.magnitude;
+            if (length < 1e-3f) return;
+
+            // Heading: 0 straight ahead, 90 straight out to this side, 180 straight back. A
+            // pole trailing a little inward counts past 180, so the way forward is always
+            // round the outside, never through the legs.
+            float heading = Mathf.Atan2(side * rest.x, rest.z) * Mathf.Rad2Deg;
+            if (heading < -90f) heading += 360f;
+            // Aimed a little under the surface, so that it still reaches the snow when the arm
+            // cannot go quite as far as the flick asks (KeepPole then rests it on top).
+            float touch = Mathf.Min(SteepestPlant, Mathf.Asin(Mathf.Clamp01((hand.y - SnowLine + PlantDepth) / PoleLength)) * Mathf.Rad2Deg);
+            float dip = Mathf.Asin(Mathf.Clamp(-rest.y / length, -1f, 1f)) * Mathf.Rad2Deg;
+            heading = Mathf.Lerp(heading, PlantHeading, w) * Mathf.Deg2Rad;
+            dip = Mathf.Lerp(dip, touch, w) * Mathf.Deg2Rad;
+            var way = new Vector3(side * Mathf.Sin(heading) * Mathf.Cos(dip), -Mathf.Sin(dip), Mathf.Cos(heading) * Mathf.Cos(dip));
+            // With no weight this is just where the pole lay, so the plant starts and ends
+            // without a jump (KeepPole makes it full length, and keeps it out of the snow).
+            tip = hand + way * Mathf.Lerp(length, PoleLength, w);
         }
 
         /// <summary>

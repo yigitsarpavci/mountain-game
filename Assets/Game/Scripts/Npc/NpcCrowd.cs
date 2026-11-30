@@ -32,7 +32,6 @@ namespace Mountain
         const float SkierSeen = 420f, AfootSeen = 260f, ShadowWithin = 32f;
         // Beyond these a skier no longer looks out for obstacles, or only every few frames.
         const float SteerWithin = 420f, SteerOftenWithin = 120f;
-        const float StrideLength = 1.45f;
         // Nobody starts off within these of where the player does, m.
         const float StartClearAfoot = 6f, StartClearSkiing = 30f;
         // How much room each needs to get by something, m.
@@ -74,6 +73,9 @@ namespace Mountain
             public int piste;
             public bool boarder;
             public float distance, speed, cruise, swing, width, turnPhase, turn, rest, side;
+            public float drift, advance;        // how fast they really go to the side, and down the run
+            public bool stopping, bending;      // pulling up; taking another line than the one they wanted
+            public int pull, across;            // the side they pull up on, and which way they stand across
             public int colour;
             public Live live;           // the live figure standing in for them while near, or null
             public bool carries;        // walks about with skis on their back
@@ -82,7 +84,8 @@ namespace Mountain
             public bool away;                    // between runs: not on the mountain for the moment
             // walking
             public Vector3 target, velocity;
-            public float walked, pause, step, headway, patience;
+            public float walked, pause, headway, patience;
+            public float gait;                  // how fast their legs are going: the ground they really cover
             public int pauseStyle, hand;         // hand: which side they are passing something on
             public float stride = 1f;            // long or short in their step
             public int seed;                     // for the moments at which they do things
@@ -91,6 +94,9 @@ namespace Mountain
             public float lastTrackDist;
             public int lastStep;
         }
+
+        /// <summary>The ground covered in one whole walk cycle, m: the same near and far, as the puppets step.</summary>
+        static readonly float StrideLength = Mathf.PI * 2f / Puppet.Stride(0f, 1f);
 
         ObstacleMap obstacles;
         FootprintTrail npcTracks;
@@ -301,7 +307,6 @@ namespace Mountain
                 p.pauseStyle = random.Next(3);
                 // No two are at the same point of their stride.
                 p.walked = Range(0f, 1f);
-                p.step = Range(0f, Mathf.PI * 2f);
                 p.lastStep = Mathf.FloorToInt(p.walked * 2f);
                 Wear(p, p.clothes.stand);
             }
@@ -313,6 +318,10 @@ namespace Mountain
         void Place(Person p)
         {
             var piste = MountainShape.Pistes[p.piste];
+            p.drift = p.advance = 0f;
+            p.across = 0;
+            p.stopping = p.bending = false;
+            p.free = p.sight = 0f;               // look again at once
             p.at = NpcSpacing.OnRun(piste, p.distance, p.side);
             sliding[p.slot] = p.at;
             var d = NpcSpacing.Downhill(piste, p.distance);
@@ -523,7 +532,7 @@ namespace Mountain
                 case Role.Skier:
                 {
                     kind = p.boarder ? MoveKind.Snowboard : MoveKind.Ski;
-                    bool resting = p.rest > 0f && p.speed < 1.5f;
+                    bool resting = p.stopping && p.speed < 1.5f;
                     // Small corrections all the time, on top of the turns.
                     float busy = Mathf.Clamp01(p.speed / 8f);
                     float turn = Mathf.Clamp(p.turn + (Mathf.PerlinNoise(clock * 1.7f, p.phase) - 0.5f) * 0.16f * busy, -1f, 1f);
@@ -536,17 +545,18 @@ namespace Mountain
                     pose.Tuck = !p.boarder && Mathf.Abs(turn) < 0.15f && p.speed > p.cruise * 0.98f ? 0.8f
                               : 0.1f + 0.12f * Mathf.PerlinNoise(clock * 0.9f, 3.3f) * busy;
                     pose.Brake = resting && !p.boarder ? 0.7f : 0f;
-                    pose.Push = !resting && p.speed < 2.5f && !p.boarder ? 1f : 0f;
+                    // Poling only to get going: not while pulling up, nor held where they are.
+                    pose.Push = !p.stopping && p.speed < 2.5f && p.advance > 0.3f && !p.boarder ? 1f : 0f;
                     pose.PushPhase = Mathf.Repeat(clock * 0.9f, 1f);
                     ease = 7f;
                     break;
                 }
                 case Role.Walker:
                 {
-                    float speed = p.velocity.magnitude;
-                    p.step = Puppet.Stride(p.step, speed * dt / (p.scale * p.stride));
+                    float speed = p.gait;
                     pose.Walk = Mathf.InverseLerp(0.1f, 1f, speed) * 0.95f;
-                    pose.WalkPhase = p.step;
+                    // The same step as the still figures take, so nothing jumps on changing over.
+                    pose.WalkPhase = Mathf.Repeat(p.walked, 1f) * Mathf.PI * 2f;
                     if (speed < 0.1f)
                     {
                         pose.Edge = (Mathf.PerlinNoise(clock * 0.25f, p.phase) - 0.5f) * 0.5f;      // shifting their weight
@@ -725,6 +735,9 @@ namespace Mountain
             // At the bottom they pull up, and are gone only once nobody would see it.
             if (done && !sight.Notices(p.at)) { Leave(p); return; }
             bool resting = p.rest > 0f || done;
+            // The side to pull up on is chosen once, as they start to.
+            if (resting && !p.stopping) p.pull = Mathf.Sin(p.turnPhase) + 0.01f >= 0f ? 1 : -1;
+            p.stopping = resting;
             // Speed drifts with the terrain and the mood, and takes time to change.
             float wanted = resting ? 0f : p.cruise * (0.75f + 0.5f * Mathf.PerlinNoise(Time.time * 0.09f + p.phase, 1.7f));
             p.speed = Mathf.MoveTowards(p.speed, wanted, (resting ? 3.5f : 1.6f) * dt);
@@ -741,7 +754,7 @@ namespace Mountain
             // Linked turns of uneven size: a weave whose width and rhythm wander.
             p.turnPhase += p.speed * dt / p.swing * (0.8f + 0.4f * Mathf.PerlinNoise(p.phase, p.distance * 0.02f));
             float reach = p.width * (0.5f + 0.8f * Mathf.PerlinNoise(p.distance * 0.013f, p.phase + 3f));
-            float wantedSide = resting ? Mathf.Sign(Mathf.Sin(p.turnPhase) + 0.01f) * Mathf.Min(piste.HalfWidth - 3f, p.width + 5f)
+            float wantedSide = resting ? p.pull * Mathf.Min(piste.HalfWidth - 3f, p.width + 5f)
                                        : Mathf.Sin(p.turnPhase) * reach;
             if (Mathf.Abs(shift) > 0.01f)
             {
@@ -755,6 +768,7 @@ namespace Mountain
             if (range > SteerWithin * SteerWithin)
             {
                 p.dodge = wantedSide;
+                p.bending = false;
                 p.free = p.sight = 100f;
             }
             else if (p.sight <= 0f || range < SteerOftenWithin * SteerOftenWithin || (Time.frameCount + p.slot) % 6 == 0)
@@ -762,7 +776,11 @@ namespace Mountain
                 p.sight = Mathf.Clamp(p.speed * 1.8f, 5f, 18f);
                 p.dodge = NpcSteering.PassSide(obstacles, piste, p.distance, p.side, wantedSide, p.dodge,
                                                p.speed, p.sight, SkierRadius, out p.free);
+                p.bending = p.dodge != wantedSide;
             }
+            // Between looks, one whose way was clear follows their line as it moves on. Making
+            // for where it was at the last look would take them there in jerks.
+            else if (!p.bending) p.dodge = wantedSide;
             // With no clear way through they check their speed, which also lets them turn harder.
             if (p.free < p.sight) p.speed = Mathf.MoveTowards(p.speed, Mathf.Min(p.speed, 1f + p.free * 0.5f), 7f * dt);
             if (p.free < 1.2f && !done)
@@ -772,24 +790,28 @@ namespace Mountain
                 if (p.stuck > 2.5f && !sight.Notices(p.at)) { Leave(p); return; }
             }
             else p.stuck = 0f;
-            float side = p.free > 0.3f ? Mathf.MoveTowards(p.side, p.dodge, NpcSteering.SideSpeed(p.speed) * dt) : p.side;
+            float side = p.free > 0.3f
+                       ? Mathf.MoveTowards(p.side, p.dodge, NpcSteering.CrabSpeed(p.speed, p.stopping) * dt) : p.side;
             // Whatever would take them into someone's room is not done.
             if (!NpcSpacing.Glide(piste, p.distance, p.side, ref distance, ref side, sliding, p.slot))
                 p.speed = Mathf.MoveTowards(p.speed, 0f, 10f * dt);
             float gone = distance - p.distance;
             p.distance = distance;
             p.side = side;
-            float slope = p.speed > 0.4f ? (p.side - previous) / Mathf.Max(1e-4f, p.speed * dt) : 0f;
-            slope = Mathf.Clamp(slope, -1.5f, 1.5f);
+            if (dt > 1e-4f)
+            {
+                // Their skis answer to how they have been going, not to each frame's nudge.
+                float follow = 1f - Mathf.Exp(-6f * dt);
+                p.drift = Mathf.Lerp(p.drift, (p.side - previous) / dt, follow);
+                p.advance = Mathf.Lerp(p.advance, gone / dt, follow);
+            }
 
             var d = NpcSpacing.Downhill(piste, p.distance);
-            var across = new Vector2(d.y, -d.x);
             var at = NpcSpacing.OnRun(piste, p.distance, p.side);
             p.at = sliding[p.slot] = at;
             motion[p.slot] = dt > 1e-4f ? d * (gone / dt) : Vector2.zero;
-            var heading = (d + across * slope).normalized;
             // Stopped skiers stand across the slope so as not to slide.
-            if (p.speed < 1.2f) heading = Vector2.Lerp(across * Mathf.Sign(p.side + 0.01f), heading, p.speed / 1.2f).normalized;
+            var heading = NpcSteering.SkiHeading(d, p.speed, p.drift, ref p.across);
             var position = new Vector3(at.x, MountainShape.Height(at.x, at.y), at.y);
             p.renderer.enabled = range < SkierSeen * SkierSeen;
             if (!p.renderer.enabled)
@@ -850,7 +872,9 @@ namespace Mountain
                 p.pause -= dt;
                 p.velocity = Vector3.zero;
                 // Standing, they still step aside for whoever comes too close.
+                var stood = p.at;
                 if (!NpcSpacing.Clear(p.at, afoot, NpcSpacing.WalkerGap, p.slot)) Step(p, p.at, dt);
+                if (Legs(p, stood, dt)) { TakeStep(p, eye, dt); return; }
                 Wear(p, p.pauseStyle == 1 ? (CupRaised(p, clock) ? p.clothes.drink : p.clothes.standRelaxed)
                         : AtEase(p, clock) ? p.clothes.stand : p.clothes.standRelaxed);
                 // Looking about: now and then they turn to see something else.
@@ -884,8 +908,9 @@ namespace Mountain
 
             var direction = to.normalized;
             // Step round the player, as anyone would, though nothing would stop them.
-            var away = p.body.position - eye;
-            away.y = 0f;
+            // Only a player down on the snow: not one passing overhead on a lift or in the air.
+            var offPlayer = p.at - playerAt;
+            var away = new Vector3(offPlayer.x, 0f, offPlayer.y);
             float close = away.magnitude;
             if (close < 1.8f && close > 0.01f) direction = (direction + away.normalized * ((1.8f - close) * 1.3f)).normalized;
 
@@ -898,35 +923,38 @@ namespace Mountain
             var clear = NpcSteering.Around(obstacles, p.at, round, Mathf.Min(1.7f, left), WalkerRadius, ref p.hand);
             // Nobody keeps quite the same pace all the way.
             float pace = p.cruise * slow * (0.85f + 0.3f * Mathf.PerlinNoise(clock * 0.13f, p.phase + 9f));
-            var desired = new Vector3(clear.x, 0f, clear.y) * pace;
-            p.velocity = Vector3.MoveTowards(p.velocity, desired, (p.hand != 0 || slow < 1f ? 3.5f : 1.6f) * dt);
-            var stepped = p.at + Flat(p.velocity) * dt;
+            var facing = Flat(p.body.forward).normalized;
+            if (facing == Vector2.zero) facing = clear;
+            float speed = p.velocity.magnitude;
+            bool pressed = p.hand != 0 || slow < 1f;
+            NpcSteering.Gait(ref facing, ref speed, clear, pace, pressed ? 240f : 180f, pressed ? 3.5f : 1.6f, dt);
+            p.body.rotation = Quaternion.LookRotation(new Vector3(facing.x, 0f, facing.y));
+            p.velocity = new Vector3(facing.x, 0f, facing.y) * speed;
+            var stepped = p.at + facing * (speed * dt);
             // And whatever their stride would carry them into stops them.
             var held = obstacles.PushOut(stepped, WalkerRadius * 0.85f);
-            if ((held - stepped).sqrMagnitude > 1e-8f)
-            {
-                var out_ = (held - stepped).normalized;
-                var outward = new Vector3(out_.x, 0f, out_.y);
-                p.velocity -= outward * Mathf.Min(0f, Vector3.Dot(p.velocity, outward));
-            }
             var from = p.at;
-            var next = Step(p, held, dt);
-            // Held back by someone, their stride shortens to the ground really covered.
-            if ((p.at - held).sqrMagnitude > 1e-6f && dt > 1e-4f)
-            {
-                var real = (p.at - from) / dt;
-                p.velocity = Vector3.ClampMagnitude(new Vector3(real.x, 0f, real.y), pace);
-            }
-            if (p.velocity.sqrMagnitude > 0.04f)
-                p.body.rotation = Quaternion.RotateTowards(p.body.rotation, Quaternion.LookRotation(p.velocity), 160f * dt);
-            else
-            {
-                Wear(p, p.clothes.stand);
-                return;
-            }
+            Step(p, held, dt);
+            // Held back by something or someone, their legs go only as fast as they really get on.
+            if (Legs(p, from, dt)) TakeStep(p, eye, dt);
+            else Wear(p, p.clothes.stand);
+        }
 
+        /// <summary>
+        /// Sets their legs going as fast as they really move, whichever way they are shifted,
+        /// and says whether that is enough to be stepping rather than standing.
+        /// </summary>
+        static bool Legs(Person p, Vector2 from, float dt)
+        {
+            if (dt > 1e-4f) p.gait = Mathf.MoveTowards(p.gait, Vector2.Distance(from, p.at) / dt, 8f * dt);
+            return p.gait > 0.2f;
+        }
+
+        /// <summary>A walking figure's next picture, and the prints it leaves.</summary>
+        void TakeStep(Person p, Vector3 eye, float dt)
+        {
             // The legs follow the distance covered, so feet do not skate.
-            p.walked += p.velocity.magnitude * dt / (StrideLength * p.scale * p.stride);
+            p.walked += p.gait * dt / (StrideLength * p.scale * p.stride);
             var frames = p.clothes.walk;
             Wear(p, frames[(int)(Mathf.Repeat(p.walked, 1f) * frames.Length) % frames.Length]);
 
@@ -935,10 +963,11 @@ namespace Mountain
             if (stepIndex != p.lastStep)
             {
                 p.lastStep = stepIndex;
-                if (npcTracks != null && (next - eye).sqrMagnitude < 95f * 95f && p.velocity.sqrMagnitude > 0.09f)
+                var next = p.body.position;
+                if (npcTracks != null && (next - eye).sqrMagnitude < 95f * 95f)
                 {
                     var norm = MountainShape.Normal(next.x, next.z, 1f);
-                    var dir = p.velocity.normalized;
+                    var dir = p.body.forward;
                     var side = Vector3.Cross(norm, dir).normalized * ((stepIndex & 1) == 0 ? -0.14f : 0.14f) * p.scale;
                     npcTracks.Stamp(next + side, dir, norm, 1f, 1f);
                 }

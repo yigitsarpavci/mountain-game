@@ -13,6 +13,35 @@ public static class Shots
     static async Task Wait(float s) { float end = Time.time + s; while (Time.time < end) await Task.Delay(5); }
     static async Task Press(RiderInput input) { r.Override = input; await Wait(0.15f); r.Override = new RiderInput(); await Wait(0.15f); }
 
+    /// <summary>How far (m) the deepest point under a boot's sole is below the top of the deck it stands on.</summary>
+    static float Sunk(Transform boot, SkiShape deck)
+    {
+        var mesh = deck.GetComponent<MeshFilter>().sharedMesh;
+        var v = mesh.vertices;
+        const int rows = 15, per = 8;
+        float worst = 0f;
+        foreach (float x in new[] { -0.06f, 0f, 0.06f })
+        foreach (float z in new[] { -0.12f, -0.04f, 0.04f, 0.12f, 0.19f })
+        {
+            var point = deck.transform.InverseTransformPoint(boot.TransformPoint(new Vector3(x, -0.074f, z)));
+            for (int row = 0; row < rows - 1; row++)
+            {
+                Vector3 l0 = v[row * per], r0 = v[row * per + 1], l1 = v[(row + 1) * per], r1 = v[(row + 1) * per + 1];
+                Vector3 c0 = (l0 + r0) * 0.5f, c1 = (l1 + r1) * 0.5f, along = c1 - c0, wide = r0 - l0;
+                float t = Vector3.Dot(point - c0, along) / along.sqrMagnitude;
+                if (t < 0f || t > 1f) continue;
+                var centre = c0 + along * t;
+                var right = Vector3.ProjectOnPlane(wide, along).normalized;
+                float side = Vector3.Dot(point - centre, right);
+                if (Mathf.Abs(side) > wide.magnitude * 0.5f) continue;      // beside the deck, nothing to sink into
+                var normal = Vector3.Cross(along, right).normalized;
+                if (Vector3.Dot(normal, deck.transform.InverseTransformDirection(deck.transform.parent.up)) < 0f) normal = -normal;
+                worst = Mathf.Max(worst, -Vector3.Dot(point - centre, normal));
+            }
+        }
+        return worst;
+    }
+
     public static async Task<string> Take(string kind)
     {
         UnityEditor.EditorApplication.isPaused = false;
@@ -301,6 +330,38 @@ public static class Shots
             await Wait(0.8f);
             cam.distance = 16f; cam.height = 11f; cam.Orbit(35f, 0f);
             await Wait(2f);
+        }
+        else if (kind.StartsWith("gear-"))
+        {
+            // gear-<board|ski>-<left|right|flat>: riding, seen close up, with how far each sole is inside the deck.
+            var parts = kind.Split('-');
+            m.TravelTo(1);
+            await Wait(0.7f);
+            if (parts[1] == "board") await Press(new RiderInput { ToggleSnowboardPressed = true });
+            else await Press(new RiderInput { ToggleSkiPressed = true });
+            m.Heading = MountainShape.PisteHeading(0, 250f);
+            r.Override = new RiderInput { Throttle = 1 };
+            await Wait(2.5f);
+            float steer = parts[2] == "left" ? -1f : parts[2] == "right" ? 1f : 0f;
+            r.Override = new RiderInput { Steer = steer, Throttle = steer == 0f ? 0.3f : 0f };
+            var animator = m.GetComponentInChildren<RiderAnimator>() ?? m.transform.root.GetComponentInChildren<RiderAnimator>();
+            float deepest = 0f;
+            for (int i = 0; i < 90; i++)
+            {
+                await Task.Delay(16);
+                deepest = Mathf.Max(deepest, Sunk(animator.bootL, parts[1] == "board" ? animator.board : animator.skiL),
+                                             Sunk(animator.bootR, parts[1] == "board" ? animator.board : animator.skiR));
+            }
+            Time.timeScale = 0.01f;
+            cam.enabled = false;
+            var feet = (animator.bootL.position + animator.bootR.position) * 0.5f;
+            var ahead = Quaternion.Euler(0f, m.Heading, 0f) * Vector3.forward;
+            var beside = Vector3.Cross(Vector3.up, ahead);
+            cam.transform.position = feet + beside * 1.5f + ahead * 0.9f + Vector3.up * 0.75f;
+            cam.transform.LookAt(feet + Vector3.up * 0.15f);
+            await Task.Delay(250);
+            UnityEditor.EditorApplication.isPaused = true;
+            return $"{kind}: {m.Kind} {m.SpeedKmh:F0} km/h deepest sole inside deck {deepest * 100f:F1} cm";
         }
         else if (kind.StartsWith("run"))
         {

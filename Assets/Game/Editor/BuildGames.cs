@@ -34,6 +34,11 @@ namespace Mountain.EditorTools
             Directory.CreateDirectory("Builds/Web");
             PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Gzip;
             PlayerSettings.WebGL.decompressionFallback = true;
+            // Growing the web player's memory copies all of it and stalls the game, so it starts
+            // with enough. The code is compiled for speed rather than for a small download.
+            PlayerSettings.WebGL.initialMemorySize = 512;
+            PlayerSettings.SetIl2CppCodeGeneration(UnityEditor.Build.NamedBuildTarget.WebGL, UnityEditor.Build.Il2CppCodeGeneration.OptimizeSpeed);
+            EditorUserBuildSettings.SetPlatformSettings("WebGL", "CodeOptimization", "RuntimeSpeed");
             var options = new BuildPlayerOptions
             {
                 scenes = Scenes,
@@ -42,8 +47,35 @@ namespace Mountain.EditorTools
                 options = BuildOptions.None
             };
             var report = BuildPipeline.BuildPlayer(options);
+            if (report.summary.result == BuildResult.Succeeded) TuneWebPage("Builds/Web/index.html");
             Debug.Log($"[BuildWeb] {report.summary.result} size={report.summary.totalSize / (1024f * 1024f):F1}MB time={report.summary.totalTime.TotalSeconds:F1}s errors={report.summary.totalErrors}");
         }
+        /// <summary>
+        /// Two changes to the page Unity writes. A "Script error." with no details comes from the
+        /// browser (usually inside a frame, as on itch.io), not from the game, and no longer opens
+        /// a dialog; every other error still does. And on high-density screens the game is drawn at
+        /// no more than 1.25 pixels per point: drawing all of a Retina screen's pixels (four times
+        /// as many) was most of the web version's load.
+        /// </summary>
+        static void TuneWebPage(string path)
+        {
+            const string anchor = "showBanner: unityShowBanner,";
+            const string added = anchor + @"
+        devicePixelRatio: Math.min(window.devicePixelRatio || 1, 1.25),
+        errorHandler: function(message) {
+          if (String(message).trim() !== ""Script error."") return false;
+          console.warn('Ignored a ""Script error."" with no details (raised by the browser, not by the game).');
+          return true;
+        },";
+            var html = File.ReadAllText(path);
+            if (!html.Contains(anchor))
+            {
+                Debug.LogError($"[BuildWeb] {path} has changed: the page tuning was not applied.");
+                return;
+            }
+            File.WriteAllText(path, html.Replace(anchor, added));
+        }
+
         public static void RebuildAndBuildWeb()
         {
             PrototypeSceneBuilder.BuildAll();

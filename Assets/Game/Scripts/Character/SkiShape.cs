@@ -35,6 +35,11 @@ namespace Mountain
         Mesh mesh;
         Vector3[] vertices;
         readonly Vector3[] tops = new Vector3[Rows];
+        // How the deck was last laid: where along it a point falls, and which way its top faces.
+        Vector3 laidAt, laidForward = Vector3.forward, laidUp = Vector3.up;
+
+        /// <summary>How far an ankle sits above the top of the deck it is strapped to.</summary>
+        public const float StandHeight = RiderPoser.AnkleHeight - Thickness - Clearance;
 
         /// <summary>World position under the boot, where the track is drawn.</summary>
         public Vector3 Contact { get; private set; }
@@ -102,6 +107,9 @@ namespace Mountain
             var edge = turn * Quaternion.Euler(0f, 0f, -roll);
             var right = edge * Vector3.right;
             var up = edge * Vector3.up;
+            laidAt = new Vector3(ankle.x, 0f, ankle.z);
+            laidForward = turn * Vector3.forward;
+            laidUp = up;
             float sine = Mathf.Abs(Mathf.Sin(roll * Mathf.Deg2Rad));
             float lift = ankle.y - RiderPoser.AnkleHeight;      // above zero when the foot is raised
             var result = ankle;
@@ -150,6 +158,29 @@ namespace Mountain
             mesh.RecalculateBounds();
             return result;
         }
+
+        /// <summary>
+        /// Where an ankle belongs when its boot stands on the deck as it was last laid, at
+        /// the place along it that is level with <paramref name="ankle"/>. The deck follows
+        /// the snow, bends and tips onto its edge, so each boot needs its own spot and tilt:
+        /// moving the boots by the deck's middle alone puts them inside it. Gives the
+        /// direction the top faces there as well.
+        /// </summary>
+        public Vector3 Stand(Vector3 ankle, out Vector3 deckUp)
+        {
+            deckUp = laidUp;
+            if (!mesh) return ankle;
+            float along = Vector3.Dot(new Vector3(ankle.x, 0f, ankle.z) - laidAt, laidForward);
+            float f = Mathf.Clamp(((along - mountOffset) / halfLength + 1f) * 0.5f * (Rows - 1), 0f, Rows - 1.001f);
+            int i = (int)f;
+            var top = Vector3.Lerp(tops[i], tops[i + 1], f - i);
+            var run = (tops[i + 1] - tops[i]).normalized;
+            deckUp = Vector3.ProjectOnPlane(laidUp, run).normalized;
+            return top + deckUp * StandHeight;
+        }
+
+        /// <summary>The way the top faced when laid, before the deck's own rise and fall.</summary>
+        public Vector3 LaidUp => laidUp;
 
         /// <summary>Sets the binding's blocks on the top of the ski, square to it, under the boot.</summary>
         void PlaceBinding(Vector3 up)

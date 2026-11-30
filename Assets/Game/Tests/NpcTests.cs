@@ -112,6 +112,76 @@ namespace Mountain.Tests
             Assert.Less(map.FreeLength(from, from + Vector2.left * 2f, 0.45f, start), 0.3f);
         }
 
+        [TestCase(30f)]
+        [TestCase(60f)]
+        [TestCase(144f)]
+        public void ToGoBackAWalkerTurnsRoundAndNeverWalksBackwards(float fps)
+        {
+            Vector2 facing = Vector2.up;
+            float speed = 1.2f, dt = 1f / fps;
+            var at = Vector2.zero;
+            for (int i = 0; i < Mathf.RoundToInt(3f * fps); i++)
+            {
+                var before = facing;
+                NpcSteering.Gait(ref facing, ref speed, Vector2.down, 1.2f, 180f, 1.6f, dt);
+                var move = facing * (speed * dt);
+                at += move;
+                Assert.GreaterOrEqual(Vector2.Dot(move, facing), 0f, "they go the way they face");
+                Assert.LessOrEqual(Vector2.Angle(before, facing), 180f * dt + 0.05f, "no snapping round");
+            }
+            Assert.Less(Vector2.Angle(facing, Vector2.down), 1f);
+            Assert.AreEqual(1.2f, speed, 0.01f);
+            Assert.Less(at.y, -1f, "well on their way back");
+            Assert.Less(Mathf.Abs(at.x), 0.5f, "having turned about on a small patch");
+        }
+
+        [Test]
+        public void SmallChangesOfMindBarelyTurnAWalker()
+        {
+            // The way round a thing is picked in steps of 25 degrees, and may flip between two.
+            const float dt = 1f / 60f;
+            Vector2 facing = Vector2.up, aside = new(Mathf.Sin(25f * Mathf.Deg2Rad), Mathf.Cos(25f * Mathf.Deg2Rad));
+            float speed = 1f, low = 0f, high = 0f;
+            for (int i = 0; i < 240; i++)
+            {
+                NpcSteering.Gait(ref facing, ref speed, i / 6 % 2 == 0 ? Vector2.up : aside, 1f, 240f, 3.5f, dt);
+                if (i < 120) continue;
+                float heading = Vector2.SignedAngle(Vector2.up, facing);
+                low = i == 120 ? heading : Mathf.Min(low, heading);
+                high = i == 120 ? heading : Mathf.Max(high, heading);
+            }
+            Assert.Less(high - low, 12f);
+        }
+
+        [Test]
+        public void NobodyWhoHasPulledUpSlidesSideways()
+        {
+            Assert.AreEqual(0f, NpcSteering.CrabSpeed(0f, true));
+            Assert.LessOrEqual(NpcSteering.CrabSpeed(0.2f, true), 0.25f);
+            Assert.Greater(NpcSteering.CrabSpeed(0f, false), 0.3f, "one held up may still step round");
+            Assert.AreEqual(NpcSteering.SideSpeed(8f), NpcSteering.CrabSpeed(8f, false), 1e-4f, "under way, as the line was checked");
+        }
+
+        [Test]
+        public void SkisSwingAcrossTheSlopeOnlyOneWayAsASkierStops()
+        {
+            int across = 0;
+            var downhill = Vector2.up;
+            var last = NpcSteering.SkiHeading(downhill, 6f, 3f, ref across);       // heading off to the right
+            for (float speed = 6f; speed >= 0f; speed -= 0.05f)
+            {
+                // The sideways going dies away, and turns the other way just before the stop.
+                float drift = speed > 1.2f ? speed * 0.5f : speed * (0.5f - (1.2f - speed) * 0.8f);
+                var heading = NpcSteering.SkiHeading(downhill, speed, drift, ref across);
+                Assert.Less(Vector2.Angle(last, heading), 12f, $"at {speed} m/s");
+                last = heading;
+            }
+            last = NpcSteering.SkiHeading(downhill, 0f, 0f, ref across);
+            Assert.Less(Vector2.Angle(last, Vector2.right), 1f, "stood across, the way they were going");
+            for (int i = 0; i < 100; i++)
+                Assert.Less(Vector2.Angle(last, NpcSteering.SkiHeading(downhill, 0f, i % 2 == 0 ? 0.8f : -0.8f, ref across)), 1f);
+        }
+
         [Test]
         public void ChairPassengersSitClearOfTheFootrestStrutsAndTheEnds()
         {
