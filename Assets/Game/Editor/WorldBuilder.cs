@@ -535,18 +535,25 @@ namespace Mountain.EditorTools
         /// </summary>
         static Mesh MakePineMesh(float girth, float tallness, int seed, bool distant = false)
         {
-            var vertices = new List<Vector3>();
+            // Each colour keeps its corners to itself, in one run: fusing woods copies the whole run of
+            // corners a colour reaches across, so mixed together every tree was stored three times.
+            var corners = new[] { new List<Vector3>(), new List<Vector3>(), new List<Vector3>() };
             var parts = new[] { new List<int>(), new List<int>(), new List<int>() };    // bark, needles, snow
             var random = new System.Random(seed * 131 + 17);
             float Range(float low, float high) => low + (float)random.NextDouble() * (high - low);
 
-            // One triangle, turned so that it shows from above (or from below).
-            void Face(int part, Vector3 x, Vector3 y, Vector3 z, bool fromAbove = true)
+            // Corners shared by the triangles of one patch, each turned to show from above (or below).
+            void Patch(int part, bool fromAbove, Vector3[] at, params int[] triples)
             {
-                if (Vector3.Cross(y - x, z - x).y < 0f == fromAbove) (y, z) = (z, y);
-                int v = vertices.Count;
-                vertices.Add(x); vertices.Add(y); vertices.Add(z);
-                parts[part].Add(v); parts[part].Add(v + 1); parts[part].Add(v + 2);
+                var list = corners[part];
+                int start = list.Count;
+                list.AddRange(at);
+                for (int i = 0; i < triples.Length; i += 3)
+                {
+                    int a = triples[i], b = triples[i + 1], c = triples[i + 2];
+                    if (Vector3.Cross(at[b] - at[a], at[c] - at[a]).y < 0f == fromAbove) (b, c) = (c, b);
+                    parts[part].Add(start + a); parts[part].Add(start + b); parts[part].Add(start + c);
+                }
             }
             Vector3 Ring(float angle, float radius, float height) => new(Mathf.Cos(angle) * radius, height, Mathf.Sin(angle) * radius);
             // A cone's flank, with a rim that rises and falls so it does not read as a cone.
@@ -558,8 +565,12 @@ namespace Mountain.EditorTools
                     float out_ = 1f + (i % 2 == 0 ? ragged : -ragged) * Range(0.6f, 1f);
                     rim[i] = Ring(turn + i * Mathf.PI * 2f / sides, radius * out_, bottom + (i % 2 == 0 ? -0.22f : 0.18f) * ragged);
                 }
-                var apex = new Vector3(0f, top, 0f);
-                for (int i = 0; i < sides; i++) Face(part, rim[i], rim[(i + 1) % sides], apex);
+                var at = new Vector3[sides + 1];
+                rim.CopyTo(at, 0);
+                at[sides] = new Vector3(0f, top, 0f);
+                var triples = new int[sides * 3];
+                for (int i = 0; i < sides; i++) { triples[i * 3] = i; triples[i * 3 + 1] = (i + 1) % sides; triples[i * 3 + 2] = sides; }
+                Patch(part, true, at, triples);
             }
 
             float foot = 1.0f * tallness, crown = 6.9f * tallness, apexAt = crown + 0.9f * tallness;
@@ -580,19 +591,19 @@ namespace Mountain.EditorTools
                     float a1 = i * Mathf.PI / 3f, a2 = (i + 1) * Mathf.PI / 3f;
                     Vector3 low1 = Ring(a1, 0.24f * girth, 0f), low2 = Ring(a2, 0.24f * girth, 0f);
                     Vector3 high1 = Ring(a1, 0.07f * girth, crown), high2 = Ring(a2, 0.07f * girth, crown);
-                    int v = vertices.Count;
-                    vertices.Add(low1); vertices.Add(low2); vertices.Add(high2); vertices.Add(high1);
+                    int v = corners[0].Count;
+                    corners[0].Add(low1); corners[0].Add(low2); corners[0].Add(high2); corners[0].Add(high1);
                     parts[0].AddRange(new[] { v, v + 3, v + 1, v + 1, v + 3, v + 2 });
                 }
                 // A thin dark heart, so the sky does not show through the middle of the crown.
                 Skirt(1, foot + 0.1f, crown * 0.74f, 0.92f * girth, 9, 0.28f, 0.2f);
                 Skirt(1, crown * 0.45f, crown + 0.2f, 0.6f * girth, 7, 0.26f, 1.1f);
 
-                const int Whorls = 9;
+                const int Whorls = 8;
                 for (int whorl = 0; whorl < Whorls; whorl++)
                 {
                     float t = whorl / (Whorls - 1f);
-                    int boughs = t > 0.75f ? 5 : 6;
+                    int boughs = t > 0.6f ? 4 : 5;
                     float turn = whorl * 2.39996f;         // the golden angle: no boughs line up
                     for (int k = 0; k < boughs; k++)
                     {
@@ -610,9 +621,8 @@ namespace Mountain.EditorTools
                         var right = way * (reach * 0.58f) - side * (reach * 0.37f) + up * (height - droop * 0.62f);
                         var tip = way * reach + up * (height - droop * 0.72f);
 
-                        Face(1, root, left, spine); Face(1, root, spine, right);
-                        Face(1, left, tip, spine); Face(1, spine, tip, right);
-                        Face(1, root, left, tip, false); Face(1, root, tip, right, false);
+                        Patch(1, true, new[] { root, left, spine, right, tip }, 0, 1, 2, 0, 2, 3, 1, 4, 2, 2, 4, 3);
+                        Patch(1, false, new[] { root, left, tip, right }, 0, 1, 2, 0, 2, 3);
 
                         // Snow settled along the bough, short of its fringes.
                         var cover = up * 0.075f;
@@ -621,14 +631,19 @@ namespace Mountain.EditorTools
                         var edgeR = Vector3.Lerp(root, right, 0.72f) + cover;
                         var end = Vector3.Lerp(spine, tip, Range(0.3f, 0.65f)) + cover;
                         var head = root + cover;
-                        Face(2, head, edgeL, crest); Face(2, head, crest, edgeR);
-                        Face(2, edgeL, end, crest); Face(2, crest, end, edgeR);
+                        Patch(2, true, new[] { head, edgeL, crest, edgeR, end }, 0, 1, 2, 0, 2, 3, 1, 4, 2, 2, 4, 3);
                     }
                 }
                 Skirt(1, crown - 0.35f, apexAt, 0.34f * girth, 6, 0.2f, 0.9f);
                 Skirt(2, apexAt - 0.55f * tallness, apexAt + 0.12f, 0.15f * girth, 5, 0.18f, 0.1f);
             }
 
+            var vertices = new List<Vector3>();
+            for (int i = 0; i < 3; i++)
+            {
+                for (int k = 0; k < parts[i].Count; k++) parts[i][k] += vertices.Count;
+                vertices.AddRange(corners[i]);
+            }
             var mesh = new Mesh();
             mesh.SetVertices(vertices);
             mesh.subMeshCount = 3;
