@@ -3,7 +3,7 @@
 [![Play in Browser](https://img.shields.io/badge/Play%20in%20Browser-itch.io-FA5C5C?logo=itchdotio&logoColor=white)](https://yigitsarpavci.itch.io/mountain-game)
 [![Unity](https://img.shields.io/badge/Engine-Unity%206%20(URP)-000000?logo=unity&logoColor=white)](#build--run)
 [![Language: C#](https://img.shields.io/badge/Language-C%23%20%7C%20HLSL-239120?logo=csharp&logoColor=white)](#repository-layout)
-[![EditMode Tests](https://img.shields.io/badge/Tests-390%20EditMode-brightgreen)](#tests--builds)
+[![EditMode Tests](https://img.shields.io/badge/Tests-415%20EditMode-brightgreen)](#tests--builds)
 [![Security: CodeQL](https://img.shields.io/badge/security-CodeQL%20%7C%20Dependabot-success?logo=github)](https://github.com/yigitsarpavci/mountain-game/security)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -55,7 +55,7 @@ Switch between maps anytime using the button inside the interactive map (`M`).
 
 **Locomotion & Alpine Sports**
 - Walking, running, steep-slope pole climbing, and V-angled **herringbone** climbing on skis.
-- Skiing and snowboarding: true ground contact, leg suspension, fixed-bone-length hinged knees, upper-body lean/pole planting/weight shifting, carving, braking, light sideslipping, and jumping.
+- Skiing and snowboarding: true ground contact, leg suspension, fixed-bone-length hinged knees, upper-body lean and weight shifting, carving, braking, light sideslipping, and jumping.
 - Air spins, flips, and grabs with trick scoring (stationary hops do not award points).
 - Park rail grinding with aligned entry and natural exit physics.
 - Sledding, horseback riding (slope-aware walk, trot, canter, gallop), speed-riding wing (dive/glide/stall aerodynamics), and heli-skiing on eastern off-piste powder.
