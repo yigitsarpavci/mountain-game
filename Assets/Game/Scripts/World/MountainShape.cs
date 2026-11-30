@@ -32,6 +32,7 @@ namespace Mountain
             BuildGrid();
             villageHeight = map.Base(map.Village.x, map.Village.y);
             BuildCuttings();
+            BuildCorridors();
         }
 
         // ----- station cuttings -----
@@ -199,7 +200,7 @@ namespace Mountain
         /// the run's middle, easing away over the banks. Where it crosses a wider run, that
         /// run's own surface wins.
         /// </summary>
-        static float Bench(float x, float z, float onPiste, int piste)
+        static float Bench(float x, float z, float onPiste, int piste, float hill)
         {
             var near = grid[Index(z) * gridSide + Index(x)];
             if (near == null) return 0f;
@@ -213,7 +214,7 @@ namespace Mountain
                 if (d >= reach) continue;
                 float w = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(road.HalfWidth * 0.8f, reach, d));
                 total += w;
-                sum += w * (map.Base(middle.x, middle.y) - map.Base(x, z));
+                sum += w * (map.Base(middle.x, middle.y) - hill);
                 most = Mathf.Max(most, w);
             }
             if (total <= 0f) return 0f;
@@ -284,16 +285,28 @@ namespace Mountain
             return Mathf.Atan2(d.x, d.y) * Mathf.Rad2Deg;
         }
 
+        /// <summary>Each lift's line, worked out once: the height function asks very often.</summary>
+        static (Vector2 bottom, Vector2 along, float length)[] corridors;
+
+        static void BuildCorridors()
+        {
+            corridors = new (Vector2, Vector2, float)[map.Lifts.Length];
+            for (int i = 0; i < corridors.Length; i++)
+            {
+                var ab = map.Lifts[i].Top - map.Lifts[i].Bottom;
+                float length = ab.magnitude;
+                corridors[i] = (map.Lifts[i].Bottom, ab / length, length);
+            }
+        }
+
         /// <summary>How much a position belongs to a lift corridor, 0..1.</summary>
         public static float LiftCorridor(float x, float z)
         {
+            _ = Map;
             float best = 0f;
-            foreach (var lift in Lifts)
+            foreach (var (bottom, u, length) in corridors)
             {
-                var ab = lift.Top - lift.Bottom;
-                float length = ab.magnitude;
-                var u = ab / length;
-                float ax = x - lift.Bottom.x, az = z - lift.Bottom.y;
+                float ax = x - bottom.x, az = z - bottom.y;
                 float forward = ax * u.x + az * u.y;
                 if (forward < -22f || forward > length + 6f) continue;
                 float lateral = Mathf.Abs(ax * u.y - az * u.x);
@@ -323,20 +336,19 @@ namespace Mountain
         public static float Height(float x, float z)
         {
             var m = Map;
-            float y = m.Base(x, z);
-            float wild = m.Heli != null ? m.Heli.Wild(x, z) : 0f;
+            float y = m.Base(x, z, out float wild);
 
             int piste = PisteAt(x, z, out float onPiste);
             float rough = piste < 0 ? 1f : Mathf.Lerp(1f, m.Pistes[piste].Roughness, onPiste);
 
-            y += Bench(x, z, onPiste, piste);
-            y += Rollers(x, z, onPiste, piste) * (1f - VillageWeight(x, z));
+            y += Bench(x, z, onPiste, piste, y);
+            float village = VillageWeight(x, z);
+            y += Rollers(x, z, onPiste, piste) * (1f - village);
 
             // Lift corridors are graded smooth, like a piste.
             float lift = LiftCorridor(x, z);
             rough = Mathf.Min(rough, Mathf.Lerp(1f, 0.08f, lift));
 
-            float village = VillageGround(x, z);
             // Round the village the land stays easy for a good way: no humps standing over it.
             float calm = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(m.VillageRadius, m.VillageRadius + 150f,
                                                                     new Vector2(x - m.Village.x, z - m.Village.y).magnitude));

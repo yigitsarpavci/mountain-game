@@ -18,6 +18,11 @@ namespace Mountain
 
         public SkyState Current { get; private set; }
 
+        static readonly int NightId = Shader.PropertyToID("_MountainNight"), HorizonId = Shader.PropertyToID("_Horizon"),
+            ZenithId = Shader.PropertyToID("_Zenith"), SunColourId = Shader.PropertyToID("_SunColor"),
+            SunDirectionId = Shader.PropertyToID("_SunDirection"), SunStrengthId = Shader.PropertyToID("_SunStrength"),
+            StarsId = Shader.PropertyToID("_Stars");
+
         ParticleSystem snowfall, sparkles;
         float sparklePending;
         Material sky;
@@ -56,7 +61,7 @@ namespace Mountain
             RenderSettings.ambientSkyColor = s.Ambient * 1.12f;
             RenderSettings.ambientEquatorColor = s.Ambient * 0.94f;
             RenderSettings.ambientGroundColor = s.Ambient * 0.72f;
-            Shader.SetGlobalFloat("_MountainNight", s.Night);
+            Shader.SetGlobalFloat(NightId, s.Night);
             if (flare)
             {
                 // The flare sits in the sun's direction, so it needs a clear sky and a sun.
@@ -67,12 +72,12 @@ namespace Mountain
             if (sky)
             {
                 var deep = s.Sky * new Color(0.42f, 0.6f, 0.95f);
-                sky.SetColor("_Horizon", s.Sky);
-                sky.SetColor("_Zenith", Color.Lerp(s.Sky, deep, s.ShadowStrength));
-                sky.SetColor("_SunColor", s.Sun);
-                sky.SetVector("_SunDirection", -sun.transform.forward);
-                sky.SetFloat("_SunStrength", s.ShadowStrength * Mathf.Lerp(1f, 0.35f, s.Night));
-                sky.SetFloat("_Stars", s.Night * s.ShadowStrength);
+                sky.SetColor(HorizonId, s.Sky);
+                sky.SetColor(ZenithId, Color.Lerp(s.Sky, deep, s.ShadowStrength));
+                sky.SetColor(SunColourId, s.Sun);
+                sky.SetVector(SunDirectionId, -sun.transform.forward);
+                sky.SetFloat(SunStrengthId, s.ShadowStrength * Mathf.Lerp(1f, 0.35f, s.Night));
+                sky.SetFloat(StarsId, s.Night * s.ShadowStrength);
             }
             RenderSettings.fogColor = s.Sky;
             RenderSettings.fogStartDistance = s.FogStart;

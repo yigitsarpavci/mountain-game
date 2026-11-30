@@ -15,6 +15,7 @@ namespace Mountain.EditorTools
         static string Folder = "Assets/Game/Generated/Zirve";
         public static string ScenePath(string name) => $"Assets/Game/{name}.unity";
         const float SnowTileMetres = 9f;
+        const float TreeDetail = 280f;      // m: full pines this near, plain ones beyond
 
         [MenuItem("Mountain/Build All Maps")]
         public static void BuildAll()
@@ -36,6 +37,7 @@ namespace Mountain.EditorTools
             Folder = $"Assets/Game/Generated/{map.SceneName}";
             Directory.CreateDirectory(Folder);
             AssetDatabase.Refresh();
+            StaticMerger.Begin(Folder);
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             new GameObject("Map").AddComponent<MapSelector>().map = id;
 
@@ -60,14 +62,14 @@ namespace Mountain.EditorTools
             WorldBuilder.BuildTerrain(Folder, snow, SnowTileMetres);
             Occupancy.Clear();
             foreach (var (foot, _) in posts) Occupancy.Claim(foot, 1.3f);
-            WorldBuilder.BuildPisteMarkers(new[]
+            WorldBuilder.BuildPisteMarkers(Folder, new[]
             {
                 MakeMaterial("MarkerBlue", new Color(0.1f, 0.35f, 0.95f), 0.2f),
                 MakeMaterial("MarkerRed", new Color(0.9f, 0.1f, 0.1f), 0.2f),
                 MakeMaterial("MarkerBlack", new Color(0.04f, 0.04f, 0.05f), 0.2f),
                 MakeMaterial("Marker", new Color(1f, 0.45f, 0.05f), 0.2f),
                 MakeMaterial("MarkerBlue", new Color(0.1f, 0.35f, 0.95f), 0.2f)
-            }, dark);
+            }, dark, MakeMaterial("MarkerPaint", Color.white, 0.25f));
             WorldBuilder.BuildFlags(flag, dark);
             var rider = BuildRider(jacket, dark);
             var effects = rider.gameObject.AddComponent<SkiEffects>();
@@ -142,15 +144,26 @@ namespace Mountain.EditorTools
 
             // Fuse everything that stands still, so thousands of objects draw as a few hundred.
             int meshes = 0;
-            foreach (var group in new[] { "Trees", "Rocks", "Floodlights", "Signs", "Park Rails", "Boundary", "Village" })
+            foreach (var group in new[] { "Rocks", "Floodlights", "Signs", "Park Rails", "Boundary", "Village", "Helipad" })
             {
                 var root = GameObject.Find(group);
-                if (root) meshes += StaticMerger.Merge(Folder, group, root.transform, group == "Trees" ? 190f : 320f);
+                if (root) meshes += StaticMerger.Merge(Folder, group, root.transform, 320f);
             }
-            var fixtures = GameObject.Find("Casino Fixtures");
-            if (fixtures) meshes += StaticMerger.Merge(Folder, "Casino", fixtures.transform, 320f);
+            // Far woods are drawn with plainer pines.
+            meshes += StaticMerger.Merge(Folder, "Trees", new[] { GameObject.Find("Trees").transform }, 190f,
+                                         farMesh: WorldBuilder.PlainPine, farDistance: TreeDetail);
+            meshes += CasinoBuilder.Optimise(Folder, casinoFloor);
+            // Every lift's towers, ropes, stations and fences together, so neighbours share draws.
+            var lifts = new System.Collections.Generic.List<Transform>();
             foreach (var line in Object.FindObjectsByType<LiftLine>(FindObjectsInactive.Include))
-                meshes += StaticMerger.Merge(Folder, "Lift" + line.lift, line.transform.Find("Structure"), 400f);
+                foreach (var part in new[] { "Structure", "Fences" })
+                {
+                    var still = line.transform.Find(part);
+                    if (still) lifts.Add(still);        // drags and ropes have no fences
+                }
+            meshes += StaticMerger.Merge(Folder, "Lifts", lifts, 256f);
+            CullLettering();
+            StaticMerger.Finish();
 
             // A mesh that has gone missing makes a part silently invisible, so look for it.
             var lost = new System.Collections.Generic.List<string>();
@@ -169,6 +182,22 @@ namespace Mountain.EditorTools
             };
             AssetDatabase.SaveAssets();
             Debug.Log($"Built {map.Name}: {ScenePath(map.SceneName)} ({meshes} merged meshes)");
+        }
+
+        /// <summary>
+        /// Lettering is dropped once it is far too small to read: at five hundred times its
+        /// own height a letter is under three dots tall on a sharp screen.
+        /// </summary>
+        static void CullLettering()
+        {
+            foreach (var text in Object.FindObjectsByType<TextMesh>(FindObjectsInactive.Exclude))
+            {
+                var renderer = text.GetComponent<MeshRenderer>();
+                if (StaticMerger.IsZoned(renderer) || text.GetComponentInParent<CasinoStation>(true)) continue;
+                float letter = text.characterSize * 9.6f;
+                StaticMerger.Cull(new Bounds(text.transform.position, Vector3.zero), new Renderer[] { renderer },
+                                  Mathf.Clamp(letter * 500f, 80f, 350f));
+            }
         }
 
         /// <summary>Clear, slightly tinted and shiny, seen from both sides.</summary>
@@ -639,6 +668,10 @@ namespace Mountain.EditorTools
         {
             var heli = HeliBuilder.Build(Folder, rider, MakeMaterial, MakeGlass);
             heli.snowMaterial = flakes;
+            // The craft is drawn as three pieces: the hull and its two rotors.
+            StaticMerger.Fuse("Heli Hull", heli.craft.Find("Hull"));
+            StaticMerger.Fuse("Heli Main Rotor", heli.mainRotor);
+            StaticMerger.Fuse("Heli Tail Rotor", heli.tailRotor);
             rider.GetComponent<InteractionSystem>().heli = heli;
 
             // The landing pad, with its painted H and a sign.
@@ -657,6 +690,8 @@ namespace Mountain.EditorTools
                 var dash = Add(ground, PrimitiveType.Cube, yellow, Quaternion.Euler(0f, i * 10f, 0f) * new Vector3(0f, 0.045f, 5.4f), new Vector3(0.6f, 0.012f, 0.16f));
                 dash.localRotation = Quaternion.Euler(0f, i * 10f, 0f);
             }
+            // A flat pad and its paint have no shadows worth drawing.
+            foreach (var flat in ground.GetComponentsInChildren<MeshRenderer>()) flat.shadowCastingMode = ShadowCastingMode.Off;
             var board = new GameObject("Heli Sign").transform;
             board.SetParent(ground, false);
             board.localPosition = new Vector3(-7.4f, 0f, 0f);

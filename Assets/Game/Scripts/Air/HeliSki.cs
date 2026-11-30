@@ -24,7 +24,8 @@ namespace Mountain
         State state;
         LiftPath path;
         float travelled, speed, power = 0.1f, spin, timer, shownSpeed, yaw, roll, pitch;
-        Vector3 stepFrom, stepTo;
+        Vector3 stepFrom, stepTo, parkedAt;
+        Quaternion parkedFacing;
         AudioSource sound;
         ParticleSystem wash;
         float washDue;
@@ -68,7 +69,9 @@ namespace Mountain
             var (pad, drop) = Ends();
             path = Route(pad, drop);
             yaw = Heading(drop - pad);
-            craft.SetPositionAndRotation(pad, Quaternion.Euler(0f, yaw, 0f));
+            parkedAt = pad;
+            parkedFacing = Quaternion.Euler(0f, yaw, 0f);
+            craft.SetPositionAndRotation(pad, parkedFacing);
 
             // Rotor sound: low noise chopped by the blades, with a turbine whine over it.
             // Crossfaded tail into start so the 1-second loop has no audible click.
@@ -220,8 +223,7 @@ namespace Mountain
         {
             if (state == State.Parked)
             {
-                var (pad, drop) = Ends();
-                craft.SetPositionAndRotation(pad, Quaternion.Slerp(craft.rotation, Quaternion.Euler(0f, Heading(drop - pad), 0f), dt));
+                craft.SetPositionAndRotation(parkedAt, Quaternion.Slerp(craft.rotation, parkedFacing, dt));
                 yaw = craft.eulerAngles.y;
                 return;
             }

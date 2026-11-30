@@ -35,7 +35,11 @@ namespace Mountain.EditorTools
 
                 int count = Mathf.Max(3, Mathf.FloorToInt(loop.Period / LiftLayout.Headway(def.Kind)));
                 line.carriers = new Transform[count];
-                for (int i = 0; i < count; i++) line.carriers[i] = Carrier(def.Kind, go.transform, look);
+                for (int i = 0; i < count; i++)
+                {
+                    line.carriers[i] = Carrier(def.Kind, go.transform, look);
+                    FuseCarrier(def.Kind, line.carriers[i]);
+                }
                 lines.Add(line);
             }
             system.lines = lines.ToArray();
@@ -177,6 +181,24 @@ namespace Mountain.EditorTools
                 box.size = new Vector3(0.2f, 2.6f, Vector3.Distance(from, to) + 0.1f);
                 wall.AddComponent<Barrier>();
             }
+        }
+
+        /// <summary>
+        /// Each carrier is drawn from one mesh, plus one for each piece of it that moves by
+        /// itself: a chair's bar, a cabin's four door leaves, a drag's hanger. Those keep their
+        /// names and places, and the hanger stays the first child, for LiftLine to find.
+        /// </summary>
+        static void FuseCarrier(LiftKind kind, Transform carrier)
+        {
+            static bool Moves(Transform part) => part.name == "Bar" || part.name == "Hanger" || part.name.StartsWith("Door");
+            foreach (Transform part in carrier)
+            {
+                if (!Moves(part)) continue;
+                var drawn = StaticMerger.Fuse($"{kind} {part.name}", part);
+                // A rope tow's grip is no bigger than a fist: its shadow can't be seen.
+                if (drawn && kind == LiftKind.RopeTow) drawn.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+            StaticMerger.Fuse($"{kind} Body", carrier, Moves);
         }
 
         /// <summary>A carrier's origin is where it grips the rope.</summary>

@@ -127,7 +127,7 @@ namespace Mountain.Tests
             var v = VehicleTuning.Atv;
             float speed = 10f;
             speed = VehiclePhysics.StepSpeed(v, speed, -1f, 0f, 0.1f);
-            Assert.That(speed, Is.InRange(0f, 9.6f));
+            Assert.That(speed, Is.InRange(9f, 9.6f), "brakes bite, as hard as snow allows");
             for (int i = 0; i < 300; i++) speed = VehiclePhysics.StepSpeed(v, speed, -1f, 0f, 0.02f);
             Assert.That(speed, Is.InRange(-v.MaxReverse - 0.2f, -2f));
 
@@ -241,7 +241,8 @@ namespace Mountain.Tests
             var path = RailLayout.Path(0);
             var on = path.PointAt(2f);
             var along = path.DirectionAt(2f) * 8f;
-            Assert.NotNull(GrindState.TryCatch(path, RailKind.Straight, on + Vector3.down * 0.1f, along), "rides on from the snow");
+            Assert.NotNull(GrindState.TryCatch(path, RailKind.Straight, on + Vector3.down * 0.1f, along), "skis just short of the top still catch");
+            Assert.IsNull(GrindState.TryCatch(path, RailKind.Straight, on + Vector3.down * 0.4f, along), "no magnet from the snow beside it");
             Assert.NotNull(GrindState.TryCatch(path, RailKind.Straight, on + Vector3.up * 0.3f, along), "lands from a jump");
             var across = Vector3.Cross(Vector3.up, along);
             Assert.IsNull(GrindState.TryCatch(path, RailKind.Straight, on + across.normalized * 1.5f, along), "beside it");
@@ -628,6 +629,23 @@ namespace Mountain.Tests
         }
 
         [Test]
+        public void SomeoneOnFootStandsUprightOnASlopeButSkisLieAlongIt()
+        {
+            var slope = Quaternion.Euler(25f, 0f, 0f) * Vector3.up;
+            Assert.Less(Vector3.Angle(Vector3.up, RiderMotor.BodyUp(MoveKind.Walk, slope, false, false)), 4f);
+            Assert.That(Vector3.Angle(Vector3.up, RiderMotor.BodyUp(MoveKind.Walk, slope, true, false)), Is.InRange(8f, 12f));
+            Assert.Less(Vector3.Angle(slope, RiderMotor.BodyUp(MoveKind.Ski, slope, false, false)), 0.1f);
+        }
+
+        [Test]
+        public void StandingStillTheKneesAreOnlyALittleBent()
+        {
+            var p = RiderPoser.Compute(new PoseInput());
+            Assert.Less(Vector3.Angle(p.KneeL - p.HipL, p.FootL - p.KneeL), 38f);
+            Assert.AreEqual(RiderPoser.Thigh, Vector3.Distance(p.HipL, p.KneeL), 0.01f);
+        }
+
+        [Test]
         public void SeatedHandsRestOnTheThighs()
         {
             var pose = RiderPoser.Compute(new PoseInput { Sit = 1f });
@@ -687,6 +705,89 @@ namespace Mountain.Tests
             upsideDown.AddFlip(180f);
             upsideDown.SettleFlip(90f);
             Assert.AreEqual(180f, upsideDown.FlipError, 1e-3f);
+        }
+
+        [Test]
+        public void SomeoneJustPutDownStandsAtOnceButGetsNoMidAirJump()
+        {
+            Assert.IsTrue(GroundContact.Counts(MoveKind.Ski, 0.15f, 0f, 1f, false, true), "stepped out just above the snow");
+            Assert.IsFalse(GroundContact.Counts(MoveKind.Ski, 0.15f, 0f, 1f, false), "the same gap after a jump is still air");
+            Assert.IsFalse(GroundContact.Counts(MoveKind.Walk, 1f, 0f, 1f, false, true), "put down high up, they fall");
+            Assert.IsFalse(GroundContact.LateJump(false, 0.02f, 0f, true));
+            Assert.IsTrue(GroundContact.LateJump(false, 0.02f, 0f, false), "just off a crest it still goes");
+        }
+
+        [Test]
+        public void TheWingRecoversFromAStallInsteadOfFallingEverFaster()
+        {
+            var v = new Vector3(0f, -15f, 6f);
+            v = GlidePhysics.Step(v, Vector3.forward, -1f, 0.02f);
+            Assert.Greater(v.y, -15f, "a fast fall is checked even with little air speed");
+            var stalled = Vector3.zero;
+            for (int i = 0; i < 25; i++) stalled = GlidePhysics.Step(stalled, Vector3.forward, 0f, 0.02f);
+            for (int i = 0; i < 500; i++)
+            {
+                stalled = GlidePhysics.Step(stalled, Vector3.forward, 0f, 0.02f);
+                Assert.Greater(stalled.y, -9f, "a stall has a top falling speed");
+            }
+        }
+
+        [Test]
+        public void TheBrakeHoldsStillOrSlidesSmoothlyWhenTooSteep()
+        {
+            var v = VehicleTuning.Atv;
+            float held = 0.3f;
+            for (int i = 0; i < 100; i++) held = VehiclePhysics.StepSpeed(v, held, -1f, 5.2f, 0.02f);
+            Assert.AreEqual(0f, held, 1e-4f, "no stutter on a steep pitch it can hold");
+            float sliding = 0f, last = 0f;
+            for (int i = 0; i < 200; i++)
+            {
+                sliding = VehiclePhysics.StepSpeed(v, sliding, -1f, 6.5f, 0.02f);
+                Assert.GreaterOrEqual(sliding, last - 1e-4f, "once sliding it does not catch and let go");
+                last = sliding;
+            }
+            Assert.Greater(sliding, 1.5f);
+        }
+
+        [Test]
+        public void AFastSledStillTurnsOnlyAsTightAsItsRunnersHold()
+        {
+            var s = SkiSettings.Sled();
+            Assert.AreEqual(0f, SkiPhysics.GroundTurnRate(s, 0f, false));
+            for (float speed = 2f; speed <= 25f; speed += 1f)
+                Assert.LessOrEqual(speed * SkiPhysics.GroundTurnRate(s, speed, false) * Mathf.Deg2Rad, s.carveAccel + 0.01f);
+        }
+
+        [Test]
+        public void AHorseCanWalkDownOffSteepSnowAndCannotStopDeadOnACliff()
+        {
+            Assert.AreEqual(HorseMotion.WalkSpeed, HorseMotion.Wanted(true, true, 9f, -0.45f, 30f), 1e-4f);
+            Assert.AreEqual(0f, HorseMotion.Wanted(true, true, 9f, 0f, 30f), "not across it");
+            Assert.AreEqual(1f, HorseMotion.Grip(20f), 1e-4f);
+            Assert.AreEqual(5f, HorseMotion.StepSpeed(5f, 0f, true, 0.02f, false, HorseMotion.Grip(36f)), 1e-4f);
+            Assert.AreEqual(5f, HorseMotion.StepSpeed(5f, 0f, false, 0.02f, false, HorseMotion.Grip(36f)), 1e-4f);
+        }
+
+        [Test]
+        public void CleanBigLandingsStandAndAnOrdinaryJumpTakesA180ButNoBackflip([Values] bool board)
+        {
+            var s = board ? SkiSettings.Snowboard() : new SkiSettings();
+            float pipe = Mathf.Sqrt(2f * 9.81f * (MountainShape.PipeDepth + 1f));
+            Assert.IsFalse(SkiPhysics.IsCrashLanding(s, 0f, 12f, pipe), "a metre over the lip, down to the floor");
+            Assert.IsFalse(SkiPhysics.IsCrashLanding(s, 0f, 20f, GlidePhysics.Trim(1f).sink), "diving the wing onto the flat");
+            Assert.IsTrue(SkiPhysics.IsCrashLanding(s, 0f, 20f, 15f));
+
+            // A hop on flat snow, the shortest jump there is.
+            float air = 2f * s.jumpSpeed / 9.81f, rate = 0f, spin = 0f;
+            var flip = new TrickTracker();
+            for (float t = 0f; t < air; t += 0.02f)
+            {
+                rate = Mathf.MoveTowards(rate, s.airSpinRate, SkiPhysics.AirSpinEase * 0.02f);
+                spin += rate * 0.02f;
+                flip.AddFlip(-s.flipRate * 0.02f);
+            }
+            Assert.GreaterOrEqual(spin, 150f);
+            Assert.Greater(flip.FlipError, s.flipTolerance, "no backflip off flat ground");
         }
 
         /// <summary>Every blend of every pose must keep bones their real length and feet above the snow.</summary>

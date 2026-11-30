@@ -252,11 +252,17 @@ public static class FullGame
                 await Press(board ? new RiderInput { ToggleSnowboardPressed = true } : new RiderInput { ToggleSkiPressed = true });
                 m.Heading = heading;
                 m.Body.linearVelocity = direction * 9f;
-                bool ground = false;
+                bool ground = false, hopped = false;
                 float end = Time.time + 5f;
                 while (Time.time < end)
                 {
                     await Task.Delay(10);
+                    // A rail stands clear of the snow: hop on to it just before it starts.
+                    if (!hopped && Vector2.Distance(Flat(m.transform.position), Flat(path.PointAt(0f))) < 3f)
+                    {
+                        hopped = true;
+                        r.Override = new RiderInput { JumpPressed = true };
+                    }
                     if (m.Grinding) ground = true;
                     if (ground && !m.Grinding) break;
                 }

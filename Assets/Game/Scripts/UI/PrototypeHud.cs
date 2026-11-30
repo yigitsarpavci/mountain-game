@@ -11,6 +11,7 @@ namespace Mountain
     public class PrototypeHud : MonoBehaviour
     {
         const float WelcomeSeconds = 12f, MessageSeconds = 3.5f, ControlsWidth = 1720f;
+        const float NarrowestWidth = 1280f;      // the corner cards still fit side by side
         static readonly System.Globalization.CultureInfo Turkish = new("tr-TR");
         static readonly Color Dark = new(0.1f, 0.05f, 0f);
 
@@ -23,6 +24,14 @@ namespace Mountain
         readonly UiKit ui = new();
         bool help;
         float speedShown;
+        CachedText<(int altitude, string map, string mode)> detailText;
+        CachedText<int> sky, score, coins, speed, trickPoints;
+        string shownPrompt;
+        List<Choice> choices;
+        readonly float[] below = new float[4];
+
+        // Nothing here uses automatic layout, which would cost an extra pass and garbage every frame.
+        void Awake() => useGUILayout = false;
 
         void Update()
         {
@@ -43,7 +52,10 @@ namespace Mountain
         void OnGUI()
         {
             if (!rider || !rider.Body || MapView.IsOpen) return;
-            ui.Begin();
+            // Only the list of controls has a button; everything else is only ever drawn.
+            var type = Event.current.type;
+            if (help ? !UiKit.Wanted(type) : type != EventType.Repaint) return;
+            ui.Begin(NarrowestWidth);
             bool menu = village && village.Open != InteractionSystem.Screen_.None;
             Place();
             Conditions();
@@ -86,7 +98,9 @@ namespace Mountain
             bool start = map.Id == MapId.Zirve && new Vector2(position.x, position.z).magnitude < 40f;
             bool onRun = !village && !start && piste >= 0 && onPiste > 0.5f;
             string place = village ? "Çarşı" : start ? "Zirve" : onRun ? MountainShape.Pistes[piste].Name : "Pist dışı";
-            string detail = $"{map.Altitude(position.y):0} m  •  {map.Name}  •  {rider.ModeName}";
+            var shown = (Mathf.RoundToInt(map.Altitude(position.y)), map.Name, rider.ModeName);
+            if (detailText.Stale(shown)) detailText.Text = $"{shown.Item1} m  •  {shown.Item2}  •  {shown.Item3}";
+            string detail = detailText.Text;
 
             float width = Mathf.Max(360f, Mathf.Max(ui.Measure(place, 30, true), ui.Measure(detail, 20)) + 72f);
             ui.Sheet(new Rect(24, 22, width, 92), UiKit.Card);
@@ -104,13 +118,19 @@ namespace Mountain
             float x = ui.Width - 344f;
             ui.Sheet(new Rect(x, 22, 320, 140), UiKit.Card);
             if (environment)
-                ui.Label(new Rect(x + 20, 30, 280, 36),
-                         $"{SkyState.Name(environment.time)}  •  {SkyState.Name(environment.weather)}", 22, Color.white);
+            {
+                if (sky.Stale((int)environment.time * 100 + (int)environment.weather))
+                    sky.Text = $"{SkyState.Name(environment.time)}  •  {SkyState.Name(environment.weather)}";
+                ui.Label(new Rect(x + 20, 30, 280, 36), sky.Text, 22, Color.white);
+            }
             ui.Flat(new Rect(x + 20, 72, 280, 1.5f), new Color(1f, 1f, 1f, 0.16f));
             ui.Label(new Rect(x + 20, 80, 150, 36), "Puan", 20, UiKit.Soft);
-            ui.Label(new Rect(x + 96, 80, 204, 36), rider.Score.ToString("N0", Turkish), 27, UiKit.Accent, TextAnchor.MiddleRight, true);
+            if (score.Stale(rider.Score)) score.Text = rider.Score.ToString("N0", Turkish);
+            ui.Label(new Rect(x + 96, 80, 204, 36), score.Text, 27, UiKit.Accent, TextAnchor.MiddleRight, true);
             ui.Label(new Rect(x + 20, 118, 150, 32), "Kar parası", 20, UiKit.Soft);
-            ui.Label(new Rect(x + 96, 118, 204, 32), Wallet.Coins.ToString("N0", Turkish), 22, Color.white, TextAnchor.MiddleRight, true);
+            int money = Wallet.Coins;
+            if (coins.Stale(money)) coins.Text = money.ToString("N0", Turkish);
+            ui.Label(new Rect(x + 96, 118, 204, 32), coins.Text, 22, Color.white, TextAnchor.MiddleRight, true);
         }
 
         string Action()
@@ -133,9 +153,11 @@ namespace Mountain
 
         void Speed()
         {
-            float x = ui.Width - 244f, y = UiKit.Height - 170f;
+            float x = ui.Width - 244f, y = ui.Height - 170f;
             ui.Sheet(new Rect(x, y, 220, 146), UiKit.Card);
-            ui.Label(new Rect(x, y + 6, 220, 84), speedShown.ToString("0"), 74, Color.white, TextAnchor.MiddleCenter, true);
+            int kmh = Mathf.RoundToInt(speedShown);
+            if (speed.Stale(kmh)) speed.Text = kmh.ToString();
+            ui.Label(new Rect(x, y + 6, 220, 84), speed.Text, 74, Color.white, TextAnchor.MiddleCenter, true);
             ui.Label(new Rect(x, y + 86, 220, 24), "km/sa", 18, UiKit.Soft, TextAnchor.MiddleCenter);
             // A row of notches that light up toward a hundred.
             const int notches = 20;
@@ -155,29 +177,42 @@ namespace Mountain
             ui.Label(chip, action, 20, Dark, TextAnchor.MiddleCenter, true);
         }
 
+        // The lists of hints are made once: this is asked for every frame.
+        static readonly (string, string)[]
+            GrindKeys = { ("A D", "çevir"), ("Boşluk", "atla") },
+            WingGroundKeys = { ("W", "hızlan"), ("Boşluk", "havalan (hız gerekir)"), ("O", "kanadı kapat") },
+            WingAirKeys = { ("A D", "dön"), ("W", "alçal / in"), ("S", "frenle / süzül"), ("O", "kanadı kapat") },
+            SledKeys = { ("W", "it / yaslan"), ("A D", "yönlendir"), ("S", "topukla fren"), ("L", "in") },
+            HorseKeys = { ("W", "yürüt → tırıs → eşkin"), ("Shift", "dörtnal"), ("S", "dizgin / geri"), ("Boşluk", "atla"), ("P", "in") },
+            AtvKeys = { ("W S", "gaz / fren"), ("A D", "direksiyon"), ("V", "in") },
+            CarKeys = { ("W S", "gaz / fren"), ("A D", "direksiyon"), ("X", "in") },
+            SnowmobileKeys = { ("W S", "gaz / fren"), ("A D", "direksiyon"), ("Y", "in") },
+            AirKeys = { ("A D", "dön"), ("Shift + W S", "takla"), ("Q", "tutuş") },
+            SkiKeys = { ("W", "it / çömel"), ("A D", "carving"), ("S", "fren"), ("Boşluk", "zıpla"), ("E", "çıkar") },
+            BoardKeys = { ("W", "it / çömel"), ("A D", "carving"), ("S", "fren"), ("Boşluk", "zıpla"), ("B", "çıkar") },
+            CarriedSkiKeys = { ("W A S D", "yürü"), ("E", "giy"), ("N", "elde / sırtta") },
+            CarriedBoardKeys = { ("W A S D", "yürü"), ("B", "giy"), ("N", "elde / sırtta") },
+            WalkKeys = { ("W A S D", "yürü"), ("E", "kayak"), ("B", "snowboard") };
+
         /// <summary>Only the keys that are useful right now.</summary>
         (string, string)[] CurrentKeys()
         {
-            if (rider.Grinding) return new[] { ("A D", "çevir"), ("Boşluk", "atla") };
-            if (rider.WingOpen)
-                return rider.Grounded ? new[] { ("W", "hızlan"), ("Boşluk", "havalan (hız gerekir)"), ("O", "kanadı kapat") }
-                                      : new[] { ("A D", "dön"), ("W", "alçal / in"), ("S", "frenle / süzül"), ("O", "kanadı kapat") };
-            if (rider.Kind == MoveKind.Sled) return new[] { ("W", "it / yaslan"), ("A D", "yönlendir"), ("S", "topukla fren"), ("L", "in") };
-            if (rider.Kind == MoveKind.Horse) return new[] { ("W", "yürüt → tırıs → eşkin"), ("Shift", "dörtnal"), ("S", "dizgin / geri"), ("Boşluk", "atla"), ("P", "in") };
-            if (rider.IsDriving) return new[] { ("W S", "gaz / fren"), ("A D", "direksiyon"), (VehicleKey(), "in") };
-            if (rider.IsSliding && !rider.Grounded) return new[] { ("A D", "dön"), ("Shift + W S", "takla"), ("Q", "tutuş") };
-            if (rider.IsSliding)
-                return new[] { ("W", "it / çömel"), ("A D", "carving"), ("S", "fren"), ("Boşluk", "zıpla"), (rider.IsSkiing ? "E" : "B", "çıkar") };
+            if (rider.Grinding) return GrindKeys;
+            if (rider.WingOpen) return rider.Grounded ? WingGroundKeys : WingAirKeys;
+            if (rider.Kind == MoveKind.Sled) return SledKeys;
+            if (rider.Kind == MoveKind.Horse) return HorseKeys;
+            if (rider.IsDriving)
+                return rider.Kind == MoveKind.Atv ? AtvKeys : rider.Kind == MoveKind.Car ? CarKeys : SnowmobileKeys;
+            if (rider.IsSliding && !rider.Grounded) return AirKeys;
+            if (rider.IsSliding) return rider.IsSkiing ? SkiKeys : BoardKeys;
             if (rider.StoredGear != MoveKind.Walk)
-                return new[] { ("W A S D", "yürü"), (rider.StoredGear == MoveKind.Ski ? "E" : "B", "giy"), ("N", "elde / sırtta") };
-            return new[] { ("W A S D", "yürü"), ("E", "kayak"), ("B", "snowboard") };
+                return rider.StoredGear == MoveKind.Ski ? CarriedSkiKeys : CarriedBoardKeys;
+            return WalkKeys;
         }
-
-        string VehicleKey() => rider.Kind == MoveKind.Atv ? "V" : rider.Kind == MoveKind.Car ? "X" : "Y";
 
         void Hints()
         {
-            float y = UiKit.Height - 62f, total = 20f;
+            float y = ui.Height - 62f, total = 20f;
             var keys = CurrentKeys();
             foreach (var (key, action) in keys) total += ui.KeyWidth(key, action) + 28f;
             ui.Sheet(new Rect(24, y - 11, total, 58), UiKit.Card);
@@ -197,42 +232,63 @@ namespace Mountain
             "F", "Z", "P", "E", "B", "H", "M", "R", "V", "X", "Y", "L", "O", "N", "J", "U", "Shift", "Boşluk", "Esc", "Fare", "fare"
         };
 
+        /// <summary>One line of a prompt: the keys to press (or none) and what they do.</summary>
+        public readonly struct Choice
+        {
+            public readonly string[] Keys;      // null for a plain sentence
+            public readonly string Action;
+            public Choice(string[] keys, string action) { Keys = keys; Action = action; }
+        }
+
+        static readonly string[] BetweenChoices = { "  •  " }, BetweenKeys = { " veya " };
+
         /// <summary>
         /// Splits a choice such as "F veya Boşluk: kalk" into its keys and what they do.
-        /// False for a plain sentence, such as a lift's waiting time.
+        /// A plain sentence, such as a lift's waiting time, has no keys.
         /// </summary>
-        static bool Split(string choice, out string[] keys, out string action)
+        static Choice ParseChoice(string choice)
         {
             int colon = choice.IndexOf(": ", System.StringComparison.Ordinal);
-            keys = null;
-            action = choice;
-            if (colon <= 0) return false;
-            var found = choice.Substring(0, colon).Split(new[] { " veya " }, System.StringSplitOptions.None);
+            if (colon <= 0) return new Choice(null, choice);
+            var found = choice.Substring(0, colon).Split(BetweenKeys, System.StringSplitOptions.None);
             foreach (var key in found)
-                if (!KeyNames.Contains(key)) return false;
-            keys = found;
-            action = choice.Substring(colon + 2);
-            return true;
+                if (!KeyNames.Contains(key)) return new Choice(null, choice);
+            return new Choice(found, choice.Substring(colon + 2));
+        }
+
+        /// <summary>The lines of a prompt.</summary>
+        public static List<Choice> Parse(string prompt)
+        {
+            var lines = new List<Choice>();
+            foreach (var choice in prompt.Split(BetweenChoices, System.StringSplitOptions.RemoveEmptyEntries))
+                lines.Add(ParseChoice(choice));
+            return lines;
         }
 
         static string KeyLabel(string key) => key == "fare" ? "Fare" : key;
 
-        float ChoiceWidth(string choice)
+        float ChoiceWidth(Choice choice)
         {
-            if (!Split(choice, out var keys, out var action)) return ui.Measure(choice, 23);
-            float width = ui.Measure(action, 23) + 12f;
-            for (int i = 0; i < keys.Length; i++) width += ui.CapWidth(KeyLabel(keys[i])) + (i > 0 ? ui.Measure("veya", 19) + 16f : 0f);
+            if (choice.Keys == null) return ui.Measure(choice.Action, 23);
+            float width = ui.Measure(choice.Action, 23) + 12f;
+            for (int i = 0; i < choice.Keys.Length; i++)
+                width += ui.CapWidth(KeyLabel(choice.Keys[i])) + (i > 0 ? ui.Measure("veya", 19) + 16f : 0f);
             return width;
         }
 
         /// <summary>What can be done here, one choice per line; a bar on top while riding a lift.</summary>
         void PromptCard(string prompt, float progress)
         {
-            var choices = prompt.Split(new[] { "  •  " }, System.StringSplitOptions.RemoveEmptyEntries);
+            // Taken apart only when the words change (a lift may send a new copy of the same ones).
+            if (prompt != shownPrompt)
+            {
+                shownPrompt = prompt;
+                choices = Parse(prompt);
+            }
             float width = progress >= 0f ? 520f : 420f;
             foreach (var choice in choices) width = Mathf.Max(width, ChoiceWidth(choice) + 52f);
-            float height = 28f + choices.Length * 44f + (progress >= 0f ? 28f : 0f);
-            var card = new Rect(24, UiKit.Height - height - 24, width, height);
+            float height = 28f + choices.Count * 44f + (progress >= 0f ? 28f : 0f);
+            var card = new Rect(24, ui.Height - height - 24, width, height);
             ui.Sheet(card, UiKit.Card);
             float y = card.y + 14f;
             if (progress >= 0f)
@@ -244,9 +300,9 @@ namespace Mountain
             foreach (var choice in choices)
             {
                 float x = card.x + 24f;
-                if (Split(choice, out var keys, out var action))
+                if (choice.Keys != null)
                 {
-                    for (int i = 0; i < keys.Length; i++)
+                    for (int i = 0; i < choice.Keys.Length; i++)
                     {
                         if (i > 0)
                         {
@@ -254,11 +310,11 @@ namespace Mountain
                             ui.Label(new Rect(x + 8, y + 4, word + 4, 36), "veya", 19, UiKit.Soft);
                             x += word + 16f;
                         }
-                        x += ui.Cap(x, y + 6, KeyLabel(keys[i]));
+                        x += ui.Cap(x, y + 6, KeyLabel(choice.Keys[i]));
                     }
                     x += 12f;
                 }
-                ui.Label(new Rect(x, y + 4, width, 36), action, 23, Color.white);
+                ui.Label(new Rect(x, y + 4, width, 36), choice.Action, 23, Color.white);
                 y += 44f;
             }
         }
@@ -279,27 +335,20 @@ namespace Mountain
 
         void Controls()
         {
-            var ev = Event.current;
-            if (ev != null && ev.type == EventType.KeyDown && (ev.keyCode == KeyCode.H || ev.keyCode == KeyCode.Escape))
-            {
-                help = false;
-                ev.Use();
-                return;
-            }
             // The view behind is dimmed so that the list reads easily.
-            ui.Flat(new Rect(0f, 0f, ui.Width, UiKit.Height), new Color(0.01f, 0.02f, 0.05f, 0.55f));
+            ui.Flat(new Rect(0f, 0f, ui.Width, ui.Height), new Color(0.01f, 0.02f, 0.05f, 0.55f));
             // On a narrow screen the whole window is drawn smaller.
             float fit = Mathf.Min(1f, ui.Width / (ControlsWidth + 40f));
             var previous = GUI.matrix;
             GUI.matrix *= Matrix4x4.Scale(new Vector3(fit, fit, 1f));
 
-            var card = new Rect(ui.Width / fit * 0.5f - ControlsWidth * 0.5f, UiKit.Height / fit * 0.5f - 340f, ControlsWidth, 680f);
+            var card = new Rect(ui.Width / fit * 0.5f - ControlsWidth * 0.5f, ui.Height / fit * 0.5f - 340f, ControlsWidth, 680f);
             ui.Sheet(card, new Color(0.035f, 0.06f, 0.1f, 0.95f));
             ui.Label(new Rect(card.x, card.y + 22, card.width, 48), "KONTROLLER", 34, Color.white, TextAnchor.MiddleCenter, true);
             ui.Flat(new Rect(card.x + 40, card.y + 88, card.width - 80, 1.5f), new Color(1f, 1f, 1f, 0.16f));
 
             float columnWidth = (ControlsWidth - 80f) / 4f;
-            var below = new float[4];
+            System.Array.Clear(below, 0, below.Length);
             foreach (var (column, title, keys) in AllControls)
             {
                 // Within a column the words line up after the widest key.
@@ -330,7 +379,11 @@ namespace Mountain
             float edge = Time.time - rider.BoundaryHitAt, trick = Time.time - rider.LastTrickAt;
             if (edge < 1.6f) Banner("Kayak alanının sınırı", "Buradan öteye geçilmez", UiKit.Card, Fade(edge + 0.15f, 1.75f));
             else if (rider.Crashed) Banner("Düştün!", "Birazdan kalkacaksın", new Color(0.5f, 0.07f, 0.06f, 0.82f), 1f);
-            else if (trick < 2.5f) Banner(rider.LastTrick.Name, $"+{rider.LastTrick.Points}", UiKit.Card, Fade(trick, 2.5f));
+            else if (trick < 2.5f)
+            {
+                if (trickPoints.Stale(rider.LastTrick.Points)) trickPoints.Text = $"+{rider.LastTrick.Points}";
+                Banner(rider.LastTrick.Name, trickPoints.Text, UiKit.Card, Fade(trick, 2.5f));
+            }
         }
 
         void Banner(string top, string bottom, Color colour, float alpha)

@@ -204,12 +204,7 @@ namespace Mountain
         {
             const float step = 0.6f;       // short, so the checked line is the one really skied
             float perMetre = SideSpeed(speed) / Mathf.Max(0.3f, speed);
-            Vector2 At(float on)
-            {
-                float s = distance + on;
-                var d = piste.DirectionAt(s);
-                return piste.PointAt(s) + new Vector2(d.y, -d.x) * SideAt(side, target, perMetre, on);
-            }
+            Vector2 At(float on) => NpcSpacing.OnRun(piste, distance + on, SideAt(side, target, perMetre, on));
             var from = At(0f);
             float start = map.Clearance(from, radius);
             for (float ahead = 0f; ahead < look; ahead += step)

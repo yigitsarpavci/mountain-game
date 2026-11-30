@@ -18,7 +18,7 @@ namespace Mountain
         public float turnRateSlow = 98f;       // deg/s
         public float turnRateFast = 52f;
         public float fastSpeed = 25f;
-        public float airSpinRate = 250f;
+        public float airSpinRate = 300f;
         public float flipRate = 360f;
         public float flipTolerance = 60f;       // how far from upright a flip may land, deg
         public float edgeEngageRate = 2.4f;     // how fast the skis tip onto their edges, 1/s
@@ -33,7 +33,7 @@ namespace Mountain
         public float carveEdgeAngle = 62f;      // steepest ski edge angle, deg
         public float jumpSpeed = 3.4f;
         public float crashAngle = 55f;          // ski vs. travel direction on landing, deg
-        public float crashImpact = 9.5f;        // speed into the ground on landing, m/s
+        public float crashImpact = 12.5f;       // speed into the ground on landing, m/s
         public float crashObstacleSpeed = 8f;
 
         /// <summary>A wooden sledge: sits low, slides straight, steers lazily and cannot jump by itself.</summary>
@@ -51,7 +51,7 @@ namespace Mountain
             snowFriction = 0.058f, dragUpright = 0.0115f, dragTuck = 0.0072f,
             edgeGrip = 15f, brakeGrip = 20f, carveAccel = 10f,
             pushAccel = 2.8f, pushMaxSpeed = 4.5f, turnRateSlow = 90f, turnRateFast = 50f,
-            edgeEngageRate = 2.1f, airSpinRate = 290f, flipRate = 320f
+            edgeEngageRate = 2.1f, airSpinRate = 320f, flipRate = 320f
         };
     }
 }

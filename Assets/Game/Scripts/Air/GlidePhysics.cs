@@ -36,7 +36,10 @@ namespace Mountain
             // Below stall speed the canopy stalls and drops sharply instead of floating.
             float lift = Mathf.InverseLerp(StallSpeed * 0.65f, FlyingSpeed, speed);
             float targetSink = speed < StallSpeed ? Mathf.Lerp(8.8f, sink, Mathf.InverseLerp(4f, StallSpeed, speed)) : sink;
-            float vertical = Mathf.Lerp(velocity.y - 9.81f * dt, Mathf.MoveTowards(velocity.y, -targetSink, 11f * dt), lift);
+            // Always toward that sink: gravity takes it there when stalled, and a fall faster
+            // than it is checked too, if only gently with little air over the wing.
+            float response = Mathf.Lerp(velocity.y > -targetSink ? 9.81f : 5f, 11f, lift);
+            float vertical = Mathf.MoveTowards(velocity.y, -targetSink, response * dt);
             return new Vector3(flat.x, vertical, flat.z);
         }
     }

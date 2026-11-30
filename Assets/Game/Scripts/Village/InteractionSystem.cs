@@ -26,6 +26,11 @@ namespace Mountain
 
         Interactable[] places;
         CasinoFloor casino;
+        CasinoMenu games;
+        bool atCasinoBar;
+        Interactable promptFor;             // whose prompt is kept, so it isn't put together every frame
+        string placePrompt = "";
+        float savedAt;
         bool inCasino;
         int lastScore;
 
@@ -36,6 +41,7 @@ namespace Mountain
         {
             places = FindObjectsByType<Interactable>(FindObjectsInactive.Exclude);
             casino = FindAnyObjectByType<CasinoFloor>();
+            games = GetComponent<CasinoMenu>();
             Wallet.CashOut();           // chips never leave the casino
         }
 
@@ -55,6 +61,16 @@ namespace Mountain
             inCasino = inside;
         }
 
+        /// <summary>The bar inside the casino, told apart from the village's by where it stands.</summary>
+        public static bool IsCasinoBar(Interactable place, CasinoFloor floor) =>
+            place && place.kind == PlaceKind.Bar && floor && floor.room && floor.room.Contains(place.transform.position, 0.5f);
+
+        /// <summary>What something on the open menu costs: nothing at the casino's bar.</summary>
+        public int PriceHere(int listed) => FreeDrinks ? 0 : listed;
+
+        /// <summary>True while ordering at the casino's bar, where drinks are on the house.</summary>
+        public bool FreeDrinks => Open == Screen_.Bar && atCasinoBar;
+
         public void Say(string text)
         {
             Message = text;
@@ -65,14 +81,22 @@ namespace Mountain
         {
             Open = screen;
             MenuOpen = screen != Screen_.None;
+            if (screen != Screen_.Bar) atCasinoBar = false;
             if (screen != Screen_.Casino) Counter = CashierStation.Watching = null;
-            if (screen == Screen_.Casino && Wallet.TopUpIfBroke()) Say($"Kasadan hediye: {Wallet.Gift} kar parası");
+            // No gift while a stake is still on a table: it may yet come back with winnings.
+            if (screen == Screen_.Casino && !(games && games.StakeInPlay) && Wallet.TopUpIfBroke())
+                Say($"Kasadan hediye: {Wallet.Gift} kar parası");
         }
 
         void Update()
         {
             EarnFromTricks();
             WatchTheDoor();
+            if (Time.unscaledTime - savedAt > 2f)
+            {
+                savedAt = Time.unscaledTime;
+                Wallet.Save();
+            }
             // Standing up from a table leaves the game.
             if (CasinoStation.Active && !rider.Sitting)
             {
@@ -117,18 +141,26 @@ namespace Mountain
             Nearby = FindNearby();
             Prompt = "";
             if (!Nearby) return;
-            Prompt = Nearby.kind switch
+            if (Nearby != promptFor)
             {
-                PlaceKind.Seat or PlaceKind.CafeSeat => $"F: {Nearby.title} (otur)",
-                PlaceKind.FoodStand => $"F: {Nearby.title} (ayaküstü bir şeyler al)",
-                PlaceKind.Bar => $"F: {Nearby.title} (bir şey iç)",
-                PlaceKind.CasinoSeat => $"F: {Nearby.title} (otur ve oyna)",
-                PlaceKind.Cashier => "F: Kasa (fiş al / bozdur)",
-                PlaceKind.Heli => "F: helikoptere bin (heli-ski: pist dışı zirveye)",
-                _ => $"F: {Nearby.title} (kıyafetlere bak)"
-            };
+                promptFor = Nearby;
+                placePrompt = PromptAt(Nearby, IsCasinoBar(Nearby, casino));
+            }
+            Prompt = placePrompt;
             if (use) Use(Nearby);
         }
+
+        /// <summary>What walking up to a place offers.</summary>
+        public static string PromptAt(Interactable place, bool casinoBar) => place.kind switch
+        {
+            PlaceKind.Seat or PlaceKind.CafeSeat => $"F: {place.title} (otur)",
+            PlaceKind.FoodStand => $"F: {place.title} (ayaküstü bir şeyler al)",
+            PlaceKind.Bar => casinoBar ? $"F: {place.title} (ücretsiz içki al)" : $"F: {place.title} (bir şey iç)",
+            PlaceKind.CasinoSeat => $"F: {place.title} (otur ve oyna)",
+            PlaceKind.Cashier => "F: Kasa (fiş al / bozdur)",
+            PlaceKind.Heli => "F: helikoptere bin (heli-ski: pist dışı zirveye)",
+            _ => $"F: {place.title} (kıyafetlere bak)"
+        };
 
         /// <summary>The closest thing to do within reach, on foot.</summary>
         public Interactable FindNearby()
@@ -164,23 +196,35 @@ namespace Mountain
             }
             else if (place.IsSeat) rider.SitDown(place.transform.position, place.transform.eulerAngles.y);
             else if (place.kind == PlaceKind.Heli) { if (heli) heli.Board(); }
-            else Show(place.kind switch
+            else
             {
-                PlaceKind.FoodStand => Screen_.Food, PlaceKind.Bar => Screen_.Bar,
-                _ => Screen_.Shop
-            });
+                atCasinoBar = IsCasinoBar(place, casino);
+                Show(place.kind switch
+                {
+                    PlaceKind.FoodStand => Screen_.Food, PlaceKind.Bar => Screen_.Bar,
+                    _ => Screen_.Shop
+                });
+            }
         }
 
-        /// <summary>Pays and starts holding what was bought. False if there isn't enough money.</summary>
+        /// <summary>
+        /// Pays and starts holding what was bought; a price of nothing needs no money. False
+        /// if there isn't enough, or no free hand: then nothing is charged.
+        /// </summary>
         public bool Buy(string what, int price, Emote emote)
         {
-            if (!Wallet.Spend(price))
+            if (price > 0 && Wallet.Coins < price)
             {
                 Say("Yeterli kar paran yok. Biraz numara yapıp kazanabilirsin.");
                 return false;
             }
-            rider.StartEmote(emote);
-            Say($"{what} alındı  (-{price})");
+            if (!rider.StartEmote(emote))
+            {
+                Say("Bunun için yürüyor ya da oturuyor olmalısın.");
+                return false;
+            }
+            Wallet.Spend(price);
+            Say(price > 0 ? $"{what} alındı  (-{price})" : $"{what} ikramımız  (ücretsiz)");
             return true;
         }
 

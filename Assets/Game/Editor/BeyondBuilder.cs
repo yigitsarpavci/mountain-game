@@ -97,11 +97,14 @@ namespace Mountain.EditorTools
             var land = new GameObject("Far Snow");
             land.transform.SetParent(parent, false);
             land.AddComponent<MeshFilter>().sharedMesh = mesh;
-            land.AddComponent<MeshRenderer>().sharedMaterial = snow;
+            var landRenderer = land.AddComponent<MeshRenderer>();
+            landRenderer.sharedMaterial = snow;
+            landRenderer.shadowCastingMode = ShadowCastingMode.Off;
 
             // Woods out there, in drifts; no trunks to bump into, nobody can reach them.
             var trees = AssetDatabase.LoadAssetAtPath<Mesh>($"{folder}/PineTree.asset");
             if (!trees) return;
+            trees = WorldBuilder.PlainPine(trees);          // nobody ever gets close to these
             var woods = new GameObject("Far Woods").transform;
             woods.SetParent(parent, false);
             var random = new System.Random(23);
@@ -133,7 +136,7 @@ namespace Mountain.EditorTools
                     planted++;
                 }
             }
-            StaticMerger.Merge(folder, "FarWoods", woods, 900f);
+            StaticMerger.Merge(folder, "FarWoods", woods, 600f);
             Object.DestroyImmediate(woods.gameObject);          // the fused meshes are all that is needed
         }
     }

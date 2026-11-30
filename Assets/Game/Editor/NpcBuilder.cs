@@ -6,28 +6,43 @@ using UnityEngine.Rendering;
 namespace Mountain.EditorTools
 {
     /// <summary>
-    /// Poses a copy of the player's figure in a handful of ways and freezes each pose into
-    /// one mesh, for the other people on the mountain.
+    /// Poses a roughly made copy of the player's figure in a handful of ways and freezes each
+    /// pose into one mesh, for the other people on the mountain.
     /// </summary>
     static class NpcBuilder
     {
         public static NpcCrowd Build(string folder, System.Func<string, Color, float, Material> material,
                                      Transform viewer, Transform[] seats)
         {
-            var temp = new GameObject("NPC Mannequin");
-            var motor = temp.AddComponent<RiderMotor>();        // not awake in the editor: only holds state
-            var body = new GameObject("Body").transform;
-            body.SetParent(temp.transform, false);
-            // Its own folder: building a second figure must not overwrite the shapes the
-            // player's figure is already using.
-            System.IO.Directory.CreateDirectory(folder + "/Mannequin");
+            // Their own folders: building a second figure must not overwrite the shapes the
+            // player's figure is already using. The roughly made one, for freezing, comes
+            // first: the materials are shared, and must be left holding the textures of the
+            // figure that stays.
+            string kept = folder + "/Mannequin", rough = kept + "/Far";
+            System.IO.Directory.CreateDirectory(rough);
             AssetDatabase.Refresh();
-            CharacterBuilder.Build(folder + "/Mannequin", temp, motor, body, material);
-            var animator = temp.GetComponent<RiderAnimator>();
-            var look = temp.GetComponent<RiderLook>();
 
-            // From here the figure is posed by hand: nothing is carried, whatever the motor holds.
-            animator.motor = null;
+            (GameObject figure, RiderMotor motor, Transform body) Mannequin(string into, CharacterBuilder.Detail detail)
+            {
+                var figure = new GameObject("NPC Mannequin");
+                var held = figure.AddComponent<RiderMotor>();        // not awake in the editor: only holds state
+                var shape = new GameObject("Body").transform;
+                shape.SetParent(figure.transform, false);
+                CharacterBuilder.Build(into, figure, held, shape, material, detail);
+                // From here the figure is posed by hand: nothing is carried, whatever the motor holds.
+                figure.GetComponent<RiderAnimator>().motor = null;
+                return (figure, held, shape);
+            }
+            void Strip(GameObject figure, RiderMotor held)
+            {
+                Object.DestroyImmediate(held);
+                Object.DestroyImmediate(figure.GetComponent<CapsuleCollider>());
+                Object.DestroyImmediate(figure.GetComponent<Rigidbody>());
+            }
+
+            var (frozen, frozenMotor, frozenBody) = Mannequin(rough, CharacterBuilder.Detail.Far);
+            var animator = frozen.GetComponent<RiderAnimator>();
+            var look = frozen.GetComponent<RiderLook>();
 
             string path = $"{folder}/Crowd.asset";
             AssetDatabase.DeleteAsset(path);
@@ -77,7 +92,9 @@ namespace Mountain.EditorTools
                 trims[i] = material($"NpcTrim{i}", colours[i].Item3, 0.3f);
             }
 
-            var wardrobes = new NpcCrowd.Wardrobe[colours.Length];
+            // One wardrobe for every colour on each of the two figures. The figure goes by
+            // whether the number is even or odd, the colour by what is left over from five.
+            var wardrobes = new NpcCrowd.Wardrobe[colours.Length * 2];
             for (int i = 0; i < wardrobes.Length; i++)
                 wardrobes[i] = new NpcCrowd.Wardrobe { ski = new NpcCrowd.Look[7], board = new NpcCrowd.Look[7], walk = new NpcCrowd.Look[8] };
 
@@ -88,15 +105,15 @@ namespace Mountain.EditorTools
                 foreach (var (field, index, input, kind) in poses)
                 {
                     animator.Strike(input, kind);
-                    var (mesh, materials) = Freeze(body);
+                    var (mesh, materials) = Freeze(frozenBody);
                     mesh.name = $"{outfit.name} {field} {index}";
                     if (first) AssetDatabase.CreateAsset(mesh, path);
                     else AssetDatabase.AddObjectToAsset(mesh, path);
                     first = false;
 
-                    // Colours alternate between the two figures.
-                    for (int c = figure; c < colours.Length; c += 2)
+                    for (int w = figure; w < wardrobes.Length; w += 2)
                     {
+                        int c = w % colours.Length;
                         var dressed = new Material[materials.Length];
                         for (int m = 0; m < materials.Length; m++)
                             dressed[m] = materials[m] == outfit.jacket ? jackets[c]
@@ -104,20 +121,26 @@ namespace Mountain.EditorTools
                                        : materials[m] == outfit.accent ? trims[c] : materials[m];
                         var entry = new NpcCrowd.Look { mesh = mesh, materials = dressed };
                         var slot = typeof(NpcCrowd.Wardrobe).GetField(field);
-                        if (index < 0) slot.SetValue(wardrobes[c], entry);
-                        else ((NpcCrowd.Look[])slot.GetValue(wardrobes[c]))[index] = entry;
+                        if (index < 0) slot.SetValue(wardrobes[w], entry);
+                        else ((NpcCrowd.Look[])slot.GetValue(wardrobes[w]))[index] = entry;
                     }
                 }
             }
-            // The figure itself is kept, switched off, as the pattern for the people who
+            // Its pieces were only needed for freezing.
+            Strip(frozen, frozenMotor);
+            Object.DestroyImmediate(frozen);
+            AssetDatabase.DeleteAsset(rough);
+
+            // A better made figure is kept, switched off, as the pattern for the people who
             // are posed live: casino staff, and whoever is near enough to be watched.
-            animator.motor = null;
+            var (temp, motor, _) = Mannequin(kept, CharacterBuilder.Detail.Live);
+            animator = temp.GetComponent<RiderAnimator>();
+            look = temp.GetComponent<RiderLook>();
             animator.puppetCarry = MoveKind.Walk;
-            Object.DestroyImmediate(motor);
-            Object.DestroyImmediate(temp.GetComponent<CapsuleCollider>());
-            Object.DestroyImmediate(temp.GetComponent<Rigidbody>());
+            Strip(temp, motor);
             look.Wear(0);
             look.enabled = false;               // it must not answer the character key
+            animator.Strike(new PoseInput(), MoveKind.Walk);        // standing, until someone poses it
             var puppet = temp.AddComponent<Puppet>();
             puppet.animator = animator;
             puppet.look = look;

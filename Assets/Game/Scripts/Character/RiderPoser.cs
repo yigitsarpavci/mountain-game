@@ -33,6 +33,7 @@ namespace Mountain
         public float Breath;        // radians round one breath; the chest and shoulders rise and fall
         public float PushPhase;     // 0..1, one pole plant and skate cycle
         public float Herringbone;   // 0..1, climbing a slope on skis in a V stance
+        public Vector3 Grip;        // where a drag lift's pole is held, in the body's space (zero: DragGrip)
 
         // What the moment adds on top of the pose, from how the body is really moving (see BodyDynamics).
         public Vector3 Lag;         // m the trunk is thrown from its place by inertia, in the rider's space
@@ -79,7 +80,7 @@ namespace Mountain
         static readonly Vector3 LagPerAccel = new(0.005f, 0.006f, 0.008f), HandPerAccel = new(0.006f, 0.008f, 0.009f);
 
         public Vector3 Lag, HandLag;        // m, in the rider's space
-        Vector3 lagSpeed, handSpeed, lastVelocity, felt;
+        Vector3 lagSpeed, handSpeed, lastVelocity, pushed, felt;
         bool started;
 
         /// <param name="velocity">How the body is moving in the world, m/s.</param>
@@ -87,13 +88,19 @@ namespace Mountain
         /// <param name="active">0 carried or sliding: the body is thrown against a change of speed.
         /// 1 walking or running: it leans into its own push instead.</param>
         /// <param name="shake">Any extra acceleration the body feels (a horse's back), m/s², in its own space.</param>
-        public void Step(Vector3 velocity, Quaternion frame, float dt, float active = 0f, Vector3 shake = default)
+        /// <param name="sampled">For a speed that is only worked out in physics steps: the time those
+        /// since the last call took, or 0 if there were none. Left out, the speed is new each call.</param>
+        public void Step(Vector3 velocity, Quaternion frame, float dt, float active = 0f, Vector3 shake = default, float sampled = -1f)
         {
             if (dt <= 1e-5f) return;
             if (!started) { lastVelocity = velocity; started = true; }
-            var accel = (velocity - lastVelocity) / dt;
-            lastVelocity = velocity;
-            if (accel.sqrMagnitude > 250f * 250f) accel = Vector3.zero;     // put somewhere else at once, not pushed
+            if (sampled != 0f)
+            {
+                pushed = (velocity - lastVelocity) / (sampled > 0f ? sampled : dt);
+                lastVelocity = velocity;
+                if (pushed.sqrMagnitude > 250f * 250f) pushed = Vector3.zero;     // put somewhere else at once, not pushed
+            }
+            var accel = pushed;
             var local = Quaternion.Inverse(frame) * accel + shake;
             // Physics changes speed in steps; what the body feels is smoother.
             felt = Vector3.Lerp(felt, local, 1f - Mathf.Exp(-16f * dt));
@@ -141,8 +148,10 @@ namespace Mountain
         /// <summary>The ATV's handlebar: the middle it turns about, and how far out each grip is.</summary>
         public static readonly Vector3 HandlebarPivot = new(0f, 1.08f, 0.38f);
         public const float HandlebarHalf = 0.31f, HandlebarTurn = 28f;
-        /// <summary>Where the right hand holds a drag lift's pole.</summary>
-        public static readonly Vector3 DragGrip = new(0.06f, 1.52f, 0.28f);
+        /// <summary>How far behind the rider a drag lift's pole hangs (as it is built), m.</summary>
+        public const float DragPoleBehind = 0.28f;
+        /// <summary>Where the right hand holds a drag lift's pole: down behind the hip, under the pack.</summary>
+        public static readonly Vector3 DragGrip = new(0.04f, 1.04f, -DragPoleBehind);
 
         public static RiderPose Compute(in PoseInput i)
         {
@@ -374,7 +383,8 @@ namespace Mountain
             // Hands ride a little steadier than the body, and reach forward and up for balance
             // as the legs fold (unless they are holding on to a lift).
             var balance = i.Rope > 0.5f || i.Drag > 0.5f ? Vector3.zero : new Vector3(0f, 0.3f, 0.45f) * Mathf.Max(0f, give);
-            p.HandL += upper * 0.7f + balance; p.HandR += upper * 0.7f + balance;
+            p.HandL += upper * 0.7f + balance;
+            if (i.Drag <= 0.5f) p.HandR += upper * 0.7f + balance;      // that one stays on the pole
             p.ElbowL = SolveJoint(p.ShoulderL, p.HandL = Reach(p.ShoulderL, p.HandL), UpperArm, ForeArm, p.ElbowL - p.ShoulderL);
             p.ElbowR = SolveJoint(p.ShoulderR, p.HandR = Reach(p.ShoulderR, p.HandR), UpperArm, ForeArm, p.ElbowR - p.ShoulderR);
             p.KneeL = SolveJoint(p.HipL, p.FootL, Thigh, Shin, p.KneeHint);
@@ -472,7 +482,20 @@ namespace Mountain
                 return Between(Body(up), OnSeat(seated), Mathf.SmoothStep(0f, 1f, i.Sit));
             }
             if (i.Rope > 0.5f) return HoldingRope(i);
-            if (i.Drag > 0.5f) return OnDragLift(i);
+            if (i.Drag > 0.999f) return OnDragLift(i);
+            if (i.Drag > 0.001f)
+            {
+                // Taking hold of the pole, or letting it go.
+                var free = i;
+                free.Drag = 0f;
+                var holding = i;
+                holding.Drag = 1f;
+                var pulled = OnDragLift(holding);
+                float t = Mathf.SmoothStep(0f, 1f, i.Drag);
+                var part = Between(Body(free), pulled, t);
+                part.Twist = Mathf.Lerp(Body(free).Twist, pulled.Twist, t);
+                return part;
+            }
             if (Mathf.Abs(i.BrakeTurn) > 0.001f) return HockeyStop(i);
             if (Mathf.Abs(i.RailAcross) > 0.001f && !i.Board) return RailSlide(i);
             if (i.Atv) return Seated(i);
@@ -481,7 +504,8 @@ namespace Mountain
             var p = new RiderPose();
 
             // Hips and torso lean.
-            float hipY = 0.98f, hipZ = 0f, lean = 8f;
+            // Standing, the legs are all but straight: knees just unlocked.
+            float hipY = 1.015f, hipZ = 0f, lean = 8f;
             if (i.Skiing) { hipY = 0.93f; lean = 18f; }
 
             lean += i.Run * i.Walk * 13f;
@@ -1026,9 +1050,11 @@ namespace Mountain
             p.KneeR = SolveJoint(p.HipR, p.FootR, Thigh, Shin, p.KneeHint);
             Bow(ref p, new Vector3(0f, 0f, 0.05f));
             TwistChest(ref p, -8f);
-            var handL = new Vector3(-0.3f, p.Hip.y + 0.15f, p.Hip.z + 0.32f);
-            Arms(ref p, handL, DragGrip);
-            p.ElbowR = SolveJoint(p.ShoulderR, p.HandR, UpperArm, ForeArm, new Vector3(0.8f, -0.6f, 0.2f));
+            // On a board the body is already sideways: the front arm stays as it was.
+            var handL = i.Board ? p.HandL : new Vector3(-0.3f, p.Hip.y + 0.15f, p.Hip.z + 0.32f);
+            Arms(ref p, handL, i.Grip.sqrMagnitude > 1e-6f ? i.Grip : DragGrip);
+            // The elbow goes out to the side and back as the hand reaches behind.
+            p.ElbowR = SolveJoint(p.ShoulderR, p.HandR, UpperArm, ForeArm, new Vector3(0.9f, -0.2f, -0.4f));
             // The poles hang from the hands, tips trailing.
             p.PoleTipL = p.HandL + new Vector3(-0.05f, -0.75f, -0.7f);
             p.PoleTipR = p.HandR + new Vector3(0.1f, -1f, -0.35f);

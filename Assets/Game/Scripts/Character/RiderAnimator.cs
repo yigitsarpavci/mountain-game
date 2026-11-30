@@ -40,6 +40,7 @@ namespace Mountain
         float airTime;
         Vector3 lastVelocity;
         bool wasGrounded = true;
+        float lastPhysics = -1f, support = 1f;
 
         /// <summary>How far the legs have given just now, m.</summary>
         public float LegCompression => legs.Compression;
@@ -110,20 +111,32 @@ namespace Mountain
             var velocity = motor.Body.linearVelocity;
             if (dt > 1e-4f)
             {
+                // The speed only changes in physics steps. Measured against the frame's own
+                // time, a fast screen would feel nothing, then a jolt.
+                if (lastPhysics < 0f) { lastPhysics = Time.fixedTime; lastVelocity = velocity; }
+                float stepped = Time.fixedTime - lastPhysics;
                 var up = grounded ? motor.GroundNormal : Vector3.up;
-                float felt = Vector3.Dot((velocity - lastVelocity) / dt - Physics.gravity, up) / 9.81f;
-                float support = !grounded || motor.Carried ? (motor.Carried ? 1f : 0f) : Mathf.Clamp(felt, 0f, 3.5f);
+                if (stepped > 1e-5f)
+                {
+                    float felt = Vector3.Dot((velocity - lastVelocity) / stepped - Physics.gravity, up) / 9.81f;
+                    support = Mathf.Clamp(felt, 0f, 3.5f);
+                }
                 if (grounded && !wasGrounded && !motor.Carried)
                 {
                     float impact = Mathf.Max(0f, -Vector3.Dot(lastVelocity, up));
                     legs.Hit(impact);
                     dynamics.Land(impact);
                 }
-                legs.Step(support, dt);
+                legs.Step(!grounded || motor.Carried ? (motor.Carried ? 1f : 0f) : support, dt);
                 var frame = motor.visual ? motor.visual.rotation : Quaternion.Euler(0f, motor.Heading, 0f);
-                dynamics.Step(velocity, frame, dt, onFoot ? 1f : 0f);
-                lastVelocity = velocity;
-                wasGrounded = grounded;
+                dynamics.Step(velocity, frame, dt, onFoot ? 1f : 0f, default, Mathf.Max(0f, stepped));
+                if (stepped > 1e-5f)
+                {
+                    lastPhysics = Time.fixedTime;
+                    lastVelocity = velocity;
+                    wasGrounded = grounded;
+                }
+                else if (!grounded) wasGrounded = false;
             }
             pose.Lag = dynamics.Lag;
             pose.HandLag = dynamics.HandLag;
@@ -261,6 +274,16 @@ namespace Mountain
             }
             else body.localPosition = pivot - flip * pivot;
             body.localRotation = flip;
+
+            // The drag lift's pole hangs upright behind, however the slope tips the rider:
+            // find where it passes the hand.
+            if (pose.Drag > 0.001f)
+            {
+                var ahead = Quaternion.Euler(0f, motor.Heading, 0f);
+                var onPole = motor.transform.position + ahead * new Vector3(RiderPoser.DragGrip.x, RiderPoser.DragGrip.y,
+                                                                            -RiderPoser.DragPoleBehind);
+                pose.Grip = body.InverseTransformPoint(onPole);
+            }
 
             var snow = grounded && !crashed ? motor.GroundCollider : null;
             SetActive(atv.transform, motor.Kind == MoveKind.Atv);

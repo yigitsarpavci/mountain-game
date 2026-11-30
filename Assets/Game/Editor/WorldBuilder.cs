@@ -10,6 +10,8 @@ namespace Mountain.EditorTools
     {
         const int CellsPerChunk = 24, Finer = 4;        // 4 m cells; 1 m in the snow park
         const float ChunkMetres = 96f;
+        const int ChunksPerBlock = 2;                   // drawn together, a block this many chunks each way
+        const float MarkerCell = 96f, MarkersSeen = 420f;   // m: beyond that a 10 cm pole is lost in the haze
         static int ChunksX => Mathf.RoundToInt((MountainShape.Map.MaxX - MountainShape.Map.MinX) / ChunkMetres);
         static int ChunksZ => Mathf.RoundToInt((MountainShape.Map.MaxZ - MountainShape.Map.MinZ) / ChunkMetres);
         static float ChunkSizeX => (MountainShape.Map.MaxX - MountainShape.Map.MinX) / ChunksX;
@@ -146,10 +148,20 @@ namespace Mountain.EditorTools
                 return result;
             }
 
-            // All chunks live in one asset file.
+            // All the meshes live in one asset file. Every chunk keeps its own for the physics;
+            // what is drawn is whole blocks of them, to cost a quarter of the draws.
             string path = $"{folder}/MountainChunks.asset";
             AssetDatabase.DeleteAsset(path);
             bool first = true;
+            void Keep(Mesh kept)
+            {
+                if (first) AssetDatabase.CreateAsset(kept, path);
+                else AssetDatabase.AddObjectToAsset(kept, path);
+                first = false;
+            }
+            var blocks = new Dictionary<(int, int), (List<CombineInstance> chunks, bool played)>();
+            var unused = new List<Mesh>();
+            int snowLayer = LayerMask.NameToLayer(SnowSurface.LayerName);
 
             for (int cz = 0; cz < ChunksZ; cz++)
             for (int cx = 0; cx < ChunksX; cx++)
@@ -192,16 +204,35 @@ namespace Mountain.EditorTools
 
                 var mesh = new Mesh { name = $"Chunk {cx} {cz}", vertices = vertices, normals = normals, uv = uvs, uv2 = groom, triangles = Triangles(cells) };
                 mesh.RecalculateBounds();
-                if (first) AssetDatabase.CreateAsset(mesh, path);
-                else AssetDatabase.AddObjectToAsset(mesh, path);
-                first = false;
 
-                var go = new GameObject(mesh.name) { layer = LayerMask.NameToLayer(SnowSurface.LayerName) };
+                bool solid = cells >= CellsPerChunk;
+                var key = (cx / ChunksPerBlock, cz / ChunksPerBlock);
+                if (!blocks.TryGetValue(key, out var block)) block = (new List<CombineInstance>(), false);
+                block.chunks.Add(new CombineInstance { mesh = mesh, transform = Matrix4x4.identity });
+                blocks[key] = (block.chunks, block.played || solid);
+                if (!solid) { unused.Add(mesh); continue; }
+
+                Keep(mesh);
+                var go = new GameObject(mesh.name) { layer = snowLayer };
+                go.transform.SetParent(parent, false);
+                go.AddComponent<MeshCollider>().sharedMesh = mesh;
+            }
+
+            foreach (var pair in blocks)
+            {
+                var mesh = new Mesh { name = $"Ground {pair.Key.Item1} {pair.Key.Item2}", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+                mesh.CombineMeshes(pair.Value.chunks.ToArray(), true, false);
+                mesh.RecalculateBounds();
+                Keep(mesh);
+                var go = new GameObject(mesh.name) { layer = snowLayer };
                 go.transform.SetParent(parent, false);
                 go.AddComponent<MeshFilter>().sharedMesh = mesh;
-                go.AddComponent<MeshRenderer>().sharedMaterial = snow;
-                if (cells >= CellsPerChunk) go.AddComponent<MeshCollider>().sharedMesh = mesh;
+                var renderer = go.AddComponent<MeshRenderer>();
+                renderer.sharedMaterial = snow;
+                // Country nobody can get near casts no shadow anyone would see.
+                if (!pair.Value.played) renderer.shadowCastingMode = ShadowCastingMode.Off;
             }
+            foreach (var mesh in unused) Object.DestroyImmediate(mesh);
         }
 
         /// <summary>Whether a piste, lift or the village needs this ground.</summary>
@@ -216,12 +247,14 @@ namespace Mountain.EditorTools
 
         public static void BuildForest(string folder, Material bark, Material pine, Material snowCap)
         {
-            var kinds = new[]
+            plainPines.Clear();
+            Mesh Pine(string name, float girth, float tallness, int tiers)
             {
-                SaveMesh(folder, "PineTree", MakePineMesh(1f, 1f, 3)),
-                SaveMesh(folder, "PineSlim", MakePineMesh(0.66f, 1.22f, 4)),
-                SaveMesh(folder, "PineBroad", MakePineMesh(1.22f, 0.82f, 3))
-            };
+                var full = SaveMesh(folder, name, MakePineMesh(girth, tallness, tiers));
+                plainPines[full] = MakePineMesh(girth, tallness, tiers, true);
+                return full;
+            }
+            var kinds = new[] { Pine("PineTree", 1f, 1f, 3), Pine("PineSlim", 0.66f, 1.22f, 4), Pine("PineBroad", 1.22f, 0.82f, 3) };
             var parent = new GameObject("Trees").transform;
             var random = new System.Random(7);       // fixed seed: same forest every build
             float Range(float a, float b) => a + (float)random.NextDouble() * (b - a);
@@ -323,13 +356,15 @@ namespace Mountain.EditorTools
         }
 
         /// <summary>Poles along both edges of every piste, coloured by run.</summary>
-        public static void BuildPisteMarkers(Material[] colours, Material dark)
+        public static void BuildPisteMarkers(string folder, Material[] colours, Material dark, Material paint)
         {
             var parent = new GameObject("Piste Markers").transform;
+            var meshes = MarkerMeshes(folder, colours, dark, paint);
+            var nearby = new Dictionary<(int, int), List<Renderer>>();
             for (int p = 0; p < MountainShape.Pistes.Length; p++)
             {
                 var piste = MountainShape.Pistes[p];
-                var colour = colours[Mathf.Min((int)piste.Grade, colours.Length - 1)];
+                int grade = Mathf.Min((int)piste.Grade, colours.Length - 1);
                 for (float distance = 40f; distance < piste.Length - 8f; distance += 20f)
                 foreach (float edge in new[] { -1f, 1f })
                 {
@@ -344,10 +379,117 @@ namespace Mountain.EditorTools
                     root.SetParent(parent);
                     root.position = MountainShape.OnSnow(at);
                     Occupancy.Claim(at, 0.6f);
-                    PrototypeSceneBuilder.Part(PrimitiveType.Cylinder, root, colour, new Vector3(0f, 0.6f, 0f), new Vector3(0.1f, 0.65f, 0.1f));
-                    PrototypeSceneBuilder.Part(PrimitiveType.Cylinder, root, dark, new Vector3(0f, 1.3f, 0f), new Vector3(0.12f, 0.1f, 0.12f));
+                    // Their sizes stay on record (the crowd walks round them); the pole is drawn in one.
+                    Outline(root, "Cylinder", PoleAt, PoleSize);
+                    Outline(root, "Cylinder", CapAt, CapSize);
+                    root.gameObject.AddComponent<MeshFilter>().sharedMesh = meshes[grade];
+                    var renderer = root.gameObject.AddComponent<MeshRenderer>();
+                    renderer.sharedMaterial = paint;
+                    renderer.shadowCastingMode = ShadowCastingMode.Off;
+                    var cell = (Mathf.FloorToInt(at.x / MarkerCell), Mathf.FloorToInt(at.y / MarkerCell));
+                    if (!nearby.TryGetValue(cell, out var list)) nearby[cell] = list = new List<Renderer>();
+                    list.Add(renderer);
                 }
             }
+            foreach (var list in nearby.Values) StaticMerger.Cull(list, MarkersSeen);
+        }
+
+        static readonly Vector3 PoleAt = new(0f, 0.6f, 0f), PoleSize = new(0.1f, 0.65f, 0.1f);
+        static readonly Vector3 CapAt = new(0f, 1.3f, 0f), CapSize = new(0.12f, 0.1f, 0.12f);
+
+        /// <summary>The size of a part with no picture of its own.</summary>
+        static void Outline(Transform parent, string name, Vector3 at, Vector3 size)
+        {
+            var part = new GameObject(name).transform;
+            part.SetParent(parent, false);
+            part.localPosition = at;
+            part.localScale = size;
+        }
+
+        /// <summary>
+        /// One mesh for each colour of marker, pole and dark cap together. All of them share one
+        /// material, painted from a little strip of colours.
+        /// </summary>
+        static Mesh[] MarkerMeshes(string folder, Material[] colours, Material dark, Material paint)
+        {
+            int count = colours.Length + 1;
+            var strip = new Texture2D(count, 1, TextureFormat.RGBA32, false)
+                { name = "MarkerColours", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Point };
+            for (int i = 0; i < count; i++) strip.SetPixel(i, 0, (i < colours.Length ? colours[i] : dark).GetColor("_BaseColor"));
+            strip.Apply();
+            string path = $"{folder}/MarkerColours.asset";
+            AssetDatabase.DeleteAsset(path);
+            AssetDatabase.CreateAsset(strip, path);
+            paint.SetTexture("_BaseMap", strip);
+
+            var round = PostMesh(8);
+            Mesh Painted(int colour)
+            {
+                var copy = Object.Instantiate(round);
+                var uvs = new Vector2[copy.vertexCount];
+                for (int i = 0; i < uvs.Length; i++) uvs[i] = new Vector2((colour + 0.5f) / count, 0.5f);
+                copy.uv = uvs;
+                return copy;
+            }
+            var result = new Mesh[colours.Length];
+            var cap = Painted(colours.Length);
+            for (int i = 0; i < colours.Length; i++)
+            {
+                var pole = Painted(i);
+                var mesh = new Mesh();
+                mesh.CombineMeshes(new[]
+                {
+                    new CombineInstance { mesh = pole, transform = Matrix4x4.TRS(PoleAt, Quaternion.identity, PoleSize) },
+                    new CombineInstance { mesh = cap, transform = Matrix4x4.TRS(CapAt, Quaternion.identity, CapSize) }
+                }, true, true);
+                mesh.RecalculateBounds();
+                result[i] = SaveMesh(folder, "Marker" + i, mesh);
+                Object.DestroyImmediate(pole);
+            }
+            Object.DestroyImmediate(cap);
+            Object.DestroyImmediate(round);
+            return result;
+        }
+
+        /// <summary>Like Unity's cylinder (radius a half, from -1 to 1 high), with only so many sides.</summary>
+        static Mesh PostMesh(int sides)
+        {
+            var vertices = new List<Vector3>();
+            var normals = new List<Vector3>();
+            var triangles = new List<int>();
+            for (int i = 0; i <= sides; i++)
+            {
+                float a = i * Mathf.PI * 2f / sides;
+                var out_ = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a));
+                foreach (float y in new[] { -1f, 1f })
+                {
+                    vertices.Add(out_ * 0.5f + Vector3.up * y);
+                    normals.Add(out_);
+                }
+                if (i == 0) continue;
+                int v = i * 2 - 2;
+                triangles.AddRange(new[] { v, v + 1, v + 2, v + 2, v + 1, v + 3 });
+            }
+            foreach (float y in new[] { -1f, 1f })
+            {
+                int middle = vertices.Count;
+                vertices.Add(Vector3.up * y);
+                normals.Add(Vector3.up * y);
+                for (int i = 0; i <= sides; i++)
+                {
+                    float a = i * Mathf.PI * 2f / sides;
+                    vertices.Add(new Vector3(Mathf.Cos(a) * 0.5f, y, Mathf.Sin(a) * 0.5f));
+                    normals.Add(Vector3.up * y);
+                    if (i == 0) continue;
+                    triangles.AddRange(y > 0f ? new[] { middle, middle + i + 1, middle + i } : new[] { middle, middle + i, middle + i + 1 });
+                }
+            }
+            var mesh = new Mesh();
+            mesh.SetVertices(vertices);
+            mesh.SetNormals(normals);
+            mesh.SetTriangles(triangles, 0);
+            mesh.RecalculateBounds();
+            return mesh;
         }
 
         /// <summary>Slalom flags weaving down the first run.</summary>
@@ -380,12 +522,21 @@ namespace Mountain.EditorTools
             return mesh;
         }
 
-        /// <summary>A low-polygon pine: trunk, three stacked cones and a snowy tip. Cheap enough for thousands.</summary>
-        static Mesh MakePineMesh(float girth, float tallness, int tiers)
+        static readonly Dictionary<Mesh, Mesh> plainPines = new();
+
+        /// <summary>The stand-in for a pine seen from far off, or the mesh itself if it has none.</summary>
+        public static Mesh PlainPine(Mesh full) => plainPines.TryGetValue(full, out var plain) ? plain : full;
+
+        /// <summary>
+        /// A low-polygon pine: trunk, three stacked cones and a snowy tip. Cheap enough for
+        /// thousands. The distant one leaves out the trunk and the undersides, and has a third
+        /// of the triangles: from hundreds of metres it looks the same.
+        /// </summary>
+        static Mesh MakePineMesh(float girth, float tallness, int tiers, bool distant = false)
         {
             var vertices = new List<Vector3>();
             var parts = new[] { new List<int>(), new List<int>(), new List<int>() };
-            const int sides = 8;
+            int sides = distant ? 6 : 8;
 
             void Cone(int part, float bottom, float top, float bottomRadius, float topRadius)
             {
@@ -399,6 +550,7 @@ namespace Mountain.EditorTools
                     vertices.Add(Ring(b, topRadius, top));
                     vertices.Add(Ring(a, topRadius, top));
                     parts[part].AddRange(new[] { v, v + 3, v + 1, v + 1, v + 3, v + 2 });
+                    if (distant) continue;
                     int u = vertices.Count;     // underside, so the branches are not see-through
                     vertices.Add(Ring(a, bottomRadius, bottom));
                     vertices.Add(Ring(b, bottomRadius, bottom));
@@ -407,7 +559,7 @@ namespace Mountain.EditorTools
                 }
             }
 
-            Cone(0, 0f, 1.6f * tallness, 0.26f * girth, 0.18f * girth);
+            if (!distant) Cone(0, 0f, 1.6f * tallness, 0.26f * girth, 0.18f * girth);
             float foot = 1.1f * tallness, crown = 4.65f * tallness;
             for (int tier = 0; tier < tiers; tier++)
             {

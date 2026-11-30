@@ -9,6 +9,9 @@ namespace Mountain
     /// </summary>
     public static class SkiPhysics
     {
+        /// <summary>How fast a spin gets going or stops in the air, deg/s per second.</summary>
+        public const float AirSpinEase = 900f;
+
         /// <summary>
         /// Edges resist sideways motion. Part of the removed sideways energy turns into
         /// forward speed (carving). Total speed never increases because retention is at most 1.
@@ -67,7 +70,12 @@ namespace Mountain
         {
             float free = TurnRate(s, speed);
             // A stopped sled cannot spin in place.
-            if (s.jumpSpeed <= 0f) return free * Mathf.InverseLerp(0.2f, 1.5f, speed);
+            if (s.jumpSpeed <= 0f)
+            {
+                // At speed its runners hold no tighter an arc than they can.
+                if (!skidding && speed >= 1.5f) return Mathf.Min(free, s.carveAccel / speed * Mathf.Rad2Deg);
+                return free * Mathf.InverseLerp(0.2f, 1.5f, speed);
+            }
             if (skidding) return free * Mathf.Lerp(0.35f, 1f, Mathf.InverseLerp(0.1f, 1.8f, speed));
             if (speed < 1.8f) return Mathf.Lerp(32f, free, Mathf.InverseLerp(0.1f, 1.8f, speed));
             return Mathf.Min(free, s.carveAccel / speed * Mathf.Rad2Deg);

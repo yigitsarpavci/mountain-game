@@ -8,10 +8,29 @@ namespace Mountain
         const string Key = "mountain.coins";
         public const int Starting = 1000, Gift = 250, Poor = 20;
 
+        static bool unsaved;
+
+        /// <summary>
+        /// Writes any change to disk. A browser tab can be closed without the game ever
+        /// quitting, and a lost bet must not come back when the page is opened again.
+        /// </summary>
+        public static void Save()
+        {
+            if (!unsaved) return;
+            unsaved = false;
+            PlayerPrefs.Save();
+        }
+
+        static void Store(string key, int value)
+        {
+            PlayerPrefs.SetInt(key, Mathf.Max(0, value));
+            unsaved = true;
+        }
+
         public static int Coins
         {
             get => PlayerPrefs.GetInt(Key, Starting);
-            private set => PlayerPrefs.SetInt(Key, Mathf.Max(0, value));
+            private set => Store(Key, value);
         }
 
         public static bool Spend(int amount)
@@ -32,7 +51,7 @@ namespace Mountain
         public static int Chips
         {
             get => PlayerPrefs.GetInt(ChipKey, 0);
-            private set => PlayerPrefs.SetInt(ChipKey, Mathf.Max(0, value));
+            private set => Store(ChipKey, value);
         }
 
         /// <summary>At the cashier: snow money becomes chips, one for one.</summary>

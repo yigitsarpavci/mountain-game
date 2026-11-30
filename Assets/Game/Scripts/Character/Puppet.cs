@@ -17,6 +17,25 @@ namespace Mountain
         PoseInput pose;
         bool posed;
 
+        Renderer[] casters;         // the parts that cast shadows when any do
+        bool shadows = true;
+
+        /// <summary>Lets the figure's shadow be left out when it is too far off to be seen.</summary>
+        public void SetShadows(bool on)
+        {
+            if (on == shadows) return;
+            shadows = on;
+            if (casters == null)
+            {
+                var found = new System.Collections.Generic.List<Renderer>();
+                foreach (var drawn in GetComponentsInChildren<MeshRenderer>(true))
+                    if (drawn.shadowCastingMode != UnityEngine.Rendering.ShadowCastingMode.Off) found.Add(drawn);
+                casters = found.ToArray();
+            }
+            foreach (var drawn in casters)
+                drawn.shadowCastingMode = on ? UnityEngine.Rendering.ShadowCastingMode.On : UnityEngine.Rendering.ShadowCastingMode.Off;
+        }
+
         /// <summary>What the figure looks like it is doing right now (after easing).</summary>
         public PoseInput Current => pose;
 
@@ -90,8 +109,10 @@ namespace Mountain
                 float yaw = transform.eulerAngles.y;
                 var vel = hasLast && posed ? (pos - lastPos) / dt : Vector3.zero;
                 float yawRate = hasLast && posed ? Mathf.DeltaAngle(lastYaw, yaw) / dt : 0f;
+                // The first frame only notes where it is: no speed is known yet, and taking it
+                // for standing still would feel like a great shove a frame later.
+                if (hasLast && posed) dynamics.Step(vel, transform.rotation, dt, kind == MoveKind.Walk ? 1f : 0f);
                 lastPos = pos; lastYaw = yaw; hasLast = true;
-                dynamics.Step(vel, transform.rotation, dt, kind == MoveKind.Walk ? 1f : 0f);
                 next.Lag = dynamics.Lag;
                 next.HandLag = dynamics.HandLag;
                 if (Mathf.Approximately(next.Turn, 0f)) next.Turn = Mathf.Clamp(yawRate / 95f, -1f, 1f);

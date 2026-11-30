@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace Mountain
 {
@@ -27,7 +28,13 @@ namespace Mountain
             public Look tuck, plough, stand, standRelaxed, talk, drink, sit, sitDrink, chairSit, chairOpen;
         }
 
-        const float SeeWithin = 650f, MoveWithin = 800f, StrideLength = 1.45f;
+        // How far off people are still drawn, and how near they must be to cast shadows, m.
+        const float SkierSeen = 420f, AfootSeen = 260f, ShadowWithin = 32f;
+        // Beyond these a skier no longer looks out for obstacles, or only every few frames.
+        const float SteerWithin = 420f, SteerOftenWithin = 120f;
+        const float StrideLength = 1.45f;
+        // Nobody starts off within these of where the player does, m.
+        const float StartClearAfoot = 6f, StartClearSkiing = 30f;
         // How much room each needs to get by something, m.
         const float SkierRadius = 0.45f, WalkerRadius = 0.35f, GroupRadius = 1.15f;
 
@@ -60,6 +67,9 @@ namespace Mountain
             public Wardrobe clothes;
             public Look current;
             public float timer, phase, scale;
+            public int slot;                // their place in the list of positions they are part of
+            public float style;             // how hard they lean into things
+            public Vector2 at;              // where they are, flat on the map
             // skiing
             public int piste;
             public bool boarder;
@@ -68,6 +78,8 @@ namespace Mountain
             public Live live;           // the live figure standing in for them while near, or null
             public bool carries;        // walks about with skis on their back
             public float dodge, stuck;           // the line taken round something, and how long boxed in
+            public float free, sight;            // how far that line is clear, and how far they looked
+            public bool away;                    // between runs: not on the mountain for the moment
             // walking
             public Vector3 target, velocity;
             public float walked, pause, step, headway, patience;
@@ -101,11 +113,25 @@ namespace Mountain
         {
             public Puppet figure;
             public Person person;
+            public bool fresh;              // just given to someone: pose at once
+            public int every = 1;           // posed every so many frames: less often further off
+            public float waited;            // time since last posed, s
         }
 
         readonly List<Live> lives = new();
         readonly List<(float range, Person person)> nearest = new();
+        readonly HashSet<Person> chosen = new();
+        static readonly System.Comparison<(float range, Person person)> Nearer = (a, b) => a.range.CompareTo(b.range);
         float sortDue;
+
+        // Where everyone is, for keeping their distance. The player comes first in both lists;
+        // then those on skis (with how they are moving), or those walking and standing about.
+        readonly List<Vector2> sliding = new(), motion = new(), afoot = new(), goals = new();
+        Vector2 playerAt;
+        bool playerKnown;
+        Camera view;
+        Sight sight;
+        System.Func<Vector2> streetSample;
 
         /// <summary>People being posed live right now.</summary>
         public int Alive
@@ -126,6 +152,8 @@ namespace Mountain
 
         float Range(float a, float b) => a + (float)random.NextDouble() * (b - a);
 
+        Vector3 sight3, looking;
+
         Person Spawn(Role role)
         {
             var go = new GameObject(role.ToString());
@@ -141,9 +169,11 @@ namespace Mountain
                 renderer = go.AddComponent<MeshRenderer>(),
                 clothes = wardrobes[colour],
                 phase = Range(0f, 100f),
-                scale = Range(0.93f, 1.07f)             // nobody is quite the same height
+                scale = Range(0.92f, 1.07f),            // nobody is quite the same height
+                style = Range(0.7f, 1.15f)
             };
-            go.transform.localScale = Vector3.one * person.scale;
+            float build = person.scale * Range(0.95f, 1.05f);       // or the same build
+            go.transform.localScale = new Vector3(build, person.scale, build);
             people.Add(person);
             return person;
         }
@@ -159,9 +189,17 @@ namespace Mountain
         void Start()
         {
             random = new System.Random(41 + (int)MountainShape.Map.Id);
+            streetSample = () => Flat(StreetPoint());
             var effects = FindAnyObjectByType<SkiEffects>();
             if (effects && effects.trackMaterial)
                 npcTracks = new FootprintTrail("Bot Tracks", effects.trackMaterial, 2200, autoFlush: false);
+
+            obstacles = NpcSurvey.Gather();
+            var home = MountainShape.Map.Spawn;
+            var player = viewer ? Flat(viewer.position) : home;
+            sliding.Add(player);
+            motion.Add(Vector2.zero);
+            afoot.Add(player);
 
             for (int i = 0; i < MountainShape.Pistes.Length; i++)
             {
@@ -172,23 +210,39 @@ namespace Mountain
                     var p = Spawn(Role.Skier);
                     p.piste = i;
                     p.boarder = random.NextDouble() < 0.3;
-                    p.distance = piste.Length * (k + Range(0.1f, 0.9f)) / skiersPerRun;
+                    // Spread down the run. Many runs meet at the top, so each also looks out
+                    // for the skiers on the others, and none starts beside the player.
+                    float distance = piste.Length * (k + Range(0.1f, 0.9f)) / skiersPerRun;
+                    for (int attempt = 0; attempt < 40; attempt++)
+                    {
+                        var tried = piste.PointAt(distance);
+                        if (distance > 25f && NpcSpacing.Clear(tried, sliding, NpcSpacing.RestartGap)
+                            && (tried - home).sqrMagnitude > StartClearSkiing * StartClearSkiing
+                            && (tried - player).sqrMagnitude > StartClearSkiing * StartClearSkiing
+                            && obstacles.Free(tried, 1f)) break;
+                        distance = Range(25f, piste.Length - 30f);
+                    }
+                    p.distance = distance;
                     p.cruise = Range(4.5f, 11.5f) * (piste.Grade == Grade.Black ? 0.72f : 1f);
                     p.speed = p.cruise;
                     p.turnPhase = Range(0f, 6.28f);
                     p.swing = Range(11f, 26f);             // metres per radian of the weave
                     p.width = Mathf.Min(piste.HalfWidth - 5f, Range(3f, 11f));
                     p.timer = Range(8f, 60f);              // until they next stop for a breather
+                    p.slot = sliding.Count;
+                    sliding.Add(piste.PointAt(distance));
+                    motion.Add(Vector2.zero);
+                    // Put where they belong at once: nobody waits at the middle of the world.
+                    Place(p);
                 }
             }
-
-            obstacles = NpcSurvey.Gather();
 
             // Those already sitting come first: others must go round them.
             foreach (var seat in seats)
             {
                 var p = Spawn(Role.Sitter);
                 p.body.SetPositionAndRotation(seat.position, seat.rotation);
+                p.at = Flat(seat.position);
                 var hips = seat.position - seat.forward * 0.1f;
                 obstacles.Add(Footprint.Circle(Flat(hips), 0.4f));
             }
@@ -196,49 +250,82 @@ namespace Mountain
             // Little groups standing talking, facing each other, each on open ground.
             for (int g = 0; g < groups; g++)
             {
-                var centre = ClearStreetPoint(GroupRadius + 0.15f);
+                var middle = NpcSpacing.Spread(streetSample, obstacles, GroupRadius + 0.15f, afoot, GroupRadius + 1.4f,
+                                               keepAway: home, keepRadius: StartClearAfoot);
+                var centre = MountainShape.OnSnow(middle);
                 int members = 2 + g % 2;
+                float first = Range(0f, 360f);
                 for (int i = 0; i < members; i++)
                 {
                     var p = Spawn(Role.Chatter);
-                    float angle = i * 360f / members + Range(-25f, 25f);
-                    var at = centre + Quaternion.Euler(0f, angle, 0f) * Vector3.forward * Range(0.62f, 0.85f);
+                    float angle = first + i * 360f / members + Range(-14f, 14f);
+                    var at = centre + Quaternion.Euler(0f, angle, 0f) * Vector3.forward * Range(0.68f, 0.88f);
                     at.y = MountainShape.Height(at.x, at.z);
                     var toward = centre - at;
                     toward.y = 0f;
                     p.body.SetPositionAndRotation(at, Quaternion.LookRotation(toward) * Quaternion.Euler(0f, Range(-18f, 18f), 0f));
+                    p.at = Flat(at);
+                    p.slot = afoot.Count;
+                    afoot.Add(p.at);
+                    Wear(p, p.clothes.stand);
                 }
-                obstacles.Add(Footprint.Circle(Flat(centre), GroupRadius));
+                obstacles.Add(Footprint.Circle(middle, GroupRadius));
             }
 
             // Walkers set off from different places and head for their own destinations.
             for (int i = 0; i < villagers; i++)
             {
                 var p = Spawn(Role.Walker);
-                p.body.position = ClearStreetPoint(WalkerRadius + 0.2f);
+                p.at = NpcSpacing.Spread(streetSample, obstacles, WalkerRadius + 0.2f, afoot, NpcSpacing.WalkerGap * 2f,
+                                         keepAway: home, keepRadius: StartClearAfoot);
+                p.slot = afoot.Count;
+                afoot.Add(p.at);
+                goals.Add(p.at);
+            }
+            foreach (var p in people)
+            {
+                if (p.role != Role.Walker) continue;
                 NewDestination(p);
-                p.cruise = Range(0.75f, 1.3f);
-                p.pause = i % 5 == 0 ? Range(2f, 10f) : 0f;
+                var way = p.target - MountainShape.OnSnow(p.at);
+                way.y = 0f;
+                var facing = way.sqrMagnitude > 0.01f ? Quaternion.LookRotation(way) : Quaternion.Euler(0f, Range(0f, 360f), 0f);
+                p.body.SetPositionAndRotation(MountainShape.OnSnow(p.at), facing);
+                p.cruise = Range(0.65f, 1.4f);
+                p.pause = random.NextDouble() < 0.2 ? Range(2f, 10f) : 0f;
+                p.pauseStyle = random.Next(3);
+                // No two are at the same point of their stride.
+                p.walked = Range(0f, 1f);
+                p.step = Range(0f, Mathf.PI * 2f);
+                p.lastStep = Mathf.FloorToInt(p.walked * 2f);
+                Wear(p, p.clothes.stand);
             }
 
             FillLifts();
         }
 
-        static Vector2 Flat(Vector3 v) => new(v.x, v.z);
-
-        /// <summary>A spot along the street with nothing within some distance of it.</summary>
-        Vector3 ClearStreetPoint(float room)
+        /// <summary>Stands a skier on their run at once, facing down it.</summary>
+        void Place(Person p)
         {
-            var at = StreetPoint();
-            for (int attempt = 0; attempt < 60 && !obstacles.Free(Flat(at), room); attempt++) at = StreetPoint();
-            if (obstacles.Free(Flat(at), room)) return at;
-            var moved = obstacles.PushOut(Flat(at), room);
-            return MountainShape.OnSnow(moved);
+            var piste = MountainShape.Pistes[p.piste];
+            p.at = NpcSpacing.OnRun(piste, p.distance, p.side);
+            sliding[p.slot] = p.at;
+            var d = NpcSpacing.Downhill(piste, p.distance);
+            var normal = MountainShape.Normal(p.at.x, p.at.y, 1f);
+            p.body.SetPositionAndRotation(MountainShape.OnSnow(p.at),
+                Quaternion.LookRotation(Vector3.ProjectOnPlane(new Vector3(d.x, 0f, d.y), normal), normal));
+            var set = p.boarder ? p.clothes.board : p.clothes.ski;
+            Wear(p, set[random.Next(2, set.Length - 2)]);
         }
+
+        static Vector2 Flat(Vector3 v) => new(v.x, v.z);
 
         void NewDestination(Person p)
         {
-            p.target = ClearStreetPoint(WalkerRadius + 0.3f);
+            // Somewhere open that no one else is making for or standing about at.
+            int mine = p.slot - (afoot.Count - goals.Count);     // walkers come last in "afoot"
+            var goal = NpcSpacing.Spread(streetSample, obstacles, WalkerRadius + 0.3f, goals, 1.8f, self: mine);
+            goals[mine] = goal;
+            p.target = MountainShape.OnSnow(goal);
             p.headway = float.MaxValue;
             p.patience = 0f;
             p.hand = 0;
@@ -263,6 +350,8 @@ namespace Mountain
                     bool towed = LiftLayout.OnSnowAllTheWay(kind);
                     var group = new GameObject("Passengers");
                     group.transform.SetParent(towed ? transform : line.carriers[i], false);
+                    // A towed pair is out of sight until the lift has put them on its track.
+                    if (towed) group.SetActive(false);
                     int count = towed ? (kind == LiftKind.TBar && random.NextDouble() < 0.4 ? 2 : 1) : random.Next(1, 4);
                     for (int k = 0; k < count; k++)
                     {
@@ -271,7 +360,8 @@ namespace Mountain
                         bool chair = kind == LiftKind.Chair;
                         // Until the bar is down their hands are in their laps, not holding it.
                         var open = chair && clothes.chairOpen?.mesh ? clothes.chairOpen : null;
-                        var look = towed ? clothes.ski[3] : chair ? open ?? clothes.chairSit : clothes.sit;
+                        // Towed, they do not all stand quite alike.
+                        var look = towed ? clothes.ski[random.Next(2, 5)] : chair ? open ?? clothes.chairSit : clothes.sit;
                         var person = new GameObject("Passenger");
                         person.transform.SetParent(group.transform, false);
                         float x = NpcSteering.SeatPlace(kind, count, k, Range(-1f, 1f));
@@ -279,6 +369,7 @@ namespace Mountain
                         float drop = towed ? 0f : -LiftLayout.DropFor(kind);
                         person.transform.localPosition = new Vector3(x, drop, 0f);      // the pose itself sits them back on the seat
                         person.transform.localScale = Vector3.one * Range(0.93f, 1.05f);
+                        person.transform.localRotation = Quaternion.Euler(0f, Range(-4f, 4f), 0f);
                         var filter = person.AddComponent<MeshFilter>();
                         var renderer = person.AddComponent<MeshRenderer>();
                         filter.sharedMesh = look.mesh;
@@ -287,7 +378,7 @@ namespace Mountain
                             chairRiders.Add(new ChairRider { line = line, carrier = i, filter = filter, renderer = renderer, clothes = clothes });
                         OnLifts++;
                     }
-                    line.Occupy(i, group);
+                    line.Occupy(i, group);       // the lift sees to how far off they are drawn
                 }
             }
         }
@@ -318,21 +409,28 @@ namespace Mountain
             return at;
         }
 
-        /// <summary>Gives the live figures to whoever is nearest, a few times a second.</summary>
+        /// <summary>
+        /// Gives the live figures to whoever is nearest, a few times a second; and lets only
+        /// those near by cast shadows.
+        /// </summary>
         void ShareOutFigures(Vector3 eye)
         {
-            if (!template || jackets == null) return;
+            bool figures = template && jackets != null;
             nearest.Clear();
             foreach (var p in people)
             {
                 float range = (p.body.position - eye).sqrMagnitude;
+                var shadows = range < ShadowWithin * ShadowWithin ? ShadowCastingMode.On : ShadowCastingMode.Off;
+                if (p.renderer.shadowCastingMode != shadows) p.renderer.shadowCastingMode = shadows;
+                if (p.away) continue;
                 float reach = p.live != null ? FadeBack : ComeAlive;
                 // Those who have one keep it unless someone is a good deal nearer.
-                if (range < reach * reach) nearest.Add((p.live != null ? range * 0.8f : range, p));
+                if (figures && range < reach * reach) nearest.Add((p.live != null ? range * 0.8f : range, p));
             }
-            nearest.Sort((a, b) => a.range.CompareTo(b.range));
+            if (!figures) return;
+            nearest.Sort(Nearer);
             int wanted = Mathf.Min(nearest.Count, LiveFigures);
-            var chosen = new HashSet<Person>();
+            chosen.Clear();
             for (int i = 0; i < wanted; i++) chosen.Add(nearest[i].person);
             foreach (var live in lives)
                 if (live.person != null && !chosen.Contains(live.person)) Release(live);
@@ -340,7 +438,9 @@ namespace Mountain
             {
                 var person = nearest[i].person;
                 if (person.live != null) continue;
-                var live = lives.Find(l => l.person == null);
+                Live live = null;
+                foreach (var spare in lives)
+                    if (spare.person == null) { live = spare; break; }
                 if (live == null)
                 {
                     if (lives.Count >= LiveFigures) break;
@@ -348,15 +448,24 @@ namespace Mountain
                     lives.Add(live);
                 }
                 int c = person.colour % jackets.Length;
-                live.figure.Dress(c % 2, jackets[c], trousers[c], trims[c]);
+                live.figure.Dress(person.colour % 2, jackets[c], trousers[c], trims[c]);
                 live.figure.gameObject.SetActive(true);
                 live.figure.transform.SetParent(person.body, false);
                 live.figure.Snap();
                 live.person = person;
+                live.fresh = true;
+                live.waited = 0f;
                 person.live = live;
                 person.renderer.forceRenderingOff = true;
             }
         }
+
+        /// <summary>
+        /// How often a live figure is posed anew: every frame close to, less often further off
+        /// or behind you. It still moves every frame; only its limbs wait.
+        /// </summary>
+        public static int PoseEvery(float range, bool behind) =>
+            behind && range > 6f ? 4 : range < 14f ? 1 : range < 28f ? 2 : 3;
 
         void Release(Live live)
         {
@@ -387,9 +496,10 @@ namespace Mountain
                     float turn = Mathf.Clamp(p.turn + (Mathf.PerlinNoise(clock * 1.7f, p.phase) - 0.5f) * 0.16f * busy, -1f, 1f);
                     pose.Skiing = true;
                     pose.Board = p.boarder;
-                    pose.Edge = turn;
-                    pose.Lean = turn * 38f;
-                    pose.CarveL = pose.CarveR = turn * 0.75f;
+                    // Some carve hard, some only lean a little.
+                    pose.Edge = Mathf.Clamp(turn * p.style, -1f, 1f);
+                    pose.Lean = pose.Edge * 38f;
+                    pose.CarveL = pose.CarveR = pose.Edge * 0.75f;
                     pose.Tuck = !p.boarder && Mathf.Abs(turn) < 0.15f && p.speed > p.cruise * 0.98f ? 0.8f
                               : 0.1f + 0.12f * Mathf.PerlinNoise(clock * 0.9f, 3.3f) * busy;
                     pose.Brake = resting && !p.boarder ? 0.7f : 0f;
@@ -451,17 +561,50 @@ namespace Mountain
         {
             if (!viewer) return;
             float dt = Time.deltaTime;
-            foreach (var live in lives)
-                if (live.person != null) Animate(live.person, dt);
+            for (int i = 0; i < lives.Count; i++)
+            {
+                var live = lives[i];
+                if (live.person == null) continue;
+                live.waited += dt;
+                // Their turns are staggered, so the work is spread over the frames.
+                if (!live.fresh && (Time.frameCount + i) % live.every != 0) continue;
+                var off = live.person.body.position - sight3;
+                float range = off.magnitude;
+                bool behind = Vector3.Dot(off, looking) < -0.2f * range;
+                live.every = PoseEvery(range, behind);
+                live.figure.SetShadows(range < ShadowWithin);
+                Animate(live.person, live.fresh ? dt : live.waited);
+                live.fresh = false;
+                live.waited = 0f;
+            }
         }
 
         void OnDestroy() => npcTracks?.Destroy();
+
+        /// <summary>Where you are looking from and which way, and where your own figure is.</summary>
+        void Watch(float dt)
+        {
+            if (!view) view = Camera.main;
+            sight3 = view ? view.transform.position : viewer.position;
+            looking = view ? view.transform.forward : Vector3.zero;
+            sight = new Sight(Flat(sight3), Flat(looking));
+
+            // The player is someone to keep clear of too, unless up in the air or on a lift.
+            var at = viewer.position;
+            bool down = Mathf.Abs(at.y - MountainShape.Height(at.x, at.z)) < 2.5f;
+            var place = down ? Flat(at) : NpcSpacing.Nowhere;
+            var moved = down && playerKnown && dt > 1e-4f ? (place - playerAt) / dt : Vector2.zero;
+            motion[0] = Vector2.ClampMagnitude(moved, 30f);
+            sliding[0] = afoot[0] = playerAt = place;
+            playerKnown = down;
+        }
 
         void Update()
         {
             if (!viewer) return;
             float dt = Time.deltaTime;
             var eye = viewer.position;
+            Watch(dt);
             FollowBars();
             sortDue -= dt;
             if (sortDue <= 0f)
@@ -472,7 +615,7 @@ namespace Mountain
             foreach (var p in people)
             {
                 if (p.role == Role.Skier) { Ski(p, dt, eye); continue; }
-                bool seen = (p.body.position - eye).sqrMagnitude < SeeWithin * SeeWithin;
+                bool seen = (p.body.position - eye).sqrMagnitude < AfootSeen * AfootSeen;
                 p.renderer.enabled = seen;
                 if (!seen) continue;
                 float clock = Time.time + p.phase;
@@ -493,9 +636,45 @@ namespace Mountain
             npcTracks?.Flush();
         }
 
+        /// <summary>Takes a skier off the mountain, when nobody would see them go.</summary>
+        void Leave(Person p)
+        {
+            if (p.live != null) Release(p.live);
+            p.away = true;
+            p.rest = Range(0.5f, 7f);           // how long before they are back: all differently
+            p.renderer.enabled = false;
+            sliding[p.slot] = NpcSpacing.Nowhere;
+            motion[p.slot] = Vector2.zero;
+        }
+
+        /// <summary>Brings one back near the top, once there is clear snow that nobody is watching.</summary>
+        void ComeBack(Person p, float dt)
+        {
+            p.rest -= dt;
+            if (p.rest > 0f) return;
+            var piste = MountainShape.Pistes[p.piste];
+            float distance = NpcSpacing.RestartDistance(piste, Range(25f, 60f), piste.Length * 0.4f, 9f, obstacles,
+                                                        sliding, p.slot, NpcSpacing.RestartGap, sight);
+            // With the top in view they join lower down.
+            if (distance < 0f)
+                distance = NpcSpacing.RestartDistance(piste, piste.Length * Range(0.4f, 0.5f), piste.Length * 0.8f, 17f, obstacles,
+                                                      sliding, p.slot, NpcSpacing.RestartGap, sight);
+            if (distance < 0f) { p.rest = Range(0.8f, 1.6f); return; }
+            p.away = false;
+            p.distance = p.lastTrackDist = distance;
+            p.side = p.dodge = p.stuck = p.turn = p.rest = 0f;
+            p.speed = p.cruise * Range(0.4f, 0.8f);
+            p.turnPhase = Range(0f, 6.28f);
+            p.timer = Range(25f, 80f);
+            Place(p);
+        }
+
         void Ski(Person p, float dt, Vector3 eye)
         {
+            if (p.away) { ComeBack(p, dt); return; }
             var piste = MountainShape.Pistes[p.piste];
+            float bottom = piste.Length - 8f;
+            bool done = p.distance >= bottom - 20f;       // room enough to pull up in
 
             // Now and then someone pulls over for a rest, then sets off again.
             p.timer -= dt;
@@ -504,64 +683,95 @@ namespace Mountain
                 if (p.rest > 0f) { p.rest = 0f; p.timer = Range(25f, 80f); }
                 else { p.rest = Range(3f, 9f); p.timer = p.rest; }
             }
-            bool resting = p.rest > 0f;
+            // At the bottom they pull up, and are gone only once nobody would see it.
+            if (done && !sight.Notices(p.at)) { Leave(p); return; }
+            bool resting = p.rest > 0f || done;
             // Speed drifts with the terrain and the mood, and takes time to change.
             float wanted = resting ? 0f : p.cruise * (0.75f + 0.5f * Mathf.PerlinNoise(Time.time * 0.09f + p.phase, 1.7f));
             p.speed = Mathf.MoveTowards(p.speed, wanted, (resting ? 3.5f : 1.6f) * dt);
-            if (p.stuck <= 0f) p.distance += p.speed * dt;
-            if (p.distance > piste.Length - 8f) p.distance = 6f;       // back to the top
 
-            var centre = piste.PointAt(p.distance);
-            float dx = centre.x - eye.x, dz = centre.y - eye.z, range = dx * dx + dz * dz;
-            p.renderer.enabled = range < SeeWithin * SeeWithin;
-            if (range > MoveWithin * MoveWithin) return;
+            // Others get room: off to one side, and no running into the back of anyone.
+            NpcSpacing.Yield(p.at, NpcSpacing.Downhill(piste, p.distance), Mathf.Clamp(p.speed * 1.5f, 5f, 16f),
+                             sliding, motion, p.slot, out float shift, out float limit);
+            if (p.speed > limit) p.speed = Mathf.MoveTowards(p.speed, limit, 9f * dt);
+
+            float dx = p.at.x - eye.x, dz = p.at.y - eye.z, range = dx * dx + dz * dz;
+            float onward = p.stuck <= 0f ? p.speed * dt : 0f;
+            float distance = Mathf.Min(p.distance + onward, Mathf.Max(p.distance, bottom));
 
             // Linked turns of uneven size: a weave whose width and rhythm wander.
             p.turnPhase += p.speed * dt / p.swing * (0.8f + 0.4f * Mathf.PerlinNoise(p.phase, p.distance * 0.02f));
             float reach = p.width * (0.5f + 0.8f * Mathf.PerlinNoise(p.distance * 0.013f, p.phase + 3f));
             float wantedSide = resting ? Mathf.Sign(Mathf.Sin(p.turnPhase) + 0.01f) * Mathf.Min(piste.HalfWidth - 3f, p.width + 5f)
                                        : Mathf.Sin(p.turnPhase) * reach;
+            if (Mathf.Abs(shift) > 0.01f)
+            {
+                float apart = p.side + shift;
+                wantedSide = shift > 0f ? Mathf.Max(wantedSide, apart) : Mathf.Min(wantedSide, apart);
+                wantedSide = Mathf.Clamp(wantedSide, 2f - piste.HalfWidth, piste.HalfWidth - 2f);
+            }
             float previous = p.side;
             // Looking ahead, they leave that line early enough to pass whatever stands on it.
-            float sight = Mathf.Clamp(p.speed * 1.8f, 5f, 18f);
-            p.dodge = NpcSteering.PassSide(obstacles, piste, p.distance, p.side, wantedSide, p.dodge,
-                                           p.speed, sight, SkierRadius, out float free);
+            // Far off, they look less often, or not at all.
+            if (range > SteerWithin * SteerWithin)
+            {
+                p.dodge = wantedSide;
+                p.free = p.sight = 100f;
+            }
+            else if (p.sight <= 0f || range < SteerOftenWithin * SteerOftenWithin || (Time.frameCount + p.slot) % 6 == 0)
+            {
+                p.sight = Mathf.Clamp(p.speed * 1.8f, 5f, 18f);
+                p.dodge = NpcSteering.PassSide(obstacles, piste, p.distance, p.side, wantedSide, p.dodge,
+                                               p.speed, p.sight, SkierRadius, out p.free);
+            }
             // With no clear way through they check their speed, which also lets them turn harder.
-            if (free < sight) p.speed = Mathf.MoveTowards(p.speed, Mathf.Min(p.speed, 1f + free * 0.5f), 7f * dt);
-            if (free < 1.2f)
+            if (p.free < p.sight) p.speed = Mathf.MoveTowards(p.speed, Mathf.Min(p.speed, 1f + p.free * 0.5f), 7f * dt);
+            if (p.free < 1.2f && !done)
             {
                 p.stuck += dt;
-                if (p.stuck > 2.5f)
-                {
-                    // Boxed in for good: they start again, higher up or a little further on.
-                    p.distance = p.distance > 40f ? 6f : p.distance + 25f;
-                    p.side = p.dodge = 0f;
-                    p.stuck = 0f;
-                }
+                // Boxed in for good: they go, as soon as that would not be seen, and start again.
+                if (p.stuck > 2.5f && !sight.Notices(p.at)) { Leave(p); return; }
             }
             else p.stuck = 0f;
-            if (free > 0.3f) p.side = Mathf.MoveTowards(p.side, p.dodge, NpcSteering.SideSpeed(p.speed) * dt);
+            float side = p.free > 0.3f ? Mathf.MoveTowards(p.side, p.dodge, NpcSteering.SideSpeed(p.speed) * dt) : p.side;
+            // Whatever would take them into someone's room is not done.
+            if (!NpcSpacing.Glide(piste, p.distance, p.side, ref distance, ref side, sliding, p.slot))
+                p.speed = Mathf.MoveTowards(p.speed, 0f, 10f * dt);
+            float gone = distance - p.distance;
+            p.distance = distance;
+            p.side = side;
             float slope = p.speed > 0.4f ? (p.side - previous) / Mathf.Max(1e-4f, p.speed * dt) : 0f;
+            slope = Mathf.Clamp(slope, -1.5f, 1.5f);
 
-            var d = piste.DirectionAt(p.distance);
+            var d = NpcSpacing.Downhill(piste, p.distance);
             var across = new Vector2(d.y, -d.x);
-            var at = centre + across * p.side;
+            var at = NpcSpacing.OnRun(piste, p.distance, p.side);
+            p.at = sliding[p.slot] = at;
+            motion[p.slot] = dt > 1e-4f ? d * (gone / dt) : Vector2.zero;
             var heading = (d + across * slope).normalized;
             // Stopped skiers stand across the slope so as not to slide.
             if (p.speed < 1.2f) heading = Vector2.Lerp(across * Mathf.Sign(p.side + 0.01f), heading, p.speed / 1.2f).normalized;
             var position = new Vector3(at.x, MountainShape.Height(at.x, at.y), at.y);
+            p.renderer.enabled = range < SkierSeen * SkierSeen;
+            if (!p.renderer.enabled)
+            {
+                // Too far to be drawn: only kept in the right place.
+                p.body.position = position;
+                return;
+            }
             var normal = MountainShape.Normal(at.x, at.y, 1f);
             var forward = Vector3.ProjectOnPlane(new Vector3(heading.x, 0f, heading.y), normal);
 
             float sharpness = resting ? 0f : -Mathf.Sin(p.turnPhase) * Mathf.Clamp01(p.speed / 6f);
             p.turn = Mathf.Lerp(p.turn, sharpness, 1f - Mathf.Exp(-5f * dt));
-            var rotation = Quaternion.LookRotation(forward, normal) * Quaternion.Euler(0f, 0f, -p.turn * 9f);
+            var rotation = Quaternion.LookRotation(forward, normal) * Quaternion.Euler(0f, 0f, -p.turn * 9f * p.style);
             p.body.SetPositionAndRotation(position, Quaternion.Slerp(p.body.rotation, rotation, 1f - Mathf.Exp(-9f * dt)));
 
             var set = p.boarder ? p.clothes.board : p.clothes.ski;
+            float edge = Mathf.Clamp(p.turn * p.style, -1f, 1f);
             Look look = resting && p.speed < 0.5f ? (p.boarder ? set[set.Length / 2] : p.clothes.plough)
                       : !p.boarder && Mathf.Abs(p.turn) < 0.12f && p.speed > p.cruise * 0.98f ? p.clothes.tuck
-                      : set[Mathf.Clamp(Mathf.RoundToInt((p.turn * 0.5f + 0.5f) * (set.Length - 1)), 0, set.Length - 1)];
+                      : set[Mathf.Clamp(Mathf.RoundToInt((edge * 0.5f + 0.5f) * (set.Length - 1)), 0, set.Length - 1)];
             Wear(p, look);
 
             // Leave twin ski tracks or a snowboard carve mark behind nearby skiing bots.
@@ -581,12 +791,27 @@ namespace Mountain
             }
         }
 
+        /// <summary>Moves a walker toward where a step would take them, keeping everyone's room.</summary>
+        Vector3 Step(Person p, Vector2 to, float dt)
+        {
+            var from = p.at;
+            // Pressed on by someone, they give way no faster than a quick side step.
+            float most = Mathf.Max(Vector2.Distance(from, to), 2.5f * dt);
+            var end = NpcSpacing.KeepApart(obstacles, from, to, afoot, p.slot, NpcSpacing.WalkerGap, WalkerRadius * 0.85f, most);
+            p.at = afoot[p.slot] = end;
+            var position = MountainShape.OnSnow(end);
+            p.body.position = position;
+            return position;
+        }
+
         void Stroll(Person p, float dt, Vector3 eye, float clock)
         {
             if (p.pause > 0f)
             {
                 p.pause -= dt;
                 p.velocity = Vector3.zero;
+                // Standing, they still step aside for whoever comes too close.
+                if (!NpcSpacing.Clear(p.at, afoot, NpcSpacing.WalkerGap, p.slot)) Step(p, p.at, dt);
                 Wear(p, p.pauseStyle == 1 ? (Mathf.Repeat(clock, 6f) < 1.8f ? p.clothes.drink : p.clothes.standRelaxed)
                         : Mathf.Repeat(clock, 7f) < 3.5f ? p.clothes.stand : p.clothes.standRelaxed);
                 return;
@@ -598,7 +823,7 @@ namespace Mountain
             // Anyone getting nowhere for a while thinks of somewhere else to go.
             p.patience += dt;
             if (left < p.headway - 0.5f) { p.headway = left; p.patience = 0f; }
-            if (p.patience > 7f)
+            if (p.patience > 6f)
             {
                 NewDestination(p);
                 return;
@@ -624,26 +849,38 @@ namespace Mountain
             // They ease into their stride and turn gradually, drifting a little as they go.
             var drift = Quaternion.Euler(0f, (Mathf.PerlinNoise(clock * 0.21f, p.phase) - 0.5f) * 36f, 0f);
             var meant = drift * direction;
+            // They pass others with room to spare, each keeping to their own right.
+            var round = NpcSpacing.Avoid(p.at, Flat(meant), afoot, p.slot, 2.4f, out float slow);
             // Then they find the way round whatever is just ahead.
-            var from = Flat(p.body.position);
-            var clear = NpcSteering.Around(obstacles, from, Flat(meant), Mathf.Min(1.7f, left), WalkerRadius, ref p.hand);
-            var desired = new Vector3(clear.x, 0f, clear.y) * p.cruise;
-            p.velocity = Vector3.MoveTowards(p.velocity, desired, (p.hand != 0 ? 3.5f : 1.6f) * dt);
-            var next = p.body.position + p.velocity * dt;
+            var clear = NpcSteering.Around(obstacles, p.at, round, Mathf.Min(1.7f, left), WalkerRadius, ref p.hand);
+            // Nobody keeps quite the same pace all the way.
+            float pace = p.cruise * slow * (0.85f + 0.3f * Mathf.PerlinNoise(clock * 0.13f, p.phase + 9f));
+            var desired = new Vector3(clear.x, 0f, clear.y) * pace;
+            p.velocity = Vector3.MoveTowards(p.velocity, desired, (p.hand != 0 || slow < 1f ? 3.5f : 1.6f) * dt);
+            var stepped = p.at + Flat(p.velocity) * dt;
             // And whatever their stride would carry them into stops them.
-            var stepped = Flat(next);
             var held = obstacles.PushOut(stepped, WalkerRadius * 0.85f);
-            var shove = new Vector3(held.x - stepped.x, 0f, held.y - stepped.y);
-            if (shove.sqrMagnitude > 1e-8f)
+            if ((held - stepped).sqrMagnitude > 1e-8f)
             {
-                next += shove;
-                var out_ = shove.normalized;
-                p.velocity -= out_ * Mathf.Min(0f, Vector3.Dot(p.velocity, out_));
+                var out_ = (held - stepped).normalized;
+                var outward = new Vector3(out_.x, 0f, out_.y);
+                p.velocity -= outward * Mathf.Min(0f, Vector3.Dot(p.velocity, outward));
             }
-            next.y = MountainShape.Height(next.x, next.z);
-            p.body.position = next;
+            var from = p.at;
+            var next = Step(p, held, dt);
+            // Held back by someone, their stride shortens to the ground really covered.
+            if ((p.at - held).sqrMagnitude > 1e-6f && dt > 1e-4f)
+            {
+                var real = (p.at - from) / dt;
+                p.velocity = Vector3.ClampMagnitude(new Vector3(real.x, 0f, real.y), pace);
+            }
             if (p.velocity.sqrMagnitude > 0.04f)
                 p.body.rotation = Quaternion.RotateTowards(p.body.rotation, Quaternion.LookRotation(p.velocity), 160f * dt);
+            else
+            {
+                Wear(p, p.clothes.stand);
+                return;
+            }
 
             // The legs follow the distance covered, so feet do not skate.
             p.walked += p.velocity.magnitude * dt / (StrideLength * p.scale);

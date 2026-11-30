@@ -20,10 +20,25 @@ namespace Mountain
             index < VillageIndex ? MountainShape.Lifts[index - FirstLift].Name :
             "Çarşı";
 
+        static MapDefinition knownFor;
+        static (Vector3 position, float heading)?[] known;
+
         /// <summary>Position on the snow and the heading to face.</summary>
         public static (Vector3 position, float heading) Get(int index)
         {
             var map = MountainShape.Map;
+            if (knownFor != map)
+            {
+                knownFor = map;
+                known = new (Vector3, float)?[Count];
+            }
+            index = Mathf.Clamp(index, 0, VillageIndex);
+            // A lift's gate means building its whole loop, and the map asks every frame.
+            return known[index] ??= Find(map, index);
+        }
+
+        static (Vector3 position, float heading) Find(MapDefinition map, int index)
+        {
             Vector3 point;
             float heading;
             if (index <= 0)

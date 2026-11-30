@@ -138,7 +138,8 @@ namespace Mountain
         ILocomotionMode walkMode, skiMode, boardMode, atvMode, carMode, sledMode, sledgeMode, horseMode, mode, modeBeforeLift;
         float bodyRadius;
         Vector3 spawnPoint, lastVelocity;
-        float spawnHeading, crashTimer, airTime, jumpLock, lastSpeed, bodyDip, takeOffSpeed, sinceTouch;
+        float spawnHeading, crashTimer, airTime, jumpLock, lastSpeed, bodyDip, takeOffSpeed, sinceTouch, settleLeft;
+        bool putDown;           // placed by code and not yet back on the ground
 
         void Awake()
         {
@@ -355,6 +356,7 @@ namespace Mountain
         void MoveOnRail()
         {
             Grounded = true;
+            putDown = false;
             // "Up" leans with the rail, so skis and board lie along its slope instead of
             // staying level and cutting into it.
             GroundNormal = Vector3.ProjectOnPlane(Vector3.up, grind.Path.DirectionAt(grind.Along)).normalized;
@@ -429,9 +431,11 @@ namespace Mountain
             SetMode(next);
         }
 
+        // Never more than half the capsule's height (0.9): a rounder one would reach below
+        // the feet and hold the wheels off the snow.
         float RadiusFor(MoveKind kind) => kind switch
         {
-            MoveKind.Car => 0.95f,
+            MoveKind.Car => 0.9f,
             MoveKind.Atv or MoveKind.Snowmobile or MoveKind.Horse => 0.65f,
             _ => bodyRadius
         };
@@ -454,14 +458,14 @@ namespace Mountain
         {
             Grounded = grounded;
             GroundNormal = Vector3.up;
-            airTime = 0f;
-            jumpLock = grounded ? 0f : 0.2f;       // blocks JustLeftSnow without faking a 1 s fall
-            takeOffSpeed = 0f;
+            airTime = jumpLock = takeOffSpeed = 0f;     // the ground is looked for straight away
+            putDown = !grounded;
+            settleLeft = grounded ? 0f : GroundContact.SettleTime;
             sinceTouch = grounded ? 0f : 1f;
         }
 
         /// <summary>Just left the snow: a jump pressed a moment late still counts.</summary>
-        public bool JustLeftSnow => !Grounded && airTime < 0.14f && jumpLock <= 0f && !Carried && !Grinding;
+        public bool JustLeftSnow => GroundContact.LateJump(Grounded, airTime, jumpLock, putDown) && !Carried && !Grinding;
 
         public void Jump(float speed)
         {
@@ -484,6 +488,7 @@ namespace Mountain
             }
             Body.linearVelocity += push * speed;
             jumpLock = 0.2f;        // don't snap back to "grounded" on the take-off frame
+            settleLeft = 0f;
             Grounded = false;
         }
 
@@ -644,6 +649,8 @@ namespace Mountain
             float reach = capsule.height * 0.5f - radius + 0.55f;
             Grounded = false;
             sinceTouch += dt;
+            bool settling = settleLeft > 0f;
+            settleLeft -= dt;
 
             if (jumpLock <= 0f)
             {
@@ -670,12 +677,17 @@ namespace Mountain
                 if (under)
                 {
                     float leaving = Vector3.Dot(Body.linearVelocity, found);
-                    if (GroundContact.Counts(Kind, gap, leaving, sinceTouch, wasGrounded))
+                    if (GroundContact.Counts(Kind, gap, leaving, sinceTouch, wasGrounded, settling))
                     {
+                        putDown = false;
                         GroundNormal = found;
                         GroundCollider = under;
                         Grounded = true;
-                        if (gap <= GroundContact.Touch(Kind)) sinceTouch = 0f;
+                        if (gap <= GroundContact.Touch(Kind))
+                        {
+                            sinceTouch = 0f;
+                            settleLeft = 0f;
+                        }
                     }
                 }
             }
@@ -760,10 +772,19 @@ namespace Mountain
             if (hitSpeed > limit) Crash();
         }
 
+        /// <summary>
+        /// Which way "up" the body is drawn. Skis, wheels and hooves lie along the slope, but
+        /// someone on foot stands upright on a hillside (leaning in only a little, more when
+        /// climbing): their feet find the snow by themselves.
+        /// </summary>
+        public static Vector3 BodyUp(MoveKind kind, Vector3 ground, bool climbing, bool crashed) =>
+            kind == MoveKind.Walk && !crashed ? Vector3.Slerp(Vector3.up, ground, climbing ? 0.4f : 0.12f) : ground;
+
         void LateUpdate()
         {
             if (!visual) return;
             var up = Grounded ? GroundNormal : Vector3.up;
+            up = BodyUp(Kind, up, Climbing, Crashed);
             var target = Quaternion.LookRotation(ForwardOn(up), up);
             if (!Grounded && IsSliding && !Crashed && !Carried && Body)
             {

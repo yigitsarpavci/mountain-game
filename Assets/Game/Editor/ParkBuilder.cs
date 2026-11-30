@@ -24,7 +24,8 @@ namespace Mountain.EditorTools
                     Bar(root, box ? boxTop : steel, a, b, width, depth, -depth * 0.5f);
                     if (box) Bar(root, paint, a, b, width + 0.06f, 0.07f, -depth - 0.03f);
                 }
-                for (int p = 0; p < path.Points.Count; p += 4) Leg(root, leg, path.Points[p], depth);
+                // The ends have painted legs of their own: two in one place would flicker.
+                for (int p = 4; p < path.Points.Count - 1; p += 4) Leg(root, leg, path.Points[p], depth);
                 Leg(root, paint, path.Points[path.Points.Count - 1], depth);
                 Leg(root, paint, path.Points[0], depth);
             }

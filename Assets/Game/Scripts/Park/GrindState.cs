@@ -24,8 +24,8 @@ namespace Mountain
         }
 
         /// <summary>
-        /// Starts a grind if the rider is on top of the rail (or can step onto it from the
-        /// snow) while travelling along it.
+        /// Starts a grind if the rider is on top of the rail, or very nearly, while travelling
+        /// along it. From the snow it takes a hop: only the low box can be ridden straight on.
         /// </summary>
         public static GrindState TryCatch(LiftPath path, RailKind kind, Vector3 position, Vector3 velocity)
         {

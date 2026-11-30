@@ -786,6 +786,7 @@ namespace Mountain.EditorTools
             pitCollider.radius = 0.9f;
             pitCollider.height = 1.2f;
             pitCollider.center = new Vector3(0f, 0.5f, 0f);
+            pit.gameObject.AddComponent<Barrier>();     // it stops people, but is no ground to stand on
             Rod(pit, door, new Vector3(0f, 0.03f, 0f), 1.5f, 0.06f, Quaternion.identity);
             for (int i = 0; i < 14; i++)
             {
@@ -821,7 +822,7 @@ namespace Mountain.EditorTools
         /// <summary>An iron lamp post with a four-sided lantern and a cap of snow.</summary>
         static void Lamp(Transform parent, Vector3 foot, float tall)
         {
-            Box(parent, ledge, foot + Vector3.up * 0.12f, new Vector3(0.34f, 0.24f, 0.34f));
+            Tiled(parent, ledge, foot + Vector3.up * 0.12f, new Vector3(0.34f, 0.24f, 0.34f));
             Box(parent, post, foot + Vector3.up * (tall * 0.5f), new Vector3(0.11f, tall, 0.11f));
             Box(parent, iron, foot + Vector3.up * (tall + 0.02f), new Vector3(0.3f, 0.05f, 0.3f));
             Box(parent, lampGlow, foot + Vector3.up * (tall + 0.2f), new Vector3(0.23f, 0.3f, 0.23f));

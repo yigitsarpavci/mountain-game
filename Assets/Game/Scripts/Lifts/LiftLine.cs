@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace Mountain
 {
@@ -9,10 +10,13 @@ namespace Mountain
         public int lift;                    // index into the map's lifts
         public Transform[] carriers;        // cabins, chairs, bars or rope grips, evenly spaced in time
 
-        const float ShowPeopleWithin = 600f;
+        // How far off passengers are drawn, and how near they must be to cast shadows, m.
+        const float ShowPeopleWithin = 300f, PassengerShadowsWithin = 30f;
 
         float clock;
         GameObject[] people;        // other passengers, by carrier (null = empty)
+        Renderer[][] peopleDrawn;
+        bool[] peopleShadows;
         int ridden = -1;
         Transform passenger;
 
@@ -129,6 +133,17 @@ namespace Mountain
         {
             people ??= new GameObject[carriers.Length];
             people[carrier] = passengers;
+            peopleDrawn ??= new Renderer[carriers.Length][];
+            peopleShadows ??= new bool[carriers.Length];
+            peopleDrawn[carrier] = passengers ? passengers.GetComponentsInChildren<Renderer>(true) : null;
+            peopleShadows[carrier] = false;
+            if (passengers) CastShadows(carrier, false);
+        }
+
+        void CastShadows(int carrier, bool on)
+        {
+            foreach (var drawn in peopleDrawn[carrier])
+                if (drawn) drawn.shadowCastingMode = on ? ShadowCastingMode.On : ShadowCastingMode.Off;
         }
 
         void FixedUpdate() => clock += Time.fixedDeltaTime * Rate;
@@ -166,8 +181,11 @@ namespace Mountain
             // People ride up. Only the closed gondola brings anyone down.
             // On from half-way round the bottom wheel, so a taken one is seen to arrive taken.
             bool aboard = Kind == LiftKind.Gondola || distance < Loop.LeaveUp + 1f || distance > Loop.Path.Length - Loop.ArcLength * 0.5f;
-            bool show = aboard && (at - eye).sqrMagnitude < ShowPeopleWithin * ShowPeopleWithin;
+            float range = (at - eye).sqrMagnitude;
+            bool show = aboard && range < ShowPeopleWithin * ShowPeopleWithin;
             if (passengers.activeSelf != show) passengers.SetActive(show);
+            bool shadows = range < PassengerShadowsWithin * PassengerShadowsWithin;
+            if (shadows != peopleShadows[carrier]) CastShadows(carrier, peopleShadows[carrier] = shadows);
             if (!show || !drag) return;
             // Towed riders stay on the snow however the rope sags.
             var ground = new Vector3(at.x, MountainShape.Height(at.x, at.z), at.z);

@@ -16,7 +16,9 @@ namespace Mountain
 
         public static int Category(int score) => score >> Shift;
 
-        public static string RankName(int card) => new[] { "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A" }[card % 13];
+        static readonly string[] RankNames = { "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A" };
+
+        public static string RankName(int card) => RankNames[card % 13];
 
         static int Pack(int category, params int[] ranks)
         {
@@ -131,6 +133,8 @@ namespace Mountain
         public bool Folded { get; private set; }
         public bool Showdown { get; private set; }
         public int Payout { get; private set; }
+        /// <summary>The seat that took the pot, or -1 while nobody has (or you passed).</summary>
+        public int Winner { get; private set; } = -1;
         public string Result { get; private set; } = "";
 
         int bettor = -1;
@@ -171,6 +175,7 @@ namespace Mountain
             PlayerPaid = stake;
             ToCall = 0;
             bettor = -1;
+            Winner = -1;
             Over = Folded = Showdown = false;
             Payout = 0;
             Result = "";
@@ -290,6 +295,7 @@ namespace Mountain
                 if (In[s]) left++;
             if (left == 0)
             {
+                Winner = 0;
                 Finish(Pot, "Herkes pas geçti: pot senin");
                 return;
             }
@@ -302,8 +308,6 @@ namespace Mountain
             int cards = Round == Street.Flop ? 3 : 1;
             for (int i = 0; i < cards; i++) Board.Add(Draw());
         }
-
-        public int Winner { get; private set; } = -1;
 
         void Settle()
         {

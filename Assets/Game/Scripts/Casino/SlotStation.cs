@@ -18,6 +18,8 @@ namespace Mountain
         int[] result = { 0, 1, 2 };
         int paid;
         bool landed = true;
+        int[] showing;                      // what each reel's text says, so it is only set on a change
+        int[] glow;                         // each lamp: 0 not yet set, 1 off, 2 on
 
         public SlotMachine Machine => SlotMachine.All[machine];
         public override bool Busy => Time.time - began < FirstStop + Between * 2f;
@@ -26,7 +28,20 @@ namespace Mountain
 
         void ShowAll()
         {
-            for (int i = 0; i < reels.Length; i++) reels[i].text = Machine.Symbols[result[i]];
+            for (int i = 0; i < reels.Length; i++) Show(i, result[i]);
+        }
+
+        /// <summary>Setting a text rebuilds its mesh, so it is left alone while it says the same.</summary>
+        void Show(int reel, int symbol)
+        {
+            if (showing == null)
+            {
+                showing = new int[reels.Length];
+                System.Array.Fill(showing, -1);
+            }
+            if (showing[reel] == symbol) return;
+            showing[reel] = symbol;
+            reels[reel].text = Machine.Symbols[symbol];
         }
 
         public void Spin(int[] outcome, int payout)
@@ -48,13 +63,13 @@ namespace Mountain
                 if (turning)
                 {
                     float roll = Time.time * 11f + i * 0.37f;
-                    reels[i].text = Machine.Symbols[(int)roll % Machine.Symbols.Length];
+                    Show(i, (int)roll % Machine.Symbols.Length);
                     // Each symbol drops through the window.
                     at.y = Mathf.Lerp(0.09f, -0.09f, roll % 1f);
                 }
                 else
                 {
-                    reels[i].text = Machine.Symbols[result[i]];
+                    Show(i, result[i]);
                     at.y = Mathf.MoveTowards(at.y, 0f, Time.deltaTime * 0.9f);
                 }
                 reels[i].transform.localPosition = at;
@@ -75,6 +90,9 @@ namespace Mountain
                 bool lit = Busy ? (int)(Time.time * 12f) % lamps.Length == i
                          : win ? (int)(Time.time * 7f) % 2 == 0
                          : (int)(Time.time * 1.5f + i * 0.5f) % 3 == 0;
+                glow ??= new int[lamps.Length];
+                if (glow[i] == (lit ? 2 : 1)) continue;
+                glow[i] = lit ? 2 : 1;
                 lamps[i].sharedMaterial = lit ? lampOn : lampOff;
             }
         }

@@ -57,14 +57,38 @@ namespace Mountain
 
         public static float GateDistance(LiftKind kind) => LiftLayout.OnSnowAllTheWay(kind) ? 2f : 2.9f;
 
+        // Gates never move, and they are asked for every frame: each is worked out once.
+        readonly System.Collections.Generic.Dictionary<LiftLine, (Vector3 up, Vector3 down)> gates = new();
+
+        Vector3 GateAt(LiftLine line, bool fromTop)
+        {
+            if (!gates.TryGetValue(line, out var both)) gates[line] = both = (Gate(line, false), Gate(line, true));
+            return fromTop ? both.down : both.up;
+        }
+
+        // The words on screen are only put together again when they would read differently.
+        const string RideDrag = "P: içeriden / dışarıdan gör  •  fare: etrafa bak  •  Shift: hızlandır  •  F: bırak  •  Z: hemen var";
+        const string RideHanging = "P: içeriden / dışarıdan gör  •  fare: etrafa bak  •  Shift: hızlandır  •  Z veya F: hemen var";
+        LiftLine promptLine;
+        int promptKey;
+        string promptText;
+
+        bool NewWords(LiftLine line, int key)
+        {
+            if (promptText != null && line == promptLine && key == promptKey) return false;
+            promptLine = line;
+            promptKey = key;
+            return true;
+        }
+
         /// <summary>The station the rider is standing at. Only the gondola carries people down.</summary>
         public bool FindStation(out LiftLine found, out bool fromTop)
         {
             var at = rider.transform.position;
             foreach (var line in lines)
             {
-                if (Near(at, Gate(line, false), StationReach)) { found = line; fromTop = false; return true; }
-                if (line.Kind == LiftKind.Gondola && Near(at, Gate(line, true), StationReach))
+                if (Near(at, GateAt(line, false), StationReach)) { found = line; fromTop = false; return true; }
+                if (line.Kind == LiftKind.Gondola && Near(at, GateAt(line, true), StationReach))
                 {
                     found = line;
                     fromTop = true;
@@ -91,10 +115,15 @@ namespace Mountain
             if (!FindStation(out var line, out bool fromTop)) return;
             if (rider.IsDriving || rider.Kind == MoveKind.Sled)
             {
-                Prompt = $"{line.Title}: binmek için önce {(rider.Kind == MoveKind.Sled ? "kızaktan" : "araçtan")} in";
+                bool sled = rider.Kind == MoveKind.Sled;
+                if (NewWords(line, sled ? -1 : -2))
+                    promptText = $"{line.Title}: binmek için önce {(sled ? "kızaktan" : "araçtan")} in";
+                Prompt = promptText;
                 return;
             }
-            Prompt = $"F: {line.Title} ile {(fromTop ? "aşağı in" : "yukarı çık")}  •  Z: {(fromTop ? "vadiye" : "tepeye")} ışınlan";
+            if (NewWords(line, fromTop ? -3 : -4))
+                promptText = $"F: {line.Title} ile {(fromTop ? "aşağı in" : "yukarı çık")}  •  Z: {(fromTop ? "vadiye" : "tepeye")} ışınlan";
+            Prompt = promptText;
             if (LiftInput.BoardPressed()) Board(line, fromTop);
             else if (LiftInput.TeleportPressed()) Teleport(line, fromTop);
         }
@@ -104,7 +133,8 @@ namespace Mountain
             float seconds = waiting.SecondsUntil(downward ? waiting.Loop.BoardDown : waiting.Loop.BoardUp);
             if (walkingToChair)
             {
-                Prompt = $"{waiting.Title}: biniş yerine geçiliyor  •  Z: beklemeden ışınlan";
+                if (NewWords(waiting, -5)) promptText = $"{waiting.Title}: biniş yerine geçiliyor  •  Z: beklemeden ışınlan";
+                Prompt = promptText;
                 if (LiftInput.TeleportPressed())
                 {
                     var from = waiting;
@@ -113,8 +143,11 @@ namespace Mountain
                 }
                 return;
             }
-            Prompt = $"{waiting.Title}: sıradaki {Mathf.CeilToInt(seconds)} saniye sonra geliyor  •  F: vazgeç  •  Z: beklemeden ışınlan";
-            if (rider.Crashed || rider.IsDriving || !Near(rider.transform.position, Gate(waiting, downward), WaitReach)
+            int whole = Mathf.CeilToInt(seconds);
+            if (NewWords(waiting, whole))
+                promptText = $"{waiting.Title}: sıradaki {whole} saniye sonra geliyor  •  F: vazgeç  •  Z: beklemeden ışınlan";
+            Prompt = promptText;
+            if (rider.Crashed || rider.IsDriving || !Near(rider.transform.position, GateAt(waiting, downward), WaitReach)
                 || LiftInput.BoardPressed())
                 waiting = null;
             else if (LiftInput.TeleportPressed())
@@ -178,8 +211,7 @@ namespace Mountain
         void UpdateRide()
         {
             bool snow = LiftLayout.OnSnowAllTheWay(riding.Kind);
-            string leave = snow ? "F: bırak  •  Z: hemen var" : "Z veya F: hemen var";
-            Prompt = $"P: içeriden / dışarıdan gör  •  fare: etrafa bak  •  Shift: hızlandır  •  {leave}";
+            Prompt = snow ? RideDrag : RideHanging;
             riding.Rate = !boardingCabin && LiftInput.Hurry() ? HurryFactor : 1f;
             if (LiftInput.ViewPressed())
             {
@@ -263,12 +295,12 @@ namespace Mountain
                 {
                     // Checked again here: the rider may have travelled away since the last frame.
                     // Chairlifts require walking out first so a skipped chair doesn't pull through the fence.
-                    if (walkingToChair || (waiting.Kind != LiftKind.Chair && !rider.Crashed && !rider.IsDriving && Near(rider.transform.position, Gate(waiting, downward), WaitReach)))
+                    if (walkingToChair || (waiting.Kind != LiftKind.Chair && !rider.Crashed && !rider.IsDriving && Near(rider.transform.position, GateAt(waiting, downward), WaitReach)))
                         StepAboard(arrived);
                     else if (waiting.Kind != LiftKind.Chair) waiting = null;
                 }
                 else if (!walkingToChair && waiting.Kind == LiftKind.Chair && !rider.Crashed && !rider.IsDriving
-                         && Near(rider.transform.position, Gate(waiting, downward), WaitReach))
+                         && Near(rider.transform.position, GateAt(waiting, downward), WaitReach))
                 {
                     float seconds = waiting.SecondsUntil(BoardPoint);
                     // Only with time to get there; otherwise let this one pass and take the next.

@@ -24,11 +24,17 @@ namespace Mountain
         /// <summary>Footfall: where in the stride each leg lands, by gait.</summary>
         public static float LandsAt(Gait gait, int leg) => gait switch
         {
-            Gait.Walk => new[] { 0.25f, 0.75f, 0f, 0.5f }[leg],          // four even beats
-            Gait.Trot => new[] { 0f, 0.5f, 0.5f, 0f }[leg],             // diagonal pairs
-            Gait.Canter => new[] { 0.33f, 0.62f, 0f, 0.33f }[leg],      // three beats
-            _ => new[] { 0.46f, 0.6f, 0f, 0.13f }[leg]                  // gallop: hind pair, then fore pair
+            Gait.Walk => WalkBeats[leg],
+            Gait.Trot => TrotBeats[leg],
+            Gait.Canter => CanterBeats[leg],
+            _ => GallopBeats[leg]
         };
+
+        // Kept ready made: they are asked for every frame.
+        static readonly float[] WalkBeats = { 0.25f, 0.75f, 0f, 0.5f },       // four even beats
+                                TrotBeats = { 0f, 0.5f, 0.5f, 0f },           // diagonal pairs
+                                CanterBeats = { 0.33f, 0.62f, 0f, 0.33f },    // three beats
+                                GallopBeats = { 0.46f, 0.6f, 0f, 0.13f };     // hind pair, then fore pair
 
         /// <summary>The share of each stride a hoof spends on the ground.</summary>
         public static float Duty(Gait gait) => gait == Gait.Walk ? 0.66f : gait == Gait.Trot ? 0.48f : gait == Gait.Canter ? 0.4f : 0.3f;

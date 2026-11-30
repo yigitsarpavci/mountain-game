@@ -212,23 +212,30 @@ namespace Mountain.EditorTools
 
             var data = camera.GetUniversalAdditionalCameraData();
             data.renderPostProcessing = true;
-            data.antialiasing = AntialiasingMode.None;      // 2x MSAA handles edges without double AA cost
+            data.antialiasing = AntialiasingMode.None;      // MSAA handles the edges without a second pass
         }
 
-        /// <summary>Longer, sharper shadows and smoother edges. The phone profile stays lighter.</summary>
+        /// <summary>Longer, sharper shadows and smoother edges. The phone and web profile stays lighter.</summary>
         public static void SetUpQuality()
         {
-            void Tune(string name, float shadows, int msaa, float scale)
+            UniversalRenderPipelineAsset Tune(string name, float shadows, int msaa, float scale)
             {
                 var asset = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>($"Assets/Settings/{name}.asset");
-                if (!asset) return;
+                if (!asset) return null;
                 asset.shadowDistance = shadows;
                 asset.msaaSampleCount = msaa;
                 asset.renderScale = scale;
                 EditorUtility.SetDirty(asset);
+                return asset;
             }
-            Tune("PC_RPAsset", 150f, 2, 1f);
-            Tune("Mobile_RPAsset", 70f, 1, 1f);
+            var desktop = Tune("PC_RPAsset", 150f, 4, 1f);
+            Tune("Mobile_RPAsset", 70f, 1, 1f);         // 4x edges and HDR are for the desktop only
+            if (!desktop) return;
+            // Each cascade draws its shadow casters afresh. Three do: about 18, 54 and 150 m.
+            desktop.shadowCascadeCount = 3;
+            desktop.cascade3Split = new Vector2(0.12f, 0.36f);
+            // Nothing here looks through itself, so no copy of the picture is needed.
+            desktop.supportsCameraOpaqueTexture = false;
         }
     }
 }

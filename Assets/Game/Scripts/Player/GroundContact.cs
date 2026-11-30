@@ -26,12 +26,24 @@ namespace Mountain
             _ => 0.3f
         };
 
+        public const float SettleGap = 0.2f;        // how far above the snow someone just put down already stands, m
+        public const float SettleTime = 0.25f;      // how long that allowance lasts, s
+
+        /// <summary>
+        /// Whether a jump pressed a moment after leaving the snow still counts. Never for
+        /// someone who was put there: they have not left anything.
+        /// </summary>
+        public static bool LateJump(bool grounded, float airTime, float jumpLock, bool putDown) =>
+            !grounded && !putDown && airTime < 0.14f && jumpLock <= 0f;
+
         /// <param name="gap">Height of the feet above the snow along the check, m.</param>
         /// <param name="leaving">Speed away from the surface, m/s (positive = moving off it).</param>
         /// <param name="sinceTouch">Seconds since the rider last really touched.</param>
         /// <param name="wasOn">Whether the rider counted as on the ground a moment ago.</param>
-        public static bool Counts(MoveKind kind, float gap, float leaving, float sinceTouch, bool wasOn)
+        /// <param name="settling">Just put down (stood up, travelled, off a lift): not in the air.</param>
+        public static bool Counts(MoveKind kind, float gap, float leaving, float sinceTouch, bool wasOn, bool settling = false)
         {
+            if (settling && gap <= SettleGap && leaving <= 0.4f) return true;
             // Coming down out of the air, it only counts once the rise is over: otherwise a
             // jump up a slope would "land" on the way up and could be jumped again.
             if (!wasOn) return gap <= Touch(kind) && leaving <= 0.4f;

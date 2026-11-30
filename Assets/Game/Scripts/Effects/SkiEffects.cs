@@ -11,6 +11,8 @@ namespace Mountain
         public AtvVisual atv, car, snowmobile;
         public Material trackMaterial, sprayMaterial;
 
+        static readonly float[] TwoSkis = { -0.19f, 0.19f }, OneBoard = { 0f };
+
         SkiTrack trackL, trackR;
         ParticleSystem spray;
         FootprintTrail prints;
@@ -27,7 +29,7 @@ namespace Mountain
                                            ParticleSystemSimulationSpace.World);
             lastPosition = transform.position;
 
-            prints = new FootprintTrail("Footprints", trackMaterial);
+            prints = new FootprintTrail("Footprints", trackMaterial, autoFlush: false);
             animator = GetComponent<RiderAnimator>();
             animator.FootPlanted += StampFoot;
             motor.Landed += Land;
@@ -43,8 +45,11 @@ namespace Mountain
 
             var forward = motor.visual.forward;
             if (motor.IsSkiing)
-                foreach (var ski in new[] { skiL, skiR }) StampShape(ski.Contact, ski.transform, 1.1f, 5.6f);
-            else if (motor.Kind == MoveKind.Snowboard) StampShape(board.Contact, board.transform, 2.4f, 4.6f);
+            {
+                StampShape(skiL.Contact, 1.1f, 5.6f);
+                StampShape(skiR.Contact, 1.1f, 5.6f);
+            }
+            else if (motor.Kind == MoveKind.Snowboard) StampShape(board.Contact, 2.4f, 4.6f);
             else prints.Stamp(hit.point, forward, hit.normal, 2.2f, 1.5f);
 
             Puff(hit.point, Mathf.Clamp(impact, 1.5f, 12f), 0.5f);
@@ -70,7 +75,7 @@ namespace Mountain
             }
         }
 
-        void StampShape(Vector3 at, Transform shape, float width, float length)
+        void StampShape(Vector3 at, float width, float length)
         {
             var up = motor.GroundNormal;
             var along = motor.visual.forward;
@@ -101,7 +106,7 @@ namespace Mountain
             var forward = motor.ForwardOn(up);
             var right = Vector3.Cross(up, forward);
             bool ski = motor.IsSkiing;
-            foreach (float side in ski ? new[] { -0.19f, 0.19f } : new[] { 0f })
+            foreach (float side in ski ? TwoSkis : OneBoard)
             {
                 var at = transform.position + right * side + forward * (ski ? 0.1f : 0f);
                 if (SnowSurface.Raycast(at + up, -up, out var hit, 2f))
@@ -142,6 +147,12 @@ namespace Mountain
         }
 
         void LateUpdate()
+        {
+            LeaveMarks();
+            prints.Flush();     // after the animator's footfalls and landings too
+        }
+
+        void LeaveMarks()
         {
             if ((transform.position - lastPosition).sqrMagnitude > 100f)    // respawned
             {

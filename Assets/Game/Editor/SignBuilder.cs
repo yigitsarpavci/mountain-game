@@ -317,6 +317,7 @@ namespace Mountain.EditorTools
             lettering.shader = Shader.Find("Mountain/SignText");
             lettering.enabled = false;
             lettering.enabled = true;       // apply the material now that the shader is set
+            go.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         }
 
         static void Panel(Transform root, Material colour, Vector3 centre, float width, float height, string text, float letter)

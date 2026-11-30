@@ -5,17 +5,28 @@ için [docs/GOREV-DOKUMU.md](docs/GOREV-DOKUMU.md).
 
 ## Büyük işler
 
+- [ ] **Güvenilir kütüphanelerle hızlandırma:** gerekirse GitHub'daki güvenilir, bakımı süren ve lisansı uygun
+      (MIT, Apache gibi) kütüphanelerden yararlanmak; ör. uzaktaki botlar ve ağaçlar için model sadeleştirme
+      (LOD) kütüphanesi. Eklenen her kütüphanenin adı, kaynağı ve lisansı projede belirtilmeli; eklemeden
+      önce ve sonra kare hızı ölçülmeli.
+- [ ] **Takımın kendi forması:** takımın kayak/snowboard forması (renkler, desen, isim ve logo) karaktere
+      eklenebilsin. Logo ve isim için takımın izni ve dosyaları gerekiyor.
+- [ ] **Diğer platformlarda yayın:** şu an oyun yalnızca itch.io, GitHub ve bilgisayarda (yerel) var.
+      Sırayla düşünülecekler: Windows ve Linux sürümü, GitHub Pages, iPhone (App Store / TestFlight),
+      Android, Steam.
+- [ ] **Kumarhane oyunlarını geliştirmek:** daha gerçek kurallar ve masalar (ör. blackjack'te ikiye katlama ve
+      bölme, rulette tek sayılara ve gruplara bahis, pokerde artırma), daha iyi animasyon ve ses,
+      yeni oyunlar.
 - [ ] **Mekanik kayak simülatörü + kamera tabanlı hareket girdisi (Computer Vision):** Sensörsüz mekanik kayak simülatörü üzerindeki oyuncuyu web kamerasıyla izleyip (MediaPipe Pose / MoveNet ile kalça/omuz eğimi, diz bükülmesi, ağırlık merkezi ve zıplama algılayarak) yerel UDP/WebSocket köprüsü üzerinden `RiderInput` (`Steer`, `Throttle`, `Tuck`, `JumpPressed`) girdisine dönüştürmek.
 - [ ] **İstatistikler ekranı:** oyuna ilk başladığımızdan beri toplam ne kazandık ve harcadık (kumarhane dahil),
       toplam ve en yüksek puan, hangi sporda ne kadar zaman ve yol (kayak, snowboard, kızak, at, kanat, araçlar),
       en yüksek hız, en uzun atlayış, düşme sayısı, lift binişleri. Oyunlar arasında kaydedilmeli.
-- [ ] **Çok oyunculu mod:** projede ağ kodu ya da ağ paketi yok.
+- [ ] **Çok oyunculu (multiplayer) mod:** projede ağ kodu ya da ağ paketi yok.
 - [ ] **Daha gerçekçi kumarhane**
   - blackjack'te ikiye katlama, bölme ve sigorta
   - rulette sayıya ve gruplara bahis, fişi masaya yerleştirme
   - pokerde serbest bahis miktarı, artırma ve rakiplerde daha iyi davranış
   - kumarhane sesleri, daha canlı müşteriler ve çalışanlar, daha ayrıntılı iç mekân
-  - poker ekranındaki "REST" düğmesinin adını düzeltmek (düğme "check" yapıyor; Türkçede "rest" tüm parayı
     ortaya koymak anlamında kullanılır)
   - para her zaman yalnızca oyun parası kalacak
 - [ ] **Boğaziçi (BOUN) kayak ve snowboard takımı ürünleri:** bilerek yapılmadı. Takımın adını, logosunu ya da

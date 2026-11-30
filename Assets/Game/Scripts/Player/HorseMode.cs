@@ -30,23 +30,36 @@ namespace Mountain
         public static float Wanted(bool forward, bool gallop, float urged, float uphill, float groundSlopeDeg = 0f)
         {
             if (!forward) return 0f;
-            if (groundSlopeDeg > 27f) return 0f;       // too steep to go up, down or across safely
+            // Too steep to go up or across safely; down is the one way off, at a walk.
+            if (groundSlopeDeg > 27f) return uphill < -0.25f ? WalkSpeed : 0f;
             float pace = gallop ? GallopSpeed : urged < 0.9f ? WalkSpeed : urged < 3.2f ? TrotSpeed : CanterSpeed;
-            if (groundSlopeDeg > 18f) pace = Mathf.Min(pace, WalkSpeed);
+            // An ordinary piste (about 20 degrees) is trotting ground; only steeper makes it walk.
+            if (groundSlopeDeg > 24f) pace = Mathf.Min(pace, WalkSpeed);
+            else if (groundSlopeDeg > 17f) pace = Mathf.Min(pace, TrotSpeed);
             if (uphill > 0f) pace *= 1f - Mathf.Clamp(uphill * 1.5f, 0f, 0.72f);
             if (uphill > 0.45f) pace = 0f;             // steeper than ~27 degrees uphill, it refuses
             else if (uphill < -0.25f) pace = Mathf.Min(pace, TrotSpeed);     // careful on steep descents
             return pace;
         }
 
-        public static float StepSpeed(float speed, float wanted, bool reining, float dt, bool steepBackUphill = false)
+        /// <summary>How well the hooves can stop it: all of it up to 24 degrees, nothing from 32.</summary>
+        public static float Grip(float slopeDeg)
+        {
+            float hold = 1f - Mathf.InverseLerp(24f, 32f, slopeDeg);
+            return hold * hold;
+        }
+
+        /// <param name="grip">See <see cref="Grip"/>: steep snow takes the stopping power away.</param>
+        public static float StepSpeed(float speed, float wanted, bool reining, float dt, bool steepBackUphill = false, float grip = 1f)
         {
             if (reining)
             {
-                if (speed > 0.2f) return Mathf.MoveTowards(speed, 0f, ReinIn * dt);
-                return steepBackUphill ? Mathf.MoveTowards(speed, 0f, ReinIn * dt) : Mathf.MoveTowards(speed, -BackSpeed, 1.4f * dt);
+                if (speed > 0.2f || steepBackUphill) return Mathf.MoveTowards(speed, 0f, ReinIn * grip * dt);
+                return Mathf.MoveTowards(speed, -BackSpeed, 1.4f * dt);
             }
-            return Mathf.MoveTowards(speed, wanted, (wanted > speed ? Urge : SettleDown) * dt);
+            float change = wanted > speed ? Urge : SettleDown;
+            if (speed * (wanted - speed) < 0f) change *= grip;     // slowing down needs a footing
+            return Mathf.MoveTowards(speed, wanted, change * dt);
         }
 
         /// <summary>Nimble at a walk, wider turns at the gallop.</summary>
@@ -91,15 +104,16 @@ namespace Mountain
             float yaw = steer * HorseMotion.TurnRate(speed);
             motor.YawRate = Mathf.MoveTowards(motor.YawRate, yaw, 220f * dt);
             motor.Heading += motor.YawRate * dt;
-            speed = HorseMotion.StepSpeed(speed, wanted, input.Throttle < -0.2f, dt, facing.y < -0.25f);
+            float grip = HorseMotion.Grip(slopeDeg);
+            speed = HorseMotion.StepSpeed(speed, wanted, input.Throttle < -0.2f, dt, facing.y < -0.25f, grip);
 
-            // Hooves grip on moderate snow; on very steep faces (>26 deg) gravity pulls them downhill
+            // Hooves grip on moderate snow; on very steep faces (>24 deg) gravity pulls them downhill
             // including sideways across the fall line so the horse never freezes sideways on a cliff.
             facing = motor.ForwardOn(normal);
             var right = Vector3.Cross(normal, facing);
             var downhill = Vector3.ProjectOnPlane(Physics.gravity, normal);
-            float hold = 1f - Mathf.InverseLerp(24f, 34f, slopeDeg);
-            float sideSpeed = Mathf.MoveTowards(Vector3.Dot(along, right), 0f, 18f * hold * dt);
+            float hold = 1f - Mathf.InverseLerp(24f, 32f, slopeDeg);
+            float sideSpeed = Mathf.MoveTowards(Vector3.Dot(along, right), 0f, 18f * grip * dt);
             body.linearVelocity = facing * speed + right * sideSpeed + Vector3.Project(velocity, normal);
             body.AddForce(-downhill * hold, ForceMode.Acceleration);
             motor.Throttle = input.Throttle;

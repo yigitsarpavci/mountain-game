@@ -29,7 +29,8 @@ namespace Mountain
     /// <summary>Arcade vehicle maths. No scene needed. Negative speed means reversing.</summary>
     public static class VehiclePhysics
     {
-        const float ReverseEngine = 4f, ParkingSpeed = 1.5f;
+        const float ReverseEngine = 4f, ParkingSpeed = 1.5f, RollingDrag = 1.2f;
+        const float BrakeGrip = 9.81f * 0.58f;      // all the locked brake can hold: about 35 degrees
 
         /// <param name="slopeAccel">Gravity along the direction the vehicle faces: negative uphill.</param>
         /// <param name="kind">Which machine, for how it copes with a climb.</param>
@@ -59,17 +60,20 @@ namespace Mountain
             }
             else if (throttle < 0f)
             {
-                if (speed > 0.5f) speed = Mathf.MoveTowards(speed, 0f, v.Brake * -throttle * dt);
+                // Steeper than the brake can hold, it only slows the slide down the hill.
+                if (speed > 0f && slopeAccel >= BrakeGrip)
+                    speed = Mathf.MoveTowards(speed, 0f, (BrakeGrip - RollingDrag) * -throttle * dt);
+                else if (speed > 0.5f) speed = Mathf.MoveTowards(speed, 0f, v.Brake * -throttle * dt);
                 else if (!spinning && speed > -v.MaxReverse * pace)
                 {
                     speed += ReverseEngine * throttle * dt;
-                    // Holding the brake holds against creep only up to static snow grip.
-                    if (speed + slopeAccel * dt > 0f && speed <= 0.5f && Mathf.Abs(slopeAccel) < 9.81f * holdSin)
+                    // Holding the brake holds against creep only as far as it grips.
+                    if (speed + slopeAccel * dt > 0f && speed <= 0.5f && slopeAccel < BrakeGrip)
                         return Mathf.MoveTowards(speed, 0f, v.Brake * -throttle * dt);
                 }
             }
 
-            speed = Mathf.MoveTowards(speed, 0f, (1.2f + 0.003f * speed * speed) * dt);
+            speed = Mathf.MoveTowards(speed, 0f, (RollingDrag + 0.003f * speed * speed) * dt);
             speed += slopeAccel * dt;
             // Downhill adds only a little: engine braking (or the horse's own sense) holds it there.
             float limit = (speed >= 0f ? v.MaxSpeed : v.MaxReverse) * 1.15f;

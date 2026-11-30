@@ -157,7 +157,19 @@ namespace Mountain
         public Vector2 HeliDrop;            // a high shoulder away from every run
 
         /// <summary>The mountain's overall shape, before pistes, bumps and other detail.</summary>
-        public abstract float Base(float x, float z);
+        public float Base(float x, float z) => Base(x, z, out _);
+
+        /// <summary>The same, also telling how wild (deep untouched powder) the place is, 0..1.</summary>
+        public float Base(float x, float z, out float wild)
+        {
+            float resort = ResortHeight(x, z);
+            if (Heli != null) return Heli.Total(x, z, resort, out wild);
+            wild = 0f;
+            return resort;
+        }
+
+        /// <summary>The ski area's own shape, without the heli-ski mountain.</summary>
+        protected abstract float ResortHeight(float x, float z);
         /// <summary>How far toward the edge of the world a place is.</summary>
         public abstract float EdgeDistance(float x, float z);
         /// <summary>0..1: how rough the ground may be here (calm on summits and valley floors).</summary>
@@ -278,8 +290,7 @@ namespace Mountain
             return -Gradient * SlopeDistance(radius);
         }
 
-        public override float Base(float x, float z) =>
-            Heli != null ? Heli.Total(x, z, ResortBase(x, z)) : ResortBase(x, z);
+        protected override float ResortHeight(float x, float z) => ResortBase(x, z);
 
         /// <summary>Horizontal distance that counts as sloped: flat summit, easing out into the valley.</summary>
         static float SlopeDistance(float radius)
@@ -419,8 +430,7 @@ namespace Mountain
             return y * HeightScale;
         }
 
-        public override float Base(float x, float z) =>
-            Heli != null ? Heli.Total(x, z, ResortBase(x, z)) : ResortBase(x, z);
+        protected override float ResortHeight(float x, float z) => ResortBase(x, z);
 
         const float HeightScale = 1.2f;
 

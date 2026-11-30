@@ -245,10 +245,13 @@ namespace Mountain
             }
 
             // The people are only worth moving while someone is inside (or right at the door of) the casino.
+            if (staff == null) return;
             if (!cachedCam) cachedCam = Camera.main;
-            if (staff == null || !cachedCam || !room || !room.Contains(cachedCam.transform.position, 4f)) return;
+            bool seen = cachedCam && room && room.Contains(cachedCam.transform.position, 4f);
             float dt = Time.deltaTime;
-            WalkWaiter(dt);
+            // A waiter on an errand carries on unwatched, or the order would hang until you came back.
+            if (seen || Waiter != Errand.Waiting) WalkWaiter(dt);
+            if (!seen) return;
             for (int i = 0; i < staff.Length; i++)
             {
                 float clock = now + i * 2.3f;

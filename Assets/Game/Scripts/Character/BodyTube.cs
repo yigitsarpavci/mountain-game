@@ -13,7 +13,7 @@ namespace Mountain
     public class BodyTube : MonoBehaviour
     {
         // The first column is repeated at the end, so a texture can wrap all the way round.
-        const int Sides = 16, Rings = 19, Columns = Sides + 1;
+        int Columns => sides + 1;
         const float Tuck = -0.004f;        // how far the edge of a strip of cloth tucks under the skin
 
         /// <summary>
@@ -37,6 +37,9 @@ namespace Mountain
 
         /// <summary>Half width and half depth (m) at evenly spaced places from the first joint to the last.</summary>
         public Vector2[] profile;
+        /// <summary>How finely the skin is divided, round and along. Other people's figures use fewer.</summary>
+        [Range(4, 24)] public int sides = 16;
+        [Range(4, 30)] public int rings = 19;
         /// <summary>How much of each bone the bend is rounded over: small for a joint that hinges, larger for a soft waist.</summary>
         [Range(0.05f, 0.4f)] public float softness = 0.32f;
         /// <summary>1 for a round cross-section; more for a squarer one, like a jacket over the shoulders.</summary>
@@ -46,7 +49,7 @@ namespace Mountain
         Mesh mesh;
         Vector3[] vertices;
         readonly List<Vector3> normals = new();
-        readonly Vector3[] centres = new Vector3[Rings], acrosses = new Vector3[Rings], depths = new Vector3[Rings];
+        Vector3[] centres, acrosses, depths;
 
         // One mesh for each renderer the bands use, holding all of its strips.
         class Overlay
@@ -58,33 +61,36 @@ namespace Mountain
         Overlay[] overlays;
 
         static bool Closed(Band b) => b.arcTo - b.arcFrom >= 359.9f;
-        static int BandRows(Band b) => Mathf.Max(2, Mathf.CeilToInt((b.to - b.from) * (Rings - 1)) + 1) + 2;
-        static int BandColumns(Band b) => Closed(b) ? Columns
-            : Mathf.Max(2, Mathf.CeilToInt((b.arcTo - b.arcFrom) / 360f * Sides * 1.5f) + 1) + 2;
+        int BandRows(Band b) => Mathf.Max(2, Mathf.CeilToInt((b.to - b.from) * (rings - 1)) + 1) + 2;
+        int BandColumns(Band b) => Closed(b) ? Columns
+            : Mathf.Max(2, Mathf.CeilToInt((b.arcTo - b.arcFrom) / 360f * sides * 1.5f) + 1) + 2;
 
         void EnsureMesh()
         {
             if (mesh) return;
             mesh = new Mesh { name = name };
             mesh.MarkDynamic();
-            vertices = new Vector3[Rings * Columns + 2];
+            centres = new Vector3[rings];
+            acrosses = new Vector3[rings];
+            depths = new Vector3[rings];
+            vertices = new Vector3[rings * Columns + 2];
             var uv = new Vector2[vertices.Length];
-            for (int r = 0; r < Rings; r++)
+            for (int r = 0; r < rings; r++)
             for (int s = 0; s < Columns; s++)
-                uv[r * Columns + s] = new Vector2(s / (float)Sides, r / (Rings - 1f));
-            uv[Rings * Columns] = new Vector2(0.5f, 0f);
-            uv[Rings * Columns + 1] = new Vector2(0.5f, 1f);
-            var triangles = new int[(Rings - 1) * Sides * 6 + Sides * 6];
+                uv[r * Columns + s] = new Vector2(s / (float)sides, r / (rings - 1f));
+            uv[rings * Columns] = new Vector2(0.5f, 0f);
+            uv[rings * Columns + 1] = new Vector2(0.5f, 1f);
+            var triangles = new int[(rings - 1) * sides * 6 + sides * 6];
             int t = 0;
-            for (int r = 0; r < Rings - 1; r++)
-            for (int s = 0; s < Sides; s++)
+            for (int r = 0; r < rings - 1; r++)
+            for (int s = 0; s < sides; s++)
             {
                 int a = r * Columns + s, b = a + 1;
                 triangles[t++] = a; triangles[t++] = a + Columns; triangles[t++] = b;
                 triangles[t++] = b; triangles[t++] = a + Columns; triangles[t++] = b + Columns;
             }
-            int first = Rings * Columns, last = first + 1, top = (Rings - 1) * Columns;
-            for (int s = 0; s < Sides; s++)
+            int first = rings * Columns, last = first + 1, top = (rings - 1) * Columns;
+            for (int s = 0; s < sides; s++)
             {
                 triangles[t++] = first; triangles[t++] = s; triangles[t++] = s + 1;
                 triangles[t++] = last; triangles[t++] = top + s + 1; triangles[t++] = top + s;
@@ -181,8 +187,8 @@ namespace Mountain
         /// <summary>A point lift metres off the skin, at t along the tube and angle (radians) round it.</summary>
         Vector3 Surface(float t, float angle, float lift)
         {
-            float f = Mathf.Clamp01(t) * (Rings - 1);
-            int i = Mathf.Min((int)f, Rings - 2);
+            float f = Mathf.Clamp01(t) * (rings - 1);
+            int i = Mathf.Min((int)f, rings - 2);
             float k = f - i;
             var centre = Vector3.Lerp(centres[i], centres[i + 1], k);
             var across = Vector3.Lerp(acrosses[i], acrosses[i + 1], k);
@@ -191,20 +197,22 @@ namespace Mountain
             return centre + across * at.x + depth * at.y + (across * n.x + depth * n.y).normalized * lift;
         }
 
-        /// <summary>Re-shapes the tube from joint a, round joint b, to joint c (in the parent's space).</summary>
         Vector3[] tubeNormals;
         Vector3 lastA, lastB, lastC, lastSide;
+        Vector2[] lastProfile;
         bool hasLast;
 
+        /// <summary>Re-shapes the tube from joint a, round joint b, to joint c (in the parent's space).</summary>
         /// <param name="side">Which way is "across" the body part, so that its width stays the right way round.</param>
         public void Shape(Vector3 a, Vector3 b, Vector3 c, Vector3 side)
         {
             if (profile == null || profile.Length < 2) return;
             EnsureMesh();
-            if (hasLast && (a - lastA).sqrMagnitude < 1e-7f && (b - lastB).sqrMagnitude < 1e-7f
+            // Changing clothes changes the profile, so the skin must be made again even if still.
+            if (hasLast && profile == lastProfile && (a - lastA).sqrMagnitude < 1e-7f && (b - lastB).sqrMagnitude < 1e-7f
                 && (c - lastC).sqrMagnitude < 1e-7f && (side - lastSide).sqrMagnitude < 1e-7f)
                 return;
-            lastA = a; lastB = b; lastC = c; lastSide = side; hasLast = true;
+            lastA = a; lastB = b; lastC = c; lastSide = side; lastProfile = profile; hasLast = true;
             if (tubeNormals == null || tubeNormals.Length != vertices.Length)
                 tubeNormals = new Vector3[vertices.Length];
             // Straight along each bone, with a curve cutting the corner at the middle joint.
@@ -212,9 +220,9 @@ namespace Mountain
             var after = Vector3.Lerp(b, c, softness);
             float first = Vector3.Distance(a, before), corner = (Vector3.Distance(before, b) + Vector3.Distance(b, after)) * 0.92f,
                   second = Vector3.Distance(after, c), total = Mathf.Max(1e-4f, first + corner + second);
-            for (int r = 0; r < Rings; r++)
+            for (int r = 0; r < rings; r++)
             {
-                float d = r / (Rings - 1f) * total;
+                float d = r / (rings - 1f) * total;
                 if (d <= first) centres[r] = Vector3.Lerp(a, before, first > 0f ? d / first : 0f);
                 else if (d <= first + corner)
                 {
@@ -225,30 +233,30 @@ namespace Mountain
             }
 
             var across = side;
-            for (int r = 0; r < Rings; r++)
+            for (int r = 0; r < rings; r++)
             {
-                var along = (centres[Mathf.Min(r + 1, Rings - 1)] - centres[Mathf.Max(r - 1, 0)]).normalized;
+                var along = (centres[Mathf.Min(r + 1, rings - 1)] - centres[Mathf.Max(r - 1, 0)]).normalized;
                 // Carry the previous ring's direction on, so the skin never twists.
                 across = Vector3.ProjectOnPlane(across, along).normalized;
                 if (across.sqrMagnitude < 0.5f) across = Vector3.ProjectOnPlane(Vector3.forward, along).normalized;
                 var depth = Vector3.Cross(across, along);
                 acrosses[r] = across;
                 depths[r] = depth;
-                var size = Thickness(r / (Rings - 1f));
+                var size = Thickness(r / (rings - 1f));
                 for (int s = 0; s < Columns; s++)
                 {
-                    var at = Section(s * Mathf.PI * 2f / Sides, size, out var n);
+                    var at = Section(s * Mathf.PI * 2f / sides, size, out var n);
                     int idx = r * Columns + s;
                     vertices[idx] = centres[r] + across * at.x + depth * at.y;
                     tubeNormals[idx] = (across * n.x + depth * n.y).normalized;
                 }
             }
             var startAlong = (centres[1] - centres[0]).normalized;
-            var endAlong = (centres[Rings - 1] - centres[Rings - 2]).normalized;
-            vertices[Rings * Columns] = a - startAlong * Mathf.Min(Thickness(0f).x, Thickness(0f).y) * 0.5f;
-            vertices[Rings * Columns + 1] = c + endAlong * Mathf.Min(Thickness(1f).x, Thickness(1f).y) * 0.5f;
-            tubeNormals[Rings * Columns] = -startAlong;
-            tubeNormals[Rings * Columns + 1] = endAlong;
+            var endAlong = (centres[rings - 1] - centres[rings - 2]).normalized;
+            vertices[rings * Columns] = a - startAlong * Mathf.Min(Thickness(0f).x, Thickness(0f).y) * 0.5f;
+            vertices[rings * Columns + 1] = c + endAlong * Mathf.Min(Thickness(1f).x, Thickness(1f).y) * 0.5f;
+            tubeNormals[rings * Columns] = -startAlong;
+            tubeNormals[rings * Columns + 1] = endAlong;
 
             mesh.vertices = vertices;
             mesh.normals = tubeNormals;

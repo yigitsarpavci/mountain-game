@@ -43,10 +43,8 @@ namespace Mountain
             wing |= kb.oKey.wasPressedThisFrame;
             carry |= kb.nKey.wasPressedThisFrame;
             reset |= kb.rKey.wasPressedThisFrame;
-            var digits = new[] { kb.digit1Key, kb.digit2Key, kb.digit3Key, kb.digit4Key, kb.digit5Key,
-                                 kb.digit6Key, kb.digit7Key, kb.digit8Key, kb.digit9Key };
-            for (int i = 0; i < digits.Length; i++)
-                if (digits[i].wasPressedThisFrame) station = i + 1;
+            for (int i = 0; i < 9; i++)         // Digit1..Digit9 are numbered in a row
+                if (kb[Key.Digit1 + i].wasPressedThisFrame) station = i + 1;
         }
 
         public RiderInput Consume()

@@ -76,7 +76,7 @@ namespace Mountain
             Drop = Outlet + Axis * (crest - 40f);
             Reach = crest + 700f;
             BaseO = resortBase(Outlet.x, Outlet.y);
-            PadY = EvalWithoutPad(Drop.x, Drop.y, resortBase(Drop.x, Drop.y));
+            PadY = EvalWithoutPad(Drop.x, Drop.y, resortBase(Drop.x, Drop.y), out _);
         }
 
         static float Smooth01(float t)
@@ -211,10 +211,10 @@ namespace Mountain
             if (h < 0f) h = 0f;
         }
 
-        float EvalWithoutPad(float x, float z, float baseY)
+        float EvalWithoutPad(float x, float z, float baseY, out float wild)
         {
             float y = baseY;
-            Raise(x, z, out float f, out float w, out _, out float d, out float phi);
+            Raise(x, z, out float f, out float w, out wild, out float d, out float phi);
             if (w > 0f)
             {
                 float diff = BaseO + f - y;
@@ -227,9 +227,10 @@ namespace Mountain
         }
 
         /// <summary>Total base height combining resortBase and the heli-ski mountain + landing pad.</summary>
-        public float Total(float x, float z, float baseY)
+        /// <param name="wild">The same value as <see cref="Wild"/>, got for free along the way.</param>
+        public float Total(float x, float z, float baseY, out float wild)
         {
-            float y = EvalWithoutPad(x, z, baseY);
+            float y = EvalWithoutPad(x, z, baseY, out wild);
             float dist = Mathf.Sqrt((x - Drop.x) * (x - Drop.x) + (z - Drop.y) * (z - Drop.y));
             float pad = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(9f, 20f, dist));
             if (pad > 0f)

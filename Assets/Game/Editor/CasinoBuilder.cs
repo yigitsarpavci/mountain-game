@@ -182,6 +182,61 @@ namespace Mountain.EditorTools
             return floor;
         }
 
+        /// <summary>The room can't be made out through the door from further off than this, m.</summary>
+        const float InsideSeen = 60f;
+
+        /// <summary>
+        /// Fuses what stands still, the building and the room apart, and stops the room being
+        /// drawn from far off. What turns, swings or changes colour stays on its own, as do the
+        /// things copied while the game runs.
+        /// </summary>
+        public static int Optimise(string folder, CasinoFloor floor)
+        {
+            var casino = floor.transform;
+            var templates = floor.cardTemplate.parent;
+            var apart = new List<Transform> { templates };
+            var lamps = new HashSet<Renderer>();
+            foreach (var slot in casino.GetComponentsInChildren<SlotStation>())
+            {
+                StaticMerger.Fuse("Slot Lever", slot.lever);
+                apart.Add(slot.lever);
+                foreach (var lamp in slot.lamps) lamps.Add(lamp);
+            }
+            foreach (var roulette in casino.GetComponentsInChildren<RouletteStation>())
+            {
+                StaticMerger.Fuse("Roulette Wheel", roulette.wheel);
+                apart.Add(roulette.wheel);
+                apart.Add(roulette.ball);
+            }
+
+            bool Still(MeshRenderer renderer) =>
+                !lamps.Contains(renderer) && !apart.Exists(part => renderer.transform.IsChildOf(part));
+            bool InRoom(Renderer renderer)
+            {
+                var at = casino.InverseTransformPoint(renderer.bounds.center);
+                return Mathf.Abs(at.x) < Width * 0.5f - 0.1f && Mathf.Abs(at.z) < Depth * 0.5f - 0.1f && at.y < Height - 0.05f;
+            }
+
+            // The carpet stays with the building, so the doorway never shows snow for a floor.
+            var inside = new List<Renderer>();
+            int meshes = StaticMerger.Merge(folder, "CasinoRoom", new[] { casino }, 1000f,
+                                            r => Still(r) && InRoom(r) && r.sharedMaterial != carpet, made: inside);
+            meshes += StaticMerger.Merge(folder, "Casino", new[] { casino }, 1000f, Still);
+
+            foreach (var renderer in casino.GetComponentsInChildren<MeshRenderer>(true))
+                if (!renderer.transform.IsChildOf(templates) && InRoom(renderer)) inside.Add(renderer);
+            // The roof keeps the sun off all of it: nothing in the room need cast a shadow.
+            foreach (var renderer in inside) renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+
+            var room = new Bounds(casino.TransformPoint(new Vector3(0f, Height * 0.5f, 0f)), Vector3.zero);
+            foreach (float x in new[] { -0.5f, 0.5f })
+            foreach (float z in new[] { -0.5f, 0.5f })
+            foreach (float y in new[] { 0f, 1f })
+                room.Encapsulate(casino.TransformPoint(new Vector3(x * Width, y * Height, z * Depth)));
+            StaticMerger.Cull(room, inside, InsideSeen);
+            return meshes;
+        }
+
         // ----- the building -----
         static void Shell()
         {

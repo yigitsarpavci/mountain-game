@@ -3,8 +3,27 @@ using UnityEngine;
 namespace Mountain
 {
     /// <summary>
+    /// A piece of text that is only rebuilt when what it says changes: OnGUI runs several
+    /// times a frame, and a new string each time is garbage to be collected.
+    ///   if (cache.Stale(value)) cache.Text = $"...";
+    /// </summary>
+    public struct CachedText<T> where T : System.IEquatable<T>
+    {
+        T key;
+        public string Text;
+
+        public bool Stale(T now)
+        {
+            if (Text != null && key.Equals(now)) return false;
+            key = now;
+            return true;
+        }
+    }
+
+    /// <summary>
     /// Drawing pieces for the interface: rounded cards, key caps and text. Everything is
-    /// laid out on a 1080-high design and scaled to the screen.
+    /// laid out on a 1080-high design and scaled to the screen; in a narrow window it is
+    /// scaled by the width instead, so nothing is cut off.
     /// </summary>
     public class UiKit
     {
@@ -15,20 +34,35 @@ namespace Mountain
 
         const int Corner = 16, SmallCorner = 7;
 
-        Texture2D rounded, tight;
+        // Shared: every window draws with the same two patches, and they outlive a change of map.
+        static Texture2D rounded, tight;
         GUIStyle box, smallBox, text;
+        readonly GUIContent measured = new();
 
+        public const float DesignHeight = 1080f;
         public float Width { get; private set; }
-        public const float Height = 1080f;
+        public float Height { get; private set; } = DesignHeight;
         /// <summary>How solid everything drawn next is: for things that fade in and out.</summary>
         public float Alpha { get; set; } = 1f;
 
-        public void Begin()
+        /// <summary>
+        /// The events the interface needs: drawing, and the mouse (or a finger) for its
+        /// buttons. Anything else can be skipped.
+        /// </summary>
+        public static bool Wanted(EventType type) =>
+            type is EventType.Repaint or EventType.MouseDown or EventType.MouseUp or EventType.MouseDrag;
+
+        /// <summary>Screen pixels per design unit, for a window that must show at least this width.</summary>
+        public static float Scale(float screenWidth, float screenHeight, float minWidth) =>
+            minWidth > 0f ? Mathf.Min(screenHeight / DesignHeight, screenWidth / minWidth) : screenHeight / DesignHeight;
+
+        public void Begin(float minWidth = 0f)
         {
-            if (!rounded || !tight) Build();
+            if (!rounded || !tight || box == null || box.normal.background != rounded) Build();
             Alpha = 1f;
-            float scale = Screen.height / Height;
+            float scale = Scale(Screen.width, Screen.height, minWidth);
             Width = Screen.width / scale;
+            Height = Screen.height / scale;
             GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f));
         }
 
@@ -49,8 +83,8 @@ namespace Mountain
 
         void Build()
         {
-            rounded = Rounded(Corner);
-            tight = Rounded(SmallCorner);
+            if (!rounded) rounded = Rounded(Corner);
+            if (!tight) tight = Rounded(SmallCorner);
             box = new GUIStyle { border = new RectOffset(Corner, Corner, Corner, Corner) };
             box.normal.background = rounded;
             smallBox = new GUIStyle { border = new RectOffset(SmallCorner, SmallCorner, SmallCorner, SmallCorner) };
@@ -111,8 +145,11 @@ namespace Mountain
             GUI.Label(rect, words, Style(size, colour, anchor, bold));
         }
 
-        public float Measure(string words, int size, bool bold = false) =>
-            Style(size, Color.white, TextAnchor.MiddleLeft, bold).CalcSize(new GUIContent(words)).x;
+        public float Measure(string words, int size, bool bold = false)
+        {
+            measured.text = words;
+            return Style(size, Color.white, TextAnchor.MiddleLeft, bold).CalcSize(measured).x;
+        }
 
         public float CapWidth(string key) => Mathf.Max(36f, Measure(key, 19, true) + 20f);
 

@@ -8,53 +8,144 @@ namespace Mountain.EditorTools
     /// <summary>
     /// Fuses the pictures of things that never move into a few big meshes, one per material
     /// and square of ground, so thousands of objects cost a few hundred draws. Colliders
-    /// and everything else on the objects stay where they are.
+    /// and everything else on the objects stay where they are. The parts of things that do
+    /// move are fused too, each moving piece into a mesh of its own.
     /// </summary>
     static class StaticMerger
     {
-        public static int Merge(string folder, string name, Transform root, float cellSize)
+        const string BuiltIn = "Library/unity default resources";
+
+        /// <summary>What is not drawn from far off; gathered while the scene is built.</summary>
+        static readonly List<DistanceCuller.Zone> zones = new();
+        static readonly HashSet<Renderer> zoned = new();
+        static readonly Dictionary<string, (Mesh mesh, Material[] materials)> shared = new();
+        static Mesh smallBall, smallCapsule;
+        static string fusedPath;
+        static bool fusedSaved;
+
+        /// <summary>Forgets the last map's zones and shared meshes. Call before building one.</summary>
+        public static void Begin(string folder)
+        {
+            zones.Clear();
+            zoned.Clear();
+            shared.Clear();
+            smallBall = smallCapsule = null;
+            fusedPath = $"{folder}/Fused.asset";
+            AssetDatabase.DeleteAsset(fusedPath);
+            fusedSaved = false;
+        }
+
+        /// <summary>Adds the object that does the distance culling, once everything is built.</summary>
+        public static void Finish() => new GameObject("Distance Culler").AddComponent<DistanceCuller>().zones = zones.ToArray();
+
+        public static bool IsZoned(Renderer renderer) => zoned.Contains(renderer);
+
+        /// <summary>Draw these only from within a distance of the box round them.</summary>
+        public static void Cull(IReadOnlyList<Renderer> near, float distance)
+        {
+            if (near.Count == 0) return;
+            var bounds = near[0].bounds;
+            foreach (var renderer in near) bounds.Encapsulate(renderer.bounds);
+            Cull(bounds, near, distance);
+        }
+
+        public static void Cull(Bounds bounds, IReadOnlyList<Renderer> near, float distance, IReadOnlyList<Renderer> far = null)
+        {
+            var zone = new DistanceCuller.Zone { bounds = bounds, distance = distance, near = new Renderer[near.Count], far = new Renderer[far?.Count ?? 0] };
+            for (int i = 0; i < near.Count; i++) { zone.near[i] = near[i]; zoned.Add(near[i]); }
+            for (int i = 0; i < zone.far.Length; i++)
+            {
+                zone.far[i] = far[i];
+                zoned.Add(far[i]);
+                far[i].enabled = false;     // so the two are never drawn together, even before play
+            }
+            zones.Add(zone);
+        }
+
+        /// <summary>Whether a material's things need to cast shadows at all.</summary>
+        static bool Casts(Material material) =>
+            !material || material.shader.name != "Mountain/LampGlow"     // lamps and lit windows (the shader casts none)
+                         && material.name != "Icicle";                   // too thin to leave a shadow anyone could see
+
+        public static int Merge(string folder, string name, Transform root, float cellSize) =>
+            Merge(folder, name, new[] { root }, cellSize);
+
+        /// <param name="take">Which pictures to fuse; all of them if not given.</param>
+        /// <param name="farMesh">A plainer stand-in for a mesh, drawn instead beyond farDistance.</param>
+        /// <param name="made">Receives the new renderers.</param>
+        public static int Merge(string folder, string name, IReadOnlyList<Transform> roots, float cellSize,
+                                System.Predicate<MeshRenderer> take = null, System.Func<Mesh, Mesh> farMesh = null,
+                                float farDistance = 0f, List<Renderer> made = null)
         {
             var groups = new Dictionary<(Material, int, int, ShadowCastingMode), List<CombineInstance>>();
+            var plain = new Dictionary<(Material, int, int, ShadowCastingMode), List<CombineInstance>>();
             var done = new List<MeshRenderer>();
-            foreach (var renderer in root.GetComponentsInChildren<MeshRenderer>(false))
-            {
-                // Lettering uses its own material and font texture: leave it.
-                if (renderer.GetComponent<TextMesh>()) continue;
-                var filter = renderer.GetComponent<MeshFilter>();
-                if (!filter || !filter.sharedMesh) continue;
-                var at = renderer.bounds.center;
-                int cx = Mathf.FloorToInt(at.x / cellSize), cz = Mathf.FloorToInt(at.z / cellSize);
-                var materials = renderer.sharedMaterials;
-                var shadow = renderer.shadowCastingMode;
-                for (int sub = 0; sub < filter.sharedMesh.subMeshCount && sub < materials.Length; sub++)
+            foreach (var root in roots)
+                foreach (var renderer in root.GetComponentsInChildren<MeshRenderer>(false))
                 {
-                    var key = (materials[sub], cx, cz, shadow);
-                    if (!groups.TryGetValue(key, out var list)) groups[key] = list = new List<CombineInstance>();
-                    list.Add(new CombineInstance { mesh = filter.sharedMesh, subMeshIndex = sub, transform = renderer.transform.localToWorldMatrix });
+                    // Lettering uses its own material and font texture: leave it.
+                    if (renderer.GetComponent<TextMesh>()) continue;
+                    var filter = renderer.GetComponent<MeshFilter>();
+                    if (!filter || !filter.sharedMesh) continue;
+                    if (take != null && !take(renderer)) continue;
+                    var at = renderer.bounds.center;
+                    int cx = Mathf.FloorToInt(at.x / cellSize), cz = Mathf.FloorToInt(at.z / cellSize);
+                    var materials = renderer.sharedMaterials;
+                    var mesh = Slim(filter.sharedMesh, renderer.transform);
+                    var far = farMesh?.Invoke(mesh);
+                    for (int sub = 0; sub < mesh.subMeshCount && sub < materials.Length; sub++)
+                    {
+                        if (mesh.GetIndexCount(sub) == 0) continue;
+                        var shadow = Casts(materials[sub]) ? renderer.shadowCastingMode : ShadowCastingMode.Off;
+                        var key = (materials[sub], cx, cz, shadow);
+                        var matrix = renderer.transform.localToWorldMatrix;
+                        Group(groups, key).Add(new CombineInstance { mesh = mesh, subMeshIndex = sub, transform = matrix });
+                        // The stand-ins are only ever seen beyond the reach of the shadows.
+                        if (far && sub < far.subMeshCount && far.GetIndexCount(sub) > 0)
+                            Group(plain, (materials[sub], cx, cz, ShadowCastingMode.Off))
+                                .Add(new CombineInstance { mesh = far, subMeshIndex = sub, transform = matrix });
+                    }
+                    done.Add(renderer);
                 }
-                done.Add(renderer);
-            }
 
             var merged = new GameObject(name + " (merged)").transform;
             string path = $"{folder}/Merged-{name}.asset";
             AssetDatabase.DeleteAsset(path);
             bool first = true;
-            foreach (var pair in groups)
+            var cells = new Dictionary<(int, int), (List<Renderer> near, List<Renderer> far)>();
+            void Emit(Dictionary<(Material, int, int, ShadowCastingMode), List<CombineInstance>> from, bool isFar)
             {
-                var mesh = new Mesh { name = $"{name} {pair.Key.Item2} {pair.Key.Item3}", indexFormat = IndexFormat.UInt32 };
-                mesh.CombineMeshes(pair.Value.ToArray(), true, true);
-                mesh.RecalculateBounds();
-                if (first) AssetDatabase.CreateAsset(mesh, path);
-                else AssetDatabase.AddObjectToAsset(mesh, path);
-                first = false;
-                var go = new GameObject(mesh.name);
-                go.transform.SetParent(merged, false);
-                go.AddComponent<MeshFilter>().sharedMesh = mesh;
-                var mr = go.AddComponent<MeshRenderer>();
-                mr.sharedMaterial = pair.Key.Item1;
-                mr.shadowCastingMode = pair.Key.Item4;
-                go.isStatic = true;
+                foreach (var pair in from)
+                {
+                    var mesh = new Mesh { name = $"{name}{(isFar ? " far" : "")} {pair.Key.Item2} {pair.Key.Item3}", indexFormat = IndexFormat.UInt32 };
+                    mesh.CombineMeshes(pair.Value.ToArray(), true, true);
+                    mesh.RecalculateBounds();
+                    if (first) AssetDatabase.CreateAsset(mesh, path);
+                    else AssetDatabase.AddObjectToAsset(mesh, path);
+                    first = false;
+                    var go = new GameObject(mesh.name);
+                    go.transform.SetParent(merged, false);
+                    go.AddComponent<MeshFilter>().sharedMesh = mesh;
+                    var mr = go.AddComponent<MeshRenderer>();
+                    mr.sharedMaterial = pair.Key.Item1;
+                    mr.shadowCastingMode = pair.Key.Item4;
+                    go.isStatic = true;
+                    made?.Add(mr);
+                    var cell = (pair.Key.Item2, pair.Key.Item3);
+                    if (!cells.TryGetValue(cell, out var lists)) cells[cell] = lists = (new List<Renderer>(), new List<Renderer>());
+                    (isFar ? lists.far : lists.near).Add(mr);
+                }
             }
+            Emit(groups, false);
+            Emit(plain, true);
+
+            if (farMesh != null)
+                foreach (var (near, far) in cells.Values)
+                {
+                    var bounds = near[0].bounds;
+                    foreach (var renderer in near) bounds.Encapsulate(renderer.bounds);
+                    Cull(bounds, near, farDistance, far);
+                }
 
             foreach (var renderer in done)
             {
@@ -62,7 +153,143 @@ namespace Mountain.EditorTools
                 Object.DestroyImmediate(renderer);
                 Object.DestroyImmediate(filter);
             }
-            return groups.Count;
+            return groups.Count + plain.Count;
+        }
+
+        static List<CombineInstance> Group<T>(Dictionary<T, List<CombineInstance>> groups, T key)
+        {
+            if (!groups.TryGetValue(key, out var list)) groups[key] = list = new List<CombineInstance>();
+            return list;
+        }
+
+        /// <summary>
+        /// Fuses the plain parts of one moving piece into a single mesh on the piece itself,
+        /// with one part of the mesh per material, and removes the part objects. Pieces of the
+        /// same shared name (every chair's bar, say) use the same mesh. Children kept apart
+        /// move on their own and are left alone.
+        /// </summary>
+        public static MeshRenderer Fuse(string sharedName, Transform piece, System.Predicate<Transform> apart = null)
+        {
+            var parts = new List<MeshRenderer>();
+            void Gather(Transform under)
+            {
+                foreach (Transform child in under)
+                {
+                    if (apart != null && apart(child)) continue;
+                    if (child.gameObject.activeSelf && child.TryGetComponent<MeshRenderer>(out var renderer) && renderer.enabled
+                        && !child.GetComponent<TextMesh>() && child.TryGetComponent<MeshFilter>(out var filter) && filter.sharedMesh)
+                        parts.Add(renderer);
+                    Gather(child);
+                }
+            }
+            Gather(piece);
+            if (parts.Count == 0) return null;
+
+            bool casts = false;
+            foreach (var part in parts) casts |= part.shadowCastingMode != ShadowCastingMode.Off;
+
+            if (!shared.TryGetValue(sharedName, out var fused))
+            {
+                var order = new List<Material>();
+                var groups = new Dictionary<Material, List<CombineInstance>>();
+                foreach (var part in parts)
+                {
+                    var mesh = Slim(part.GetComponent<MeshFilter>().sharedMesh, part.transform);
+                    var materials = part.sharedMaterials;
+                    for (int sub = 0; sub < mesh.subMeshCount && sub < materials.Length; sub++)
+                    {
+                        if (!groups.ContainsKey(materials[sub])) order.Add(materials[sub]);
+                        Group(groups, materials[sub]).Add(new CombineInstance
+                            { mesh = mesh, subMeshIndex = sub, transform = piece.worldToLocalMatrix * part.transform.localToWorldMatrix });
+                    }
+                }
+                var each = new CombineInstance[order.Count];
+                for (int i = 0; i < order.Count; i++)
+                {
+                    var one = new Mesh { indexFormat = IndexFormat.UInt32 };
+                    one.CombineMeshes(groups[order[i]].ToArray(), true, true);
+                    each[i] = new CombineInstance { mesh = one };
+                }
+                var whole = new Mesh { name = sharedName, indexFormat = IndexFormat.UInt32 };
+                whole.CombineMeshes(each, false, false);
+                whole.RecalculateBounds();
+                foreach (var one in each) Object.DestroyImmediate(one.mesh);
+                if (!fusedSaved) AssetDatabase.CreateAsset(whole, fusedPath);
+                else AssetDatabase.AddObjectToAsset(whole, fusedPath);
+                fusedSaved = true;
+                shared[sharedName] = fused = (whole, order.ToArray());
+            }
+
+            // Deepest first, so that a part holding other parts is empty by its turn.
+            for (int i = parts.Count - 1; i >= 0; i--)
+            {
+                var go = parts[i].gameObject;
+                if (go.transform.childCount == 0 && go.GetComponents<Component>().Length == 3) Object.DestroyImmediate(go);
+                else
+                {
+                    var filter = go.GetComponent<MeshFilter>();
+                    Object.DestroyImmediate(parts[i]);
+                    Object.DestroyImmediate(filter);
+                }
+            }
+            piece.gameObject.AddComponent<MeshFilter>().sharedMesh = fused.mesh;
+            var result = piece.gameObject.AddComponent<MeshRenderer>();
+            result.sharedMaterials = fused.materials;
+            result.shadowCastingMode = casts ? ShadowCastingMode.On : ShadowCastingMode.Off;
+            return result;
+        }
+
+        /// <summary>
+        /// Unity's own ball and capsule have some 800 triangles each. Small ones (bulbs, knobs,
+        /// the snow along a sign) look just the same with far fewer.
+        /// </summary>
+        static Mesh Slim(Mesh mesh, Transform at)
+        {
+            bool ball = mesh.name == "Sphere", capsule = mesh.name == "Capsule";
+            if (!ball && !capsule || AssetDatabase.GetAssetPath(mesh) != BuiltIn) return mesh;
+            var size = at.lossyScale;
+            float across = Mathf.Max(Mathf.Abs(size.x), Mathf.Abs(size.z));
+            if (ball) across = Mathf.Max(across, Mathf.Abs(size.y));
+            if (across > 0.4f) return mesh;
+            if (ball) return smallBall ? smallBall : smallBall = Round(12, 8, 0f);
+            return smallCapsule ? smallCapsule : smallCapsule = Round(10, 6, 0.5f);
+        }
+
+        /// <summary>A ball of radius a half; with a stretch, its two halves are drawn that far apart (a capsule).</summary>
+        static Mesh Round(int sides, int stacks, float stretch)
+        {
+            var rows = new List<(float angle, float lift)>();
+            for (int j = 0; j <= stacks; j++)
+            {
+                float angle = j * Mathf.PI / stacks;
+                if (stretch > 0f && j == stacks / 2) { rows.Add((angle, stretch)); rows.Add((angle, -stretch)); }
+                else rows.Add((angle, j < stacks / 2 ? stretch : -stretch));
+            }
+            int across = sides + 1;
+            var vertices = new Vector3[rows.Count * across];
+            var normals = new Vector3[vertices.Length];
+            var uvs = new Vector2[vertices.Length];
+            var triangles = new List<int>();
+            for (int r = 0; r < rows.Count; r++)
+            for (int s = 0; s < across; s++)
+            {
+                float turn = s * Mathf.PI * 2f / sides, wide = Mathf.Sin(rows[r].angle);
+                var normal = new Vector3(wide * Mathf.Cos(turn), Mathf.Cos(rows[r].angle), wide * Mathf.Sin(turn));
+                int i = r * across + s;
+                normals[i] = normal;
+                vertices[i] = normal * 0.5f + Vector3.up * rows[r].lift;
+                uvs[i] = new Vector2(s / (float)sides, 1f - r / (rows.Count - 1f));
+            }
+            for (int r = 0; r + 1 < rows.Count; r++)
+            for (int s = 0; s < sides; s++)
+            {
+                int a = r * across + s, b = a + 1, c = a + across, d = c + 1;
+                if (r > 0) triangles.AddRange(new[] { a, b, d });
+                if (r + 2 < rows.Count) triangles.AddRange(new[] { a, d, c });
+            }
+            var mesh = new Mesh { vertices = vertices, normals = normals, uv = uvs, triangles = triangles.ToArray() };
+            mesh.RecalculateBounds();
+            return mesh;
         }
     }
 }

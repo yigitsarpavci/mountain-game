@@ -25,6 +25,7 @@ namespace Mountain
         Transform[] risers;
         RiderAnimator animator;
         float open, filled, bank;
+        readonly Vector3[] shoulders = new Vector3[2], hands = new Vector3[2], tops = new Vector3[2];
 
         /// <summary>How far the wing has risen: 0 lying on the snow, 1 flying overhead.</summary>
         public float Filled => filled;
@@ -136,8 +137,6 @@ namespace Mountain
             canopy.SetPositionAndRotation(centre, rotation * Quaternion.Euler(flutter, 0f, 0f));
             canopy.localScale = new Vector3(open, Mathf.Lerp(0.12f, 1f, filled) * open, open);
 
-            var shoulders = new Vector3[2];
-            var hands = new Vector3[2];
             for (int s = 0; s < 2; s++)
             {
                 var joint = animator && animator.joints != null && animator.joints.Length > s ? animator.joints[s].position
@@ -147,7 +146,6 @@ namespace Mountain
                 hands[s] = glove ? glove.position : joint;
             }
             // Two thick risers leave the shoulders; the fine lines fan out from their tops.
-            var tops = new Vector3[2];
             for (int s = 0; s < 2; s++)
             {
                 tops[s] = Vector3.Lerp(shoulders[s], canopy.TransformPoint(ClothPoint(s == 0 ? -0.4f : 0.4f, 0.4f, 0f)), 0.2f);

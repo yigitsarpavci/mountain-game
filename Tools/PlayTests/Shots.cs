@@ -274,6 +274,27 @@ public static class Shots
             cam.transform.LookAt(middle + outward * 160f);
             await Wait(0.8f);
         }
+        else if (kind.StartsWith("char-"))
+        {
+            // char-<m|f>-<front|side|back|ski|face>: a close look at the player's figure.
+            var parts = kind.Split('-');
+            var look = m.GetComponent<RiderLook>();
+            look.Wear(parts[1] == "f" ? 1 : 0);
+            m.TravelTo(1);
+            await Wait(0.8f);
+            if (parts[2] == "ski") await Press(new RiderInput { ToggleSkiPressed = true });
+            await Wait(1.2f);
+            cam.enabled = false;
+            var turn = Quaternion.Euler(0f, m.Heading, 0f);
+            var at = m.transform.position;
+            float angle = parts[2] == "side" ? 90f : parts[2] == "back" ? 180f : parts[2] == "ski" ? 40f : 15f;
+            bool face = parts[2] == "face";
+            var offset = turn * (Quaternion.Euler(0f, angle, 0f) * new Vector3(0f, 0f, face ? 0.9f : 2.7f));
+            cam.transform.position = at + offset + Vector3.up * (face ? 1.65f : 1.25f);
+            cam.transform.LookAt(at + Vector3.up * (face ? 1.55f : 0.95f));
+            cam.GetComponent<Camera>().fieldOfView = 45f;
+            await Wait(0.3f);
+        }
         else if (kind == "forest")
         {
             m.TravelTo(2);
