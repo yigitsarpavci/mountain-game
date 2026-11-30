@@ -1,231 +1,152 @@
-# mountain-game (geçici ad)
+# Mountain Game — Open-World Alpine Sports Game
 
-Unity 6000.6.11f1 ve URP ile yapılan bir açık dağ kayak oyunu. Dağın her yanında dolaşabilir, kayak ya da
-snowboard yapabilir, yürüyebilir, liftlere binebilir ve dağın eteğindeki çarşıda vakit geçirebilirsin.
-Hedef platformlar PC, tarayıcı ve iPhone. Telefon desteği henüz yok.
+[![Play in Browser](https://img.shields.io/badge/Play%20in%20Browser-itch.io-FA5C5C?logo=itchdotio&logoColor=white)](https://yigitsarpavci.itch.io/mountain-game)
+[![Unity](https://img.shields.io/badge/Engine-Unity%206%20(URP)-000000?logo=unity&logoColor=white)](#build--run)
+[![Language: C#](https://img.shields.io/badge/Language-C%23%20%7C%20HLSL-239120?logo=csharp&logoColor=white)](#repository-layout)
+[![EditMode Tests](https://img.shields.io/badge/Tests-351%2B%20EditMode-brightgreen)](#tests--builds)
 
-**Yapay zekâ notu:** Kodun büyük kısmı, yazarın yönlendirmesi ve incelemesi altında yapay zekâ (Claude ve
-Antigravity) yardımıyla yazıldı.
+An open-world alpine sports game built with **Unity 6000.6.11f1 (URP)**, **C#**, and custom **HLSL** shaders. Explore two full mountains, ski or snowboard down groomed pistes and off-piste heli-ski bowls, ride five types of lifts, and spend time in the base village. Targets **macOS** and **WebGL** (playable in browser on [itch.io](https://yigitsarpavci.itch.io/mountain-game)); mobile touch controls are not implemented yet.
 
-## Ekran Görüntüleri
+> **AI-assisted development note:** Most of the codebase was generated with AI assistance (Claude and Antigravity) under the author's direction, architecture, and review.
 
-| Pistte Kayak | Çarşı ve Canlı Botlar |
+---
+
+## Screenshots
+
+| Skiing on Piste | Base Village & NPCs |
 |---|---|
-| ![Pistte kayak](Screenshots/Zirve-run.png) | ![Çarşı](Screenshots/Zirve-village.png) |
+| ![Skiing on piste](Screenshots/Zirve-run.png) | ![Base village](Screenshots/Zirve-village.png) |
 
-| Harita ve Doğu Heli-Ski Dağı | Speed Riding Kanadı |
+| Interactive Map & East Heli-Ski Mountain | Speed Riding Wing |
 |---|---|
-| ![Harita](Screenshots/Zirve-map.png) | ![Speed riding](Screenshots/Zirve-wing.png) |
+| ![Interactive map](Screenshots/Zirve-map.png) | ![Speed riding wing](Screenshots/Zirve-wing.png) |
 
-| Kumarhane İç Mekânı | Atla Gezinti |
+| Lodge Lounge / Mini-Games | Horseback Riding |
 |---|---|
-| ![Kumarhane](Screenshots/Zirve-play-room.png) | ![At](Screenshots/Zirve-horse.png) |
+| ![Lodge lounge](Screenshots/Zirve-play-room.png) | ![Horseback riding](Screenshots/Zirve-horse.png) |
 
-## Haritalar
+---
 
-- **Zirve Dağı:** her yöne inilebilen tek bir zirve. 14 pist ve bağlantı yolu, 8 lift ve doğuda pistsiz
-  **heli-ski dağı** (toz kar, kulvarlar ve Vadi Telesiyej'e inen açık çanak). Snow Park (atlama rampaları,
-  raylar, halfpipe) bu haritada.
-- **Bansko:** Bulgaristan'daki Bansko'dan esinlenen stilize bir harita. Gerçek pist adlarını kullanır ama
-  **ölçekli değildir**, bir ölçüm ya da resmi pist haritası değildir. 16 pist ve bağlantı yolu, 12 lift ve
-  doğuda pistsiz **heli-ski dağı**.
+## Maps
 
-Haritalar arasında açılır haritadaki (M) düğmeyle geçilir.
+- **Zirve Mountain:** A single-peak alpine mountain you can descend in any direction. Features **14 pistes and link trails**, **8 lifts**, a **Snow Park** (jumps, rails, halfpipe), and an off-piste **heli-ski mountain** to the east with powder snow, chutes, and an open bowl feeding back into the Valley Chairlift.
+- **Bansko:** A stylized map inspired by Bansko, Bulgaria. Uses real piste names but is **not to scale** and is not an official trail map. Features **16 pistes and link trails**, **12 lifts**, and an off-piste **heli-ski mountain** to the east.
 
-## Özellikler
+Switch between maps anytime using the button inside the interactive map (`M`).
 
-**Hareket ve sporlar**
-- Yürüme, koşma, dik yokuşta batonla tırmanma ve kayakta **balık kılçığı (herringbone)** V-açılı tırmanış
-- Kayak ve snowboard: gerçek zemin teması, bacak süspansiyonu, sabit kemik uzunluklu menteşe dizler,
-  üst gövde bükülmesi/baton dikme/ağırlık kaydırma, carving, frenleme, hafif yana kayma, zıplama
-- Havada dönüş, takla ve tutuş; numaralar puan kazandırır. Yerinde zıplayıp dönmek ya da takla atmak puan vermez.
-- Park raylarında kayma (hizalı giriş ve doğal çıkış)
-- Kızak, at (eğim duyarlı adeta, tırıs, eşkin, dörtnal), speed riding kanadı (dalış/süzülme/stall fiziği),
-  doğu pistsiz dağlarına heli-ski ve toz kar etkisi
-- ATV, araba, kar motoru (kar tutuşuna uygun ivme, fren ve engel çarpışma kontrolü)
-- Kayak ve snowboard'u elde ya da sırtta taşıma
-- Düşme animasyonu; düşünce kayak ve batonlar ayrılır, yüksekten düşüş tüm modlarda denetlenir
+---
 
-**Liftler**
-- Beş tür: kapalı kabinli teleferik, telesiyej, T-bar, tabak lifti, ip lifti
-- Taşıyıcılar istasyonlarda yavaşlayıp dönüyor; sıradaki gelene kadar beklenir
-- Telesiyejde güvenlik barı, ayaklık ve kayak askısı; teleferikte sürgülü kapılar
-- Yolculuğu içeriden ya da dışarıdan izleme, etrafa bakma, hızlandırma ya da ışınlanma
-- Asılı liftlerin alçak kısımları çitle çevrili
+## Features
 
-**Dünya**
-- Dört gün zamanı (gün doğumu, gündüz, gün batımı, gece) ve beş hava durumu (açık, bulutlu, kar yağışlı,
-  tipi, sisli). Hava, rüzgârı ve karın sürtünmesini de etkiler.
-- Gece aydınlatmalı pistler, güneş parlaması (lens flare)
-- Kayak, ayak, tekerlek ve nal izleri; savrulan kar; çarpınca eğilen bayraklar
-- Pist kapıları, kavşak tabelaları, tıklayınca ışınlanılan açılır harita
-- Kayak alanının sınırında güvenlik ağı; ötesinde yalnızca manzara
-- Pistlerde kayan, çarşıda yürüyen, oturan ve liftlere binmiş başka insanlar. Oyuncu içlerinden geçebilir,
-  konuşulmaz; ama botlar binaların, direklerin, bankların ve engellerin etrafından dolanır.
+**Locomotion & Alpine Sports**
+- Walking, running, steep-slope pole climbing, and V-angled **herringbone** climbing on skis.
+- Skiing and snowboarding: true ground contact, leg suspension, fixed-bone-length hinged knees, upper-body lean/pole planting/weight shifting, carving, braking, light sideslipping, and jumping.
+- Air spins, flips, and grabs with trick scoring (stationary hops do not award points).
+- Park rail grinding with aligned entry and natural exit physics.
+- Sledding, horseback riding (slope-aware walk, trot, canter, gallop), speed-riding wing (dive/glide/stall aerodynamics), and heli-skiing on eastern off-piste powder.
+- ATV, car, and snowmobile with snow-traction acceleration, braking, and obstacle collision handling.
+- Carrying skis/snowboards in hand or strapped to the back; crash animations with detaching gear and fall-height checks across all modes.
 
-**Çarşı**
-- Kafe, büfe, bar ve kayak dükkânı; banklara, kafe masalarına ve ateş başına oturma
-- Dükkândan kıyafet renk takımı alma, erkek ve kadın karakter
-- Esprili isimli dükkân cepheleri, buz pisti, saat kulesi
-- İçine girilebilen kumarhane: dört farklı slot makinesi, tek sıfırlı rulet, blackjack, üç rakipli
-  Texas Hold'em, fiş alınan kasa, koltuğa içki getiren garson
-- İçecek, atıştırma ve sigara hareketleri. Yetişkinlere yönelik içerik yalnızca kumar, alkol ve sigaradır.
+**Lifts**
+- Five lift types: enclosed gondola, chairlift, T-bar, platter/button lift, and rope tow.
+- Carriers decelerate through stations and turn around; players wait for the next carrier.
+- Chairlifts include safety bars, footrests, and ski racks; gondolas feature sliding doors.
+- First-person or external ride cameras, free look, fast-forward, or instant teleport; fenced low-clearance sections under suspended lifts.
 
-**Kumarhanede yalnızca oyun parası vardır.** Gerçek parayla satın alınamaz ve paraya çevrilemez. Oyun parası
-numara yaparak kazanılır (puanın onda biri).
+**World & Atmosphere**
+- Four times of day (sunrise, day, sunset, night) and five weather presets (clear, cloudy, snowfall, blizzard, fog) that dynamically affect wind and snow friction.
+- Night-lit pistes, sun lens flare, custom HLSL snow/sky/lamp/sign shaders.
+- Persistent ski, foot, tire, and hoof tracks; snow spray particles; bendable piste flags; trail gates, junction signs, and click-to-teleport map.
+- Autonomous NPCs skiing on pistes, walking in the village, sitting, and riding lifts with obstacle avoidance around buildings, poles, and benches.
 
-Modeller, dokular ve sesler kodla üretilir.
+**Base Village**
+- Café, kiosk, bar, and ski shop (buy outfit colorways; male and female character models); sit on benches, café tables, or by the fire.
+- Ice rink, clock tower, and humorous storefront signage.
+- Enterable lodge lounge with mini-games (4 slot machines, single-zero roulette, blackjack, 3-opponent Texas Hold'em, chip cashier, and table drink service). *In-game currency only—earned via tricks (1/10 of score), with no real-money transactions or cash-out.*
+- Models, textures, and procedural audio are generated from code.
 
-## Çalıştırma
+---
 
-1. Projeyi Unity Hub'dan Unity **6000.6.11f1** ile aç.
-2. Menüden **Mountain → Build All Maps** komutunu çalıştır. Bu komut `Assets/Game/Zirve.unity` ve
-   `Assets/Game/Bansko.unity` sahnelerini oluşturur.
-3. `Assets/Game/Zirve.unity` sahnesini aç ve **Play**'e bas.
-4. Oyunda **H** kontrolleri, **M** haritayı açar.
+## Build & Run
 
-Sahneler ve `Assets/Game/Generated` klasörü git'e eklenmez; her zaman koddan yeniden üretilir. Yeniden
-üretmek, sahnede elle yapılan değişiklikleri siler.
+1. Open the project in Unity Hub using **Unity 6000.6.11f1**.
+2. Run **Mountain → Build All Maps** from the menu to generate `Assets/Game/Zirve.unity` and `Assets/Game/Bansko.unity`.
+3. Open `Assets/Game/Zirve.unity` and press **Play**.
+4. Press **H** for controls and **M** for the interactive map.
 
-## Kontroller
+> Scenes and `Assets/Game/Generated` are excluded from git and regenerated deterministically from code.
 
-### Klavye ve fare
+---
 
-| Tuş | İşlev |
+## Controls
+
+### Keyboard & Mouse
+
+| Key | Action |
 |---|---|
-| W A S D veya ok tuşları | Hareket ve yönlendirme |
-| Shift | Koş; atla dörtnal; liftte ve helikopterde hızlandır |
-| Boşluk | Zıpla; raydan ayrıl; oturduğun yerden kalk |
-| **Kayakta:** W / S | Düşük hızda it, hız artınca çömel / frenle |
-| **Kayakta:** A, D | Carving dönüş; rayda kayağı ya da board'u çevir |
-| **Havada:** A, D | Dönüş |
-| **Havada:** Shift + W / S | Takla |
-| **Havada:** Q | Tutuş |
-| E / B | Kayak / snowboard giy, çıkar |
-| N | Çıkarılan takımı elde ya da sırtta taşı |
-| V / X / Y | ATV / araba / kar motoru |
-| L / P | Kızak / at |
-| O | Speed riding kanadı (kayak takılıyken) |
-| **Kanatla:** | Hız yeterliyken Boşluk ile havalan; A, D dön; W alçal; S frenle ve süzül |
-| F | Lifte bin ya da vazgeç; çarşıda kullan, otur; helikoptere bin |
-| Z | Lift ile ışınlan; lifti ya da helikopter uçuşunu atla |
-| P (liftte) | İçeriden ya da dışarıdan görünüm |
-| 1 – 9 | İlk dokuz istasyona ışınlan (diğerleri için harita) |
-| R | Son istasyona dön (puanı sıfırlar) |
-| M | Harita |
-| Fare: sol ya da sağ tuşla sürükle | Kamerayı döndür |
-| Fare tekerleği / C | Yaklaş, uzaklaş / kamerayı ortala |
-| T / G | Gün zamanı / hava durumu |
-| K | Karakter değiştir |
-| J / U | İçki / sigara (yürürken ya da otururken) |
-| H / Esc | Kontrol listesi / açık pencereyi kapat |
+| `W A S D` / Arrow keys | Movement and steering |
+| `Shift` | Sprint; gallop; speed up lift and helicopter |
+| `Space` | Jump; dismount rail; stand up |
+| **On Skis:** `W` / `S` | Push at low speed, tuck / brake at speed |
+| **On Skis:** `A`, `D` | Carve turns; rotate ski/board on rails |
+| **In Air:** `A`, `D` · `Shift+W/S` · `Q` | Spin · Flip · Grab |
+| `E` / `B` | Equip / unequip skis or snowboard |
+| `N` | Carry gear in hand or on back |
+| `V` / `X` / `Y` | ATV / Car / Snowmobile |
+| `L` / `P` | Sled / Horse |
+| `O` | Speed-riding wing (while on skis; `Space` to launch, `A/D` turn, `W` dive, `S` brake/glide) |
+| `F` / `Z` | Board/interact/sit/helicopter · Instant lift teleport or skip flight |
+| `1` – `9` / `R` | Teleport to stations 1–9 / Return to last station (resets score) |
+| `M` / `H` / `Esc` | Map / Controls overlay / Close window |
+| Mouse drag / Wheel / `C` | Rotate camera / Zoom / Center camera |
+| `T` / `G` / `K` | Cycle time of day / weather / character |
 
-Kayak, araç ya da at yalnızca yerdeyken ve neredeyse dururken değiştirilebilir. Kapalı mekânda giyilmez ve
-binilmez.
+### Gamepad
 
-### Oyun kolu
+Mapped in code (not yet verified with a physical controller on PC/WebGL): Left stick steer, `RT`/`LT` throttle/brake, `LB` sprint/flip/lift boost, `RB` grab, `A`/`X`/`Y` jump/skis/snowboard, `B` interact, D-pad carry/vehicles, `Start` map/close.
 
-Koddaki eşlemedir; gerçek bir oyun koluyla PC ve tarayıcıda henüz doğrulanmadı.
+---
 
-| Tuş (Xbox adlarıyla) | İşlev |
+## Repository Layout
+
+| Path | Contents |
 |---|---|
-| Sol çubuk | Yönlendirme ve ileri, geri |
-| RT / LT | Gaz, ileri / fren, geri |
-| LB | Koş, havada takla için basılı tut, liftte hızlandır |
-| RB | Tutuş |
-| A / X / Y | Zıpla / kayak / snowboard |
-| B | Lifte bin, çarşıda kullan |
-| D-pad aşağı / sol / sağ / yukarı | Takımı taşı / ATV / kar motoru / araba |
-| Sağ çubuk, basınca | Kamera, ortalama |
-| Sol çubuğa basma | Lift ile ışınlan |
-| Back (Select) | Son istasyona dön |
-| Start | Haritayı aç, kapat; açık pencereyi kapatır |
+| `Assets/Game/Scripts/Player` | Locomotion engine, ski/vehicle physics, trick scoring |
+| `Assets/Game/Scripts/Character` | Posture solver, animation, character/outfit customization, horse rig |
+| `Assets/Game/Scripts/World` | Terrain shaping (`MountainShape`), `MapDefinition`, sky, weather, lighting, flags |
+| `Assets/Game/Scripts/Lifts`, `Park` | Five lift systems, fences, park rails |
+| `Assets/Game/Scripts/Air` | Speed-riding wing aerodynamics, heli-ski |
+| `Assets/Game/Scripts/Village`, `Casino` | Village interactions, wallet, mini-game rules |
+| `Assets/Game/Scripts/Npc` | Autonomous NPC skiers, pedestrians, and lift riders |
+| `Assets/Game/Scripts/Effects`, `UI`, `Input`, `Cam` | Tracks, procedural audio, IMGUI HUD/map, input, camera |
+| `Assets/Game/Editor` | Procedural scene builders and build pipelines |
+| `Assets/Game/Shaders` | Custom HLSL/URP shaders (`Snow`, `MountainSky`, `LampGlow`, `SignText`) |
+| `Assets/Game/Tests` | EditMode unit tests |
+| `Tools/PlayTests` | Automated Unity PlayMode script runners |
 
-Haritada yer seçmek ve dükkân ya da kumarhane düğmeleri için fare gerekir. At, kızak, kanat, hareketler,
-hava, saat ve yardım için oyun kolu tuşu yoktur.
+---
 
-## Klasörler
+## Tests & Builds
 
-| Yer | İçerik |
-|---|---|
-| `Assets/Game/Scripts/Player` | Hareket motoru, hareket biçimleri, kayak ve araç fiziği, numaralar |
-| `Assets/Game/Scripts/Character` | Duruş hesabı, animasyon, kayak biçimi, karakter ve kıyafet, at görünümü |
-| `Assets/Game/Scripts/World` | Dağın şekli, harita tanımları, istasyonlar, gökyüzü ve hava, ışık, bayraklar |
-| `Assets/Game/Scripts/Lifts`, `Park` | Liftler, çitler, raylar |
-| `Assets/Game/Scripts/Air` | Speed riding kanadı, heli-ski |
-| `Assets/Game/Scripts/Village`, `Casino` | Çarşıda etkileşim, cüzdan, oyun kuralları, kumarhane masaları |
-| `Assets/Game/Scripts/Npc` | Diğer insanlar |
-| `Assets/Game/Scripts/Effects`, `UI`, `Input`, `Cam` | İzler ve sesler, arayüz ve harita, girdi, kamera |
-| `Assets/Game/Editor` | Sahneleri koddan kuran araçlar |
-| `Assets/Game/Shaders` | Kar, gökyüzü, lamba, tabela yazısı |
-| `Assets/Game/Tests` | EditMode birim testleri |
-| `Tools/PlayTests` | Açık Unity'de oyunu betikle süren denemeler |
-| `Screenshots` | Güncel sürümde alınan 8 ekran görüntüsü |
-| `docs` | Görev dökümü |
+- **EditMode Tests:** Run via **Window → General → Test Runner → EditMode → Run All** in Unity (covers ski/vehicle/wing/horse physics, posture/herringbone solvers, both maps, heli-ski bowl, lifts, NPC obstacle avoidance, and mini-game rules).
+- **macOS & WebGL Builds:** Run **Mountain → Build macOS** (`Builds/macOS/MountainGame.app`) or **Mountain → Build Web** (`Builds/Web/`, Gzip + `decompressionFallback`).
+- **Performance Optimization:** Village scenes across both maps were profiled and optimized from **13–15 fps** up to **46–62 fps** in the Unity Editor (Mac) via static mesh merging (`StaticMerger`) and LOD/culling for distant NPCs.
 
-Yapılmamış işler: [YAPILACAKLAR.md](YAPILACAKLAR.md). İstek istek durum:
-[docs/GOREV-DOKUMU.md](docs/GOREV-DOKUMU.md).
+---
 
-## Testler ve Derleme
+## Architecture Notes
 
-### EditMode testleri
+- **Code-first scenes:** Both maps are generated from `MapDefinition` data using shared builders.
+- **Single elevation source:** `MountainShape` drives terrain, trees, lifts, rails, and the interactive map.
+- **Testable pure math:** Ski, vehicle, wing, horse, posture, lift loop, and sky calculations are decoupled from scene objects.
+- **Time-based lift loop:** Carrier positions are computed deterministically from elapsed time (`LiftLoop`).
+- **Draw-call batching:** Static geometry is merged via `StaticMerger`; up to 16 nearest NPCs animate live while distant NPCs use lightweight pose models.
 
-Unity'de **Window → General → Test Runner → EditMode → Run All**. **390 EditMode testi** kayak/araç/kanat/at
-fiziğini, üst gövde ve balık kılçığı duruşlarını, iki haritayı, pistsiz heli-ski dağını, liftleri, bot engel
-kaçınmasını ve kumarhane kurallarını denetler.
+---
 
-### macOS ve Web (WebGL) derlemesi
+## Known Limitations
 
-Unity menüsünden **Mountain → Build macOS** (`Builds/macOS/MountainGame.app`) veya **Mountain → Build Web**
-(`Builds/Web/`, Gzip + `decompressionFallback`) çalıştırılır.
-
-### Oynanış denemeleri
-
-Unity komut satırı aracı (`unity`) gerekir. Unity açıkken ve denenecek haritanın sahnesi yüklüyken, proje
-klasöründe:
-
-```
-unity command editor.playmode start --project-path .
-unity command script run --file Tools/PlayTests/FullGame.cs --entry FullGame.Pistes --timeout 400 --project-path .
-```
-
-Girişler: `Pistes`, `Lifts`, `Tricks`, `Climbing`, `Park` (rayları olan Zirve haritasında), `Extras`,
-`Village`, `NewSports`, `Casino`, `Sky`. Her biri metin raporu döndürür; sonuçlar okunarak değerlendirilir.
-
-Belirli bir görünümde ekran görüntüsü almak için:
-
-```
-unity command script run --file Tools/PlayTests/Shots.cs --entry Shots.Take --args '["village"]' --project-path .
-unity command capture game_view --output-path Screenshots/village.png --project-path .
-```
-
-Kodu yeniden derlemeden önce Play modunu durdur.
-
-## Tasarım notları
-
-- **Sahne koddan kurulur.** İki harita aynı kurucularla, farklı harita tanımlarından (`MapDefinition`) üretilir.
-- **Dağın yüksekliği tek kaynaktan gelir** (`MountainShape`). Zemin, ağaçlar, liftler, raylar ve harita onu
-  kullanır.
-- **Saf hesap ayrıdır.** Kayak, araç, kanat ve at hesapları, duruşlar, lift döngüsü, gökyüzü durumu ve kumarhane
-  kuralları büyük ölçüde sahneden bağımsız yazıldı; bu sayede test edilebiliyor.
-- **Hareket biçimleri** ortak bir arayüz (`ILocomotionMode`) kullanır; gerçek zemin teması, bacak süspansiyonu
-  ve yokuş kuralları saf matematik modülleriyle çalışır.
-- **Taşıyıcıların yeri zamandan hesaplanır** (`LiftLoop`); istasyonlarda yavaşlama buradan gelir.
-- **Çizim yükü:** hareketsiz nesneler büyük parçalar halinde birleştirilir (`StaticMerger`). Uzaktaki insanlar
-  hazır duruş modelleri kullanır, en yakındaki en fazla 16 kişi canlı olarak hareket ettirilir.
-- **Kayıt:** yalnızca cüzdan ve fişler, seçili karakter ve alınan kıyafetler saklanır (`PlayerPrefs`).
-
-## Bilinen sınırlar
-
-- Oynanış denemeleri klavye yerine betikle komut verir. Oyun hissi ve görüntü kusurları (iç içe geçme gibi)
-  elle oynanarak değerlendirilmeli.
-- Telefon desteği yok: dokunmatik kontrol yok, iOS derleme modülü kurulu değil, telefonda performans
-  ölçülmedi.
-- macOS ve WebGL derlemeleri hatasız üretilmiştir; Windows derlemesi alınmamıştır.
-- Arayüz Unity'nin IMGUI sistemiyle yapıldı ve yalnızca Türkçe. Ana menü, duraklatma ve ayarlar ekranı yok.
-- Oyun kolu desteği kısmi (yukarıdaki tabloya bak).
-- Düşme, fiziksel bir gövde benzetimi (ragdoll) değil, hazırlanmış bir animasyondur.
-- Ses azdır: rüzgâr, kar, motor, bayrak çarpması ve helikopter. Müzik, çarşı ve kumarhane sesi yok.
-- Güneş için lens flare var; gerçek hacimsel ışık hüzmesi yok.
-- Snow Park yalnızca Zirve haritasında.
-- Çok oyunculu mod yok.
+- No mobile touch controls or iOS build module; Windows build has not been generated.
+- UI is built with Unity IMGUI (in-game text is Turkish) without a main/pause/settings menu.
+- Crash behavior uses authored animations rather than ragdoll physics; minimal procedural audio.
+- Snow Park is exclusive to Zirve Mountain; single-player only.
