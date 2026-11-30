@@ -120,6 +120,9 @@ namespace Mountain.EditorTools
                     var mesh = new Mesh { name = $"{name}{(isFar ? " far" : "")} {pair.Key.Item2} {pair.Key.Item3}", indexFormat = IndexFormat.UInt32 };
                     mesh.CombineMeshes(pair.Value.ToArray(), true, true);
                     mesh.RecalculateBounds();
+                    // Woods are most of what a download weighs. Their corners are packed to about
+                    // a centimetre, which no one can see on a branch.
+                    if (farMesh != null) MeshUtility.SetMeshCompression(mesh, ModelImporterMeshCompression.Medium);
                     if (first) AssetDatabase.CreateAsset(mesh, path);
                     else AssetDatabase.AddObjectToAsset(mesh, path);
                     first = false;
