@@ -84,6 +84,9 @@ namespace Mountain
         public float SlipSpeed { get; set; }        // sideways sliding, m/s
         public bool Braking { get; set; }
         public bool Pushing { get; set; }
+        PushStroker stroker;
+        /// <summary>The push stroke under way on snow: its phase drives both the thrust and the drawing.</summary>
+        public ref PushStroker Stroker => ref stroker;
         public bool Herringbone { get; set; }
         public float FlipRate { get; set; }         // deg/s in the air (+ forward, - back)
         public float BrakeAmount { get; set; }      // 0..1, how far into a stop
@@ -691,6 +694,7 @@ namespace Mountain
             Edge = YawRate = Tuck = SlipSpeed = Throttle = BrakeAmount = 0f;
             Climbing = false;
             WingOpen = false;
+            stroker.Reset();
             Braking = Pushing = Herringbone = Grabbing = false;
             FlipRate = lastFlipRate = 0f;
             jolt = default;

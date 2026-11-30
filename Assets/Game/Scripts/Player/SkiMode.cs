@@ -20,7 +20,12 @@ namespace Mountain
         public void Tick(RiderMotor motor, RiderInput input, float dt)
         {
             if (motor.Grounded) TickSnow(motor, input, dt);
-            else TickAir(motor, input, dt);
+            else
+            {
+                // Leaving the snow cuts a push short; its look then fades rather than snaps.
+                motor.Stroker.Step(false, false, false, false, 0f, s.pushMaxSpeed, 0f, false, dt);
+                TickAir(motor, input, dt);
+            }
         }
 
         void TickSnow(RiderMotor motor, RiderInput input, float dt)
@@ -35,11 +40,15 @@ namespace Mountain
             // What W can do depends on the slope the skis point up.
             float rise = Uphill.Angle(motor.ForwardOn(normal));
             float power = Uphill.SkatePower(rise);
-            float climbPace = Kind == MoveKind.Ski ? Uphill.HerringboneSpeed(rise) : 0f;
-            bool herringbone = input.Throttle > 0f && climbPace > 0f && speed < climbPace + 0.7f;
-            motor.Herringbone = herringbone;
+            // Every push is a whole stroke: once begun it runs to its end, and near the
+            // fastest a push can take you they come further apart rather than getting shorter.
+            motor.Stroker.Step(input.Throttle > 0f, true, motor.Braking, false,
+                               Vector3.Dot(alongGround, motor.ForwardOn(normal)), s.pushMaxSpeed, rise, Kind == MoveKind.Ski, dt);
+            bool herringbone = motor.Stroker.HerringboneDrive;
+            float climbPace = herringbone ? Uphill.HerringboneSpeed(Mathf.Clamp(rise, Uphill.HerringboneFrom, Uphill.HerringboneLimit)) : 0f;
+            motor.Herringbone = motor.Stroker.Herringbone;
             motor.FlipRate = 0f;
-            motor.Pushing = input.Throttle > 0f && !herringbone && power > 0f && speed < s.pushMaxSpeed * Mathf.Lerp(0.35f, 1f, power);
+            motor.Pushing = motor.Stroker.Active;
             // The skis take a moment to come round and bite, and to release again. Which way
             // they swing follows the steering, or else the turn already being made.
             if (motor.BrakeAmount < 0.15f)
@@ -49,7 +58,7 @@ namespace Mountain
             }
             motor.BrakeAmount = Mathf.MoveTowards(motor.BrakeAmount, motor.Braking ? 1f : 0f,
                                                   (motor.Braking ? 2.8f : 4.5f) * dt);
-            bool wantsTuck = input.Throttle > 0f && !motor.Pushing && !herringbone && rise < Uphill.HerringboneFrom;
+            bool wantsTuck = motor.Stroker.Tucking;
             motor.Tuck = Mathf.MoveTowards(motor.Tuck, wantsTuck ? 1f : 0f, s.tuckRate * dt);
 
             motor.Edge = SkiPhysics.UpdateEdge(motor.Edge, input.Steer, s.edgeEngageRate, s.edgeReleaseRate, dt);
@@ -74,7 +83,8 @@ namespace Mountain
                                                  Mathf.Lerp(s.dragUpright, s.dragTuck, motor.Tuck),
                                                  SkiPhysics.BrakeDeceleration(s, motor.BrakeAmount, speed), dt);
 
-            if (motor.Pushing) local.y += s.pushAccel * power * dt;
+            // The shove comes while the stroke is seen to drive, not all the time it lasts.
+            if (!motor.Stroker.Herringbone) local.y += s.pushAccel * power * motor.Stroker.Thrust * dt;
 
             if (herringbone)
             {
@@ -83,7 +93,6 @@ namespace Mountain
                 local.y = Mathf.MoveTowards(local.y, climbPace, 4f * dt);
                 local.x = Mathf.MoveTowards(local.x, 0f, 12f * dt);
                 body.AddForce(-Vector3.ProjectOnPlane(Physics.gravity, normal), ForceMode.Acceleration);
-                motor.Pushing = true;       // arms and poles work all the way up
             }
 
             body.linearVelocity = right * local.x + forward * local.y + Vector3.Project(velocity, normal);

@@ -25,7 +25,7 @@ namespace Mountain
         [System.NonSerialized] public bool puppetCarryOnBack;
         [System.NonSerialized] public Emote puppetProp;
 
-        const float PushCyclesPerSecond = 0.95f, StepRadiansPerMetre = 3.1f, LegCentre = 0.9f;
+        const float StepRadiansPerMetre = 3.1f, LegCentre = 0.9f;
 
         /// <summary>Raised when a walking foot lands (the boot that touched down).</summary>
         public event System.Action<Transform> FootPlanted;
@@ -78,7 +78,6 @@ namespace Mountain
             bool onFoot = motor.Kind == MoveKind.Walk && !crashed && !motor.Sitting
                           && ((grounded && !motor.Carried) || (motor.Boarding && !motor.Seated));
             float walking = onFoot ? Mathf.InverseLerp(0.2f, 2f, speed) : 0f;
-            bool pushing = sliding && grounded && motor.Pushing;
 
             pose.Skiing = skiing;
             pose.Board = motor.Kind == MoveKind.Snowboard;
@@ -121,7 +120,10 @@ namespace Mountain
             float climb = motor.Kind == MoveKind.Walk && motor.Climbing && !crashed ? 1f : 0f;
             pose.Climb = Blend(pose.Climb, climb, 6f);
             if (pose.Climb < 0.01f && climb == 0f) pose.Climb = 0f;
-            pose.Push = Blend(pose.Push, pushing ? 1f : 0f, 9f);
+            // The stroke itself says how far into the push the body is; drawn between physics steps.
+            float between = Mathf.Clamp01((Time.time - Time.fixedTime) / Mathf.Max(1e-4f, Time.fixedDeltaTime));
+            bool stroking = sliding && grounded && (motor.Stroker.Active || motor.Stroker.Weight > 0f);
+            pose.Push = stroking ? motor.Stroker.WeightAt(between) : Blend(pose.Push, 0f, 9f);
             pose.Herringbone = Blend(pose.Herringbone, skiing && grounded && motor.Herringbone ? 1f : 0f, 10f);
             // What the legs feel: the push of the ground, worked out from how the body is
             // being accelerated. Flying, there is none; in a hollow or on landing, plenty.
@@ -200,7 +202,7 @@ namespace Mountain
                 if (walking > 0.3f && before > 0f && after <= 0f) planted = -1;
                 else if (walking > 0.3f && before <= 0f && after > 0f) planted = 1;
             }
-            if (pushing) pose.PushPhase = Mathf.Repeat(pose.PushPhase + PushCyclesPerSecond * dt, 1f);
+            if (stroking) pose.PushPhase = Mathf.Repeat(motor.Stroker.PhaseAt(between), 1f);
             else if (pose.Push < 0.05f) pose.PushPhase = 0f;
 
             float wantedLean = sliding && grounded
