@@ -36,7 +36,6 @@ namespace Mountain
         BodyDynamics dynamics;
         float retract;
         float idleClock;
-        PolePlanter planter;
         float airTime;
         Vector3 lastVelocity;
         bool wasGrounded = true;
@@ -251,9 +250,9 @@ namespace Mountain
             }
             pose.Land = Blend(pose.Land, landTarget, 10f);
 
-            planter.Step(motor.Edge, skiing && grounded && !motor.Grinding && !motor.Pushing && !motor.Braking && speed > 4f, dt);
-            pose.Plant = planter.Plant;
-            pose.PlantSide = planter.Side;
+            // No pole is stabbed into the snow in turns: from the camera behind it read as the
+            // pole diving in and out. The poles ride quietly with the hands.
+            pose.Plant = 0f;
 
             idleClock = Mathf.Repeat(idleClock + dt, RiderPoser.IdleWrap);
             pose.Idle = idleClock;
@@ -541,19 +540,25 @@ namespace Mountain
             if (!poles) return;
             if (skiing && snow && !p.Free)
             {
-                p.PoleTipL = OnSnow(p.HandL, p.PoleTipL, snow);
-                p.PoleTipR = OnSnow(p.HandR, p.PoleTipR, snow);
+                p.PoleTipL = OnSnow(p.HandL, p.PoleTipL, snow, ref raisedL);
+                p.PoleTipR = OnSnow(p.HandR, p.PoleTipR, snow, ref raisedR);
             }
             Bone(poleL, p.HandL, p.PoleTipL, 0.025f);
             Bone(poleR, p.HandR, p.PoleTipR, 0.025f);
         }
 
-        /// <summary>A pole's tip rests on the snow where it really is: a bump beside the skis lifts it.</summary>
-        Vector3 OnSnow(Vector3 hand, Vector3 tip, Collider snow)
+        /// <summary>
+        /// A pole's tip rests on the snow where it really is: a bump beside the skis lifts it.
+        /// The lift comes quickly and goes slowly, so tips do not jitter over rough snow.
+        /// </summary>
+        Vector3 OnSnow(Vector3 hand, Vector3 tip, Collider snow, ref float raised)
         {
             float floor = SkiShape.GroundHeight(body, tip, snow) + RiderPoser.SnowLine;
-            return tip.y < floor ? RiderPoser.KeepPole(hand, tip, floor) : tip;
+            float wanted = Mathf.Max(0f, floor - tip.y);
+            raised = Mathf.Lerp(raised, wanted, 1f - Mathf.Exp(-(wanted > raised ? 25f : 7f) * Time.deltaTime));
+            return raised > 0.002f ? RiderPoser.KeepPole(hand, tip, tip.y + raised) : tip;
         }
+        float raisedL, raisedR;
 
         /// <summary>Sets a joint's cap at the bend, facing the way the joint points.</summary>
         static void Joint(Transform cap, Vector3 root, Vector3 joint, Vector3 end, Vector3 hint)

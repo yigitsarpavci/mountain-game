@@ -66,6 +66,56 @@ namespace Mountain
         public static float TurnRate(float speed) => Mathf.Lerp(82f, 24f, Mathf.InverseLerp(1f, GallopSpeed, Mathf.Abs(speed)));
     }
 
+    /// <summary>
+    /// The passage from one gait to the next. A horse does not change its legs' order in an
+    /// instant, nor dither at the edge of a speed: it must be clearly past that speed, it goes
+    /// one gait at a time, and each change is eased over a stride or so.
+    /// </summary>
+    public struct GaitBlend
+    {
+        public const float Duration = 0.55f, Margin = 0.22f;
+        bool going;
+        public Gait From { get; private set; }
+        public Gait To { get; private set; }
+        float t;
+        /// <summary>How far over to the new gait, eased, 0..1.</summary>
+        public float Weight => going ? Mathf.SmoothStep(0f, 1f, t) : 1f;
+
+        // The speeds that part the gaits, as in GaitAt.
+        static float Edge(int below) => below == 0 ? 0.15f : below == 1 ? 2.7f : below == 2 ? 5.4f : 8.4f;
+
+        /// <summary>The gait a horse in <paramref name="now"/> would move to next, if any.</summary>
+        public static Gait Next(Gait now, float speed)
+        {
+            int g = (int)now;
+            float s = Mathf.Abs(speed);
+            if (g < (int)Gait.Gallop && s > Edge(g) + (g == 0 ? 0.08f : Margin)) return (Gait)(g + 1);
+            if (g > 0 && s < Edge(g - 1) - (g == 1 ? 0.05f : Margin)) return (Gait)(g - 1);
+            return now;
+        }
+
+        public void Step(float speed, float dt)
+        {
+            if (going)
+            {
+                t += dt / Duration;
+                if (t < 1f) return;                 // one change is finished before the next
+                going = false;
+                From = To;
+            }
+            var next = Next(To, speed);
+            if (next == To) return;
+            From = To;
+            To = next;
+            t = 0f;
+            going = true;
+        }
+
+        /// <summary>A share of a stride part of the way from one to another, the short way round.</summary>
+        public static float Around(float from, float to, float weight) =>
+            Mathf.Repeat(from + Mathf.DeltaAngle(from * 360f, to * 360f) / 360f * weight, 1f);
+    }
+
     public class HorseMode : ILocomotionMode
     {
         const float JumpSpeed = 4.6f;

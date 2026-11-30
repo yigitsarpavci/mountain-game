@@ -20,6 +20,7 @@ namespace Mountain
         const float ForeUpper = 0.52f, ForeLower = 0.56f, HindUpper = 0.56f, HindLower = 0.57f;
 
         float phase, blendBounce, pitch;
+        GaitBlend gaits;
         float stood, landing, fallSpeed;
         bool wasAirborne, snorting;
         int seed;
@@ -95,10 +96,14 @@ namespace Mountain
             if (!motor || !motor.Body) return;
             var v = motor.Body.linearVelocity;
             float speed = new Vector2(v.x, v.z).magnitude;
-            var gait = HorseMotion.GaitAt(speed);
+            gaits.Step(speed, Time.deltaTime);
             bool airborne = !motor.Grounded;
-            var stepping = gait == Gait.Halt ? Gait.Walk : gait;
-            float stride = StrideLength(stepping);
+            // Standing is drawn as a walk that has stopped. Everything that differs between two
+            // gaits is mixed while the one passes into the other.
+            Gait was = gaits.From == Gait.Halt ? Gait.Walk : gaits.From, now = gaits.To == Gait.Halt ? Gait.Walk : gaits.To;
+            float over = gaits.Weight;
+            float Mixed(float a, float b) => Mathf.Lerp(a, b, over);
+            float stride = Mixed(StrideLength(was), StrideLength(now));
             float turning = Mathf.InverseLerp(12f, 60f, Mathf.Abs(motor.YawRate));
             // Turning on the spot still takes steps.
             float pace = Mathf.Max(speed, turning * 0.9f);
@@ -107,12 +112,10 @@ namespace Mountain
             phase = Mathf.Repeat(phase + pace / (stride * even) * Time.deltaTime, 1f);
             float moving = Mathf.Clamp01(pace / 0.8f);
 
-            float duty = Duty(stepping);
-            float lift = stepping == Gait.Walk ? 0.1f : stepping == Gait.Trot ? 0.2f : stepping == Gait.Canter ? 0.26f : 0.32f;
-            // The back rises and falls twice a stride walking and trotting, once cantering or galloping.
-            float beats = stepping is Gait.Walk or Gait.Trot ? 2f : 1f;
-            float depth = stepping == Gait.Walk ? 0.02f : stepping == Gait.Trot ? 0.065f : stepping == Gait.Canter ? 0.09f : 0.11f;
-            float wave = Mathf.Sin(phase * Mathf.PI * 2f * beats);
+            float duty = Mixed(Duty(was), Duty(now));
+            float lift = Mixed(Lift(was), Lift(now));
+            float depth = Mixed(Depth(was), Depth(now));
+            float wave = Mixed(Wave(was, phase), Wave(now, phase));
             blendBounce = Mathf.Lerp(blendBounce, depth * moving, 1f - Mathf.Exp(-6f * Time.deltaTime));
             float bounce = wave * blendBounce;
             // Coming down from a leap, the back gives and comes up again.
@@ -134,7 +137,7 @@ namespace Mountain
             float blow = fidget == Fidget.Snort ? busy * Mathf.Sin(since * 11f) * Mathf.Exp(-since) : 0f;
             // Rocking along its length at the canter and gallop; nose up leaping, down landing.
             float wantedPitch = airborne ? Mathf.Clamp(-v.y * 3.2f, -18f, 14f)
-                : stepping >= Gait.Canter ? Mathf.Cos(phase * Mathf.PI * 2f) * (stepping == Gait.Gallop ? 5.5f : 4f) * moving : 0f;
+                : Mathf.Cos(phase * Mathf.PI * 2f) * Mixed(Rock(was), Rock(now)) * moving;
             pitch = Mathf.Lerp(pitch, wantedPitch, 1f - Mathf.Exp(-12f * Time.deltaTime));
             var tilt = Quaternion.Euler(pitch, 0f, 0f);
             var pivot = new Vector3(0f, 1.2f, 0f);
@@ -152,7 +155,8 @@ namespace Mountain
 
             // The head nods with the walk and stretches out at the gallop; at rest it looks about.
             float stretch = Mathf.InverseLerp(4f, 10.5f, speed);
-            float nod = (stepping == Gait.Walk ? Mathf.Sin(phase * Mathf.PI * 4f) * 0.055f * moving : bounce * 0.4f)
+            float walkNod = Mathf.Sin(phase * Mathf.PI * 4f) * 0.055f * moving;
+            float nod = Mixed(was == Gait.Walk ? walkNod : bounce * 0.4f, now == Gait.Walk ? walkNod : bounce * 0.4f)
                         + toss * 0.13f + blow * 0.06f;
             float idle = (1f - moving) * (Mathf.PerlinNoise(Time.time * 0.23f, 3.1f) - 0.5f) + round * 0.55f;
             var withers = On(new Vector3(0f, 1.38f, 0.54f));
@@ -186,7 +190,7 @@ namespace Mountain
                 bool front = i < 2;
                 float x = i % 2 == 0 ? -0.2f : 0.2f;
                 var joint = On(new Vector3(x * 0.95f, front ? 1.1f : 1.14f, front ? 0.5f : -0.58f));
-                float into = Mathf.Repeat(phase - LandsAt(stepping, i), 1f);
+                float into = Mathf.Repeat(phase - GaitBlend.Around(LandsAt(was, i), LandsAt(now, i), over), 1f);
                 if (into < strideAt[i] - 0.5f && !airborne && moving > 0.5f) HoofLanded?.Invoke(i, speed);
                 strideAt[i] = into;
                 var path = HoofPath(into, duty);
@@ -220,6 +224,12 @@ namespace Mountain
                 hooves[i].localRotation = Quaternion.Euler(path.y * 45f * moving + restHind * 35f, 0f, 0f);
             }
         }
+
+        static float Lift(Gait g) => g == Gait.Walk ? 0.1f : g == Gait.Trot ? 0.2f : g == Gait.Canter ? 0.26f : 0.32f;
+        static float Depth(Gait g) => g == Gait.Walk ? 0.02f : g == Gait.Trot ? 0.065f : g == Gait.Canter ? 0.09f : 0.11f;
+        static float Rock(Gait g) => g == Gait.Gallop ? 5.5f : g == Gait.Canter ? 4f : 0f;
+        // The back rises and falls twice a stride walking and trotting, once cantering or galloping.
+        static float Wave(Gait g, float phase) => Mathf.Sin(phase * Mathf.PI * 2f * (g is Gait.Walk or Gait.Trot ? 2f : 1f));
 
         /// <summary>How far the snow under a spot lies above or below the horse's own level, m.</summary>
         float Uneven(float x, float z)
