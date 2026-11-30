@@ -37,37 +37,96 @@ namespace Mountain
             return new Vector3(u * Span * 0.5f, y, (0.45f - v) * Depth * (1f - 0.35f * u * u));
         }
 
+        const float Thick = 0.36f, Billow = 0.075f;
+        const int Across = 4, Along = 9;        // pieces across each cell and from nose to tail
+
+        /// <summary>
+        /// A point on the skin of the filled wing: u across the span (-1..1), v from nose (0)
+        /// to tail (1), inCell the place between two ribs (0..1). The wing is a closed aerofoil:
+        /// round and open at the nose, closing to nothing at the tail, with each cell ballooned
+        /// between its ribs.
+        /// </summary>
+        public static Vector3 SkinPoint(float u, float v, float inCell, bool top)
+        {
+            float slim = 1f - 0.6f * u * u;                  // thinner toward the tips
+            float puff = Mathf.Sin(Mathf.Clamp01(inCell) * Mathf.PI) * Mathf.Sin(Mathf.Pow(Mathf.Clamp01(v), 0.7f) * Mathf.PI);
+            float rise = top
+                ? Thick * (v < 0.28f ? Mathf.Lerp(0.55f, 1f, Mathf.Sin(v / 0.28f * Mathf.PI * 0.5f))
+                                     : Mathf.Cos((v - 0.28f) / 0.72f * Mathf.PI * 0.5f)) + Billow * puff
+                : -0.05f * Mathf.Sin(v * Mathf.PI) - Billow * 0.35f * puff;
+            var on = ClothPoint(u, v, 0f);
+            on.y += rise * slim;
+            return on;
+        }
+
+        static Mesh BuildCanopy()
+        {
+            var vertices = new System.Collections.Generic.List<Vector3>();
+            var parts = new[] { new System.Collections.Generic.List<int>(), new System.Collections.Generic.List<int>(), new System.Collections.Generic.List<int>() };
+
+            // A sheet of skin, each triangle turned so that it faces the way given.
+            void Sheet(int part, int wide, int long_, System.Func<float, float, Vector3> at, System.Func<Vector3, Vector3> outward)
+            {
+                int start = vertices.Count;
+                for (int j = 0; j <= long_; j++)
+                for (int i = 0; i <= wide; i++)
+                    vertices.Add(at(i / (float)wide, j / (float)long_));
+                for (int j = 0; j < long_; j++)
+                for (int i = 0; i < wide; i++)
+                {
+                    int q = start + j * (wide + 1) + i;
+                    foreach (var tri in new[] { new[] { q, q + 1, q + wide + 2 }, new[] { q, q + wide + 2, q + wide + 1 } })
+                    {
+                        Vector3 x = vertices[tri[0]], y = vertices[tri[1]], z = vertices[tri[2]];
+                        bool flip = Vector3.Dot(Vector3.Cross(y - x, z - x), outward((x + y + z) / 3f)) < 0f;
+                        parts[part].Add(tri[0]);
+                        parts[part].Add(flip ? tri[2] : tri[1]);
+                        parts[part].Add(flip ? tri[1] : tri[2]);
+                    }
+                }
+            }
+            // Straight up off the arch of the wing at a place across it.
+            Vector3 Up(Vector3 at) => new Vector3(2f * Arc * (at.x / (Span * 0.5f)) / (Span * 0.5f), 1f, 0f).normalized;
+
+            for (int c = 0; c < Cells; c++)
+            {
+                float u0 = c / (float)Cells * 2f - 1f, u1 = (c + 1) / (float)Cells * 2f - 1f;
+                int colour = (c / 2) % 2;
+                // Nose to tail the pieces crowd toward the nose, where the curve is tightest.
+                float Chordwise(float t) => Mathf.Pow(t, 1.35f);
+                Sheet(colour, Across, Along, (i, t) => SkinPoint(Mathf.Lerp(u0, u1, i), Chordwise(t), i, true), m => Up(m));
+                Sheet(colour, Across, Along, (i, t) => SkinPoint(Mathf.Lerp(u0, u1, i), Chordwise(t), i, false), m => -Up(m));
+                // The mouth that air fills the cell through, a little way back between the ribs.
+                Sheet(2, Across, 1, (i, t) => Vector3.Lerp(SkinPoint(Mathf.Lerp(u0, u1, 0.08f + 0.84f * i), 0.012f, 0.08f + 0.84f * i, true),
+                                                          SkinPoint(Mathf.Lerp(u0, u1, 0.08f + 0.84f * i), 0.012f, 0.08f + 0.84f * i, false), 0.1f + 0.8f * t),
+                      m => Vector3.forward);
+                // The rib's front edge on either side of the mouth.
+                foreach (var (from, to) in new[] { (0f, 0.08f), (0.92f, 1f) })
+                    Sheet(colour, 1, 1, (i, t) => Vector3.Lerp(SkinPoint(Mathf.Lerp(u0, u1, Mathf.Lerp(from, to, i)), 0f, Mathf.Lerp(from, to, i), true),
+                                                              SkinPoint(Mathf.Lerp(u0, u1, Mathf.Lerp(from, to, i)), 0f, Mathf.Lerp(from, to, i), false), t),
+                          m => Vector3.forward);
+            }
+            // Both tips are closed.
+            foreach (float tip in new[] { -1f, 1f })
+                Sheet(tip < 0f ? 0 : ((Cells - 1) / 2) % 2, Along, 1,
+                      (i, t) => SkinPoint(tip, Mathf.Pow(i, 1.35f), tip < 0f ? 0f : 1f, t > 0.5f), m => new Vector3(tip, 0f, 0f));
+
+            var mesh = new Mesh { name = "Wing" };
+            mesh.SetVertices(vertices);
+            mesh.subMeshCount = parts.Length;
+            for (int i = 0; i < parts.Length; i++) mesh.SetTriangles(parts[i], i);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
         void Start()
         {
             animator = GetComponent<RiderAnimator>();
             canopy = new GameObject("Canopy").transform;
             canopy.SetParent(transform, false);
-            var mesh = new Mesh { name = "Wing" };
-            var vertices = new System.Collections.Generic.List<Vector3>();
-            var parts = new[] { new System.Collections.Generic.List<int>(), new System.Collections.Generic.List<int>() };
-            for (int c = 0; c < Cells; c++)
-            for (int k = 0; k < Chord; k++)
-            foreach (float thickness in new[] { 0.24f, 0f })
-            {
-                float u0 = c / (float)Cells * 2f - 1f, u1 = (c + 1) / (float)Cells * 2f - 1f;
-                float v0 = k / (float)Chord, v1 = (k + 1) / (float)Chord;
-                var list = parts[(c / 2) % 2];
-                var corners = new[] { ClothPoint(u0, v0, thickness), ClothPoint(u1, v0, thickness), ClothPoint(u1, v1, thickness), ClothPoint(u0, v1, thickness) };
-                // Each face gets its own corners, front and back, so both sides light properly.
-                foreach (bool back in new[] { false, true })
-                {
-                    int i = vertices.Count;
-                    vertices.AddRange(corners);
-                    list.AddRange(back ? new[] { i, i + 2, i + 1, i, i + 3, i + 2 } : new[] { i, i + 1, i + 2, i, i + 2, i + 3 });
-                }
-            }
-            mesh.SetVertices(vertices);
-            mesh.subMeshCount = 2;
-            mesh.SetTriangles(parts[0], 0);
-            mesh.SetTriangles(parts[1], 1);
-            mesh.RecalculateNormals();
-            canopy.gameObject.AddComponent<MeshFilter>().sharedMesh = mesh;
-            canopy.gameObject.AddComponent<MeshRenderer>().sharedMaterials = new[] { first, second };
+            canopy.gameObject.AddComponent<MeshFilter>().sharedMesh = BuildCanopy();
+            canopy.gameObject.AddComponent<MeshRenderer>().sharedMaterials = new[] { first, second, line };
 
             cords = new Transform[AcrossAt.Length * BackAt.Length];
             for (int i = 0; i < cords.Length; i++) cords[i] = Cord("Line", 0.014f);
