@@ -2,7 +2,11 @@ using UnityEngine;
 
 namespace Mountain
 {
-    /// <summary>Marks left in the snow (ski tracks and boot prints) and spray from the skis.</summary>
+    /// <summary>
+    /// Marks left in the snow (grooved ski tracks and depressed boot/hoof prints) and tactile
+    /// CPU snow particles: edge spray, billowing off-piste powder clouds, dense snow chunks,
+    /// brake curtains, landing/fall bursts and kicked snow when walking.
+    /// </summary>
     [DefaultExecutionOrder(50)]     // after the animator has placed the skis
     public class SkiEffects : MonoBehaviour
     {
@@ -12,14 +16,22 @@ namespace Mountain
         public Material trackMaterial, sprayMaterial;
 
         static readonly float[] TwoSkis = { -0.19f, 0.19f }, OneBoard = { 0f };
+        static readonly int BaseMapId = Shader.PropertyToID("_BaseMap");
+
+        // Per-frame emit caps prevent hitch spikes from saturating CPU particle buffers.
+        const int MaxSprayPerFrame = 24, MaxCloudPerFrame = 10, MaxChunkPerFrame = 8, MaxBrakePerFrame = 22;
 
         SkiTrack trackL, trackR;
-        ParticleSystem spray;
+        ParticleSystem spray, powderCloud, chunks;
+        ParticleSystem.ForceOverLifetimeModule sprayForce, cloudForce, chunkForce;
+        Material grainMaterial, puffMaterial;
         FootprintTrail prints;
         RiderAnimator animator;
-        float pending, fan, pivotFrom;
-        Vector3 pivotAt, scrapeAt;
-        Vector3 lastPosition;
+
+        float sprayPending, cloudPending, chunkPending, fanPending;
+        float pivotFrom, hoofDistance, surfaceDue;
+        float offPiste, deepPowder, freshSnow, softSnow;
+        Vector3 pivotAt, scrapeAt, lastPosition;
         AudioSource thuds;
         AudioClip thud;
         float thudAt;
@@ -28,8 +40,30 @@ namespace Mountain
         {
             trackL = new SkiTrack("Track L", trackMaterial);
             trackR = new SkiTrack("Track R", trackMaterial);
-            spray = ParticleFactory.Create("Snow Spray", transform, sprayMaterial, 1600, 0.8f,
-                                           ParticleSystemSimulationSpace.World);
+
+            bool light = Application.platform == RuntimePlatform.WebGLPlayer || Application.isMobilePlatform;
+            if (sprayMaterial)
+            {
+                grainMaterial = new Material(sprayMaterial) { name = "SnowGrainRuntime" };
+                grainMaterial.SetTexture(BaseMapId, SnowSpriteTexture.Grain);
+                puffMaterial = new Material(sprayMaterial) { name = "SnowPuffRuntime" };
+                puffMaterial.SetTexture(BaseMapId, SnowSpriteTexture.Puff);
+            }
+
+            // Three capped populations (1200 total desktop, 624 WebGL/mobile) for distinct weight & drag.
+            spray = ParticleFactory.CreateSnow("Snow Spray", transform, grainMaterial ? grainMaterial : sprayMaterial,
+                SnowSprayPhysics.ParticleBudget(700, light), gravity: 0.85f, velocityLimit: 1.15f, dragDampen: 0.065f,
+                startScale: 0.65f, midScale: 1.28f, endScale: 0.45f, turbulence: 0.30f, spinSpeed: 3.2f);
+            powderCloud = ParticleFactory.CreateSnow("Powder Cloud", transform, puffMaterial ? puffMaterial : sprayMaterial,
+                SnowSprayPhysics.ParticleBudget(320, light), gravity: 0.14f, velocityLimit: 0.55f, dragDampen: 0.11f,
+                startScale: 0.60f, midScale: 1.55f, endScale: 2.35f, turbulence: 0.52f, spinSpeed: 1.5f);
+            chunks = ParticleFactory.CreateSnow("Snow Chunks", transform, grainMaterial ? grainMaterial : sprayMaterial,
+                SnowSprayPhysics.ParticleBudget(180, light), gravity: 1.75f, velocityLimit: 4.5f, dragDampen: 0.02f,
+                startScale: 1.0f, midScale: 0.85f, endScale: 0.30f, turbulence: 0.08f, spinSpeed: 6.5f);
+
+            sprayForce = spray.forceOverLifetime;
+            cloudForce = powderCloud.forceOverLifetime;
+            chunkForce = chunks.forceOverLifetime;
             lastPosition = transform.position;
 
             prints = new FootprintTrail("Footprints", trackMaterial, autoFlush: false);
@@ -43,10 +77,11 @@ namespace Mountain
             thuds.spatialBlend = 0f;
         }
 
-        /// <summary>A falling body striking the snow (or a tree): spray, and a dull thud.</summary>
+        /// <summary>A falling body striking the snow (or a tree): snow burst, cloud and dull thud.</summary>
         void Hit(Vector3 point, float speed)
         {
-            Puff(point, Mathf.Clamp(speed * 1.2f, 1.5f, 11f), 0.3f);
+            SnowSprayPhysics.FallImpactBurst(speed, softSnow, out int sCount, out int cCount, out int kCount);
+            Burst(point, Mathf.Clamp(speed * 1.1f, 1.5f, 11f), 0.34f, sCount, cCount, kCount);
             if (Time.time - thudAt < 0.11f) return;     // one blow, not one for every joint
             thudAt = Time.time;
             thuds.pitch = Random.Range(0.8f, 1.2f);
@@ -73,7 +108,7 @@ namespace Mountain
             return clip;
         }
 
-        /// <summary>Coming down leaves a dent and throws up a puff that grows with the impact.</summary>
+        /// <summary>Coming down leaves a dent and throws up a radial spray + powder cloud scaled with impact.</summary>
         void Land(float impact)
         {
             var snow = motor.GroundCollider;
@@ -90,26 +125,66 @@ namespace Mountain
             else if (motor.Kind == MoveKind.Snowboard) StampShape(board.Contact, 2.4f, 4.6f);
             else prints.Stamp(hit.point, forward, hit.normal, 2.2f, 1.5f);
 
-            Puff(hit.point, Mathf.Clamp(impact, 1.5f, 12f), 0.5f);
+            SampleSurfaceNow();
+            SnowSprayPhysics.LandingBurst(impact, softSnow, out int sCount, out int cCount, out int kCount);
+            Burst(hit.point, Mathf.Clamp(impact, 1.5f, 12f), 0.52f, sCount, cCount, kCount);
         }
 
-        /// <summary>A burst of snow thrown out around a point.</summary>
-        void Puff(Vector3 centre, float strength, float spread)
+        /// <summary>Radial burst of spray, billowing cloud and heavy snow chunks around an impact.</summary>
+        void Burst(Vector3 centre, float strength, float spread, int sprayCount, int cloudCount, int chunkCount)
         {
-            int count = Mathf.RoundToInt(6f + strength * 7f);
-            for (int i = 0; i < count; i++)
+            var carry = motor.Body.linearVelocity * 0.28f;
+            var up = motor.Grounded ? motor.GroundNormal : Vector3.up;
+
+            for (int i = 0; i < sprayCount; i++)
             {
-                var out_ = Random.insideUnitCircle * spread;
-                var velocity = new Vector3(out_.x * strength * 0.8f, Random.Range(0.3f, 0.25f * strength + 0.8f), out_.y * strength * 0.8f)
-                               + motor.Body.linearVelocity * 0.3f;
-                spray.Emit(new ParticleSystem.EmitParams
+                var ring = Random.insideUnitCircle;
+                var dir = new Vector3(ring.x, 0f, ring.y);
+                var emit = new ParticleSystem.EmitParams
                 {
-                    position = centre + new Vector3(out_.x, 0.05f, out_.y),
-                    velocity = velocity,
-                    startSize = Random.Range(0.05f, 0.18f),
-                    startLifetime = Random.Range(0.3f, 0.8f),
-                    startColor = new Color(1f, 1f, 1f, Random.Range(0.4f, 0.8f))
-                }, 1);
+                    position = centre + dir * spread + up * 0.05f,
+                    velocity = dir * (strength * Random.Range(0.45f, 0.95f))
+                               + up * Random.Range(0.4f, 0.3f * strength + 0.9f) + carry,
+                    startSize = Random.Range(0.06f, 0.16f + 0.06f * softSnow),
+                    startLifetime = Random.Range(0.32f, 0.78f + 0.22f * softSnow),
+                    rotation = Random.Range(0f, 360f),
+                    startColor = new Color(1f, 1f, 1f, Random.Range(0.42f, 0.82f))
+                };
+                spray.Emit(emit, 1);
+            }
+
+            for (int i = 0; i < cloudCount; i++)
+            {
+                var ring = Random.insideUnitCircle;
+                var dir = new Vector3(ring.x, 0f, ring.y);
+                var emit = new ParticleSystem.EmitParams
+                {
+                    position = centre + dir * (spread * 1.15f) + up * 0.12f,
+                    velocity = dir * (strength * Random.Range(0.22f, 0.52f))
+                               + up * Random.Range(0.25f, 0.15f * strength + 0.55f) + carry * 0.6f,
+                    startSize = Random.Range(0.26f, 0.54f + 0.24f * softSnow),
+                    startLifetime = Random.Range(0.75f, 1.45f + 0.35f * softSnow),
+                    rotation = Random.Range(0f, 360f),
+                    startColor = new Color(1f, 1f, 1f, Random.Range(0.16f, 0.34f))
+                };
+                powderCloud.Emit(emit, 1);
+            }
+
+            for (int i = 0; i < chunkCount; i++)
+            {
+                var ring = Random.insideUnitCircle;
+                var dir = new Vector3(ring.x, 0f, ring.y);
+                var emit = new ParticleSystem.EmitParams
+                {
+                    position = centre + dir * (spread * 0.6f) + up * 0.04f,
+                    velocity = dir * (strength * Random.Range(0.55f, 1.05f))
+                               + up * Random.Range(0.9f, 0.36f * strength + 1.3f) + carry * 0.8f,
+                    startSize = Random.Range(0.028f, 0.068f),
+                    startLifetime = Random.Range(0.28f, 0.62f),
+                    rotation = Random.Range(0f, 360f),
+                    startColor = new Color(0.95f, 0.97f, 1f, Random.Range(0.68f, 0.94f))
+                };
+                chunks.Emit(emit, 1);
             }
         }
 
@@ -150,29 +225,73 @@ namespace Mountain
                 if (SnowSurface.Raycast(at + up, -up, out var hit, 2f))
                     prints.Stamp(hit.point, forward, hit.normal, ski ? 0.62f : 1.5f, ski ? 5.6f : 4.8f);
             }
-            if (turned) Puff(transform.position + forward * (Random.value < 0.5f ? 0.8f : -0.7f), 1.1f, 0.25f);
+            if (turned)
+                Burst(transform.position + forward * (Random.value < 0.5f ? 0.8f : -0.7f), 1.3f, 0.22f, 8, 2, 3);
         }
 
         /// <summary>A body sliding after a fall scrapes a broad trough and scatters snow.</summary>
         void Scrape()
         {
             if (!motor.Crashed || !motor.Grounded || motor.Body.linearVelocity.magnitude < 1f) return;
-            if ((transform.position - scrapeAt).sqrMagnitude < 0.12f) return;
+            if ((transform.position - scrapeAt).sqrMagnitude < 0.14f) return;
             scrapeAt = transform.position;
             var up = motor.GroundNormal;
             if (!SnowSurface.Raycast(transform.position + up, -up, out var hit, 2f)) return;
             prints.Stamp(hit.point, motor.Body.linearVelocity, hit.normal, Random.Range(3.4f, 5.2f), Random.Range(1.6f, 2.4f));
-            Puff(hit.point, Mathf.Min(7f, motor.Body.linearVelocity.magnitude * 0.6f), 0.45f);
+            float speed = Mathf.Min(7f, motor.Body.linearVelocity.magnitude * 0.6f);
+            Burst(hit.point, speed, 0.45f, 10, 4, 4);
         }
 
+        /// <summary>Leaves a depressed boot print and kicks a small tuft of snow on every step.</summary>
         void StampFoot(Transform boot)
         {
-            if (IndoorArea.At(boot.position)) return;          // no prints on a carpet
+            if (IndoorArea.At(boot.position)) return;          // no prints or snow kick on a carpet
             var snow = motor.GroundCollider;
             if (!snow || !motor.Grounded) return;
             var up = motor.GroundNormal;
-            if (SnowSurface.Raycast(boot.position + up, -up, out var hit, 2f))
-                prints.Stamp(hit.point, boot.forward, hit.normal);
+            if (!SnowSurface.Raycast(boot.position + up, -up, out var hit, 2f)) return;
+            prints.Stamp(hit.point, boot.forward, hit.normal);
+
+            var vel = motor.Body.linearVelocity;
+            float walkSpeed = new Vector2(vel.x, vel.z).magnitude;
+            int kick = SnowSprayPhysics.FootstepKickCount(walkSpeed, softSnow);
+            if (kick <= 0) return;
+
+            var back = Vector3.ProjectOnPlane(-boot.forward, hit.normal);
+            if (back.sqrMagnitude < 1e-4f) back = Vector3.forward;
+            else back.Normalize();
+            var side = Vector3.Cross(hit.normal, back);
+
+            for (int i = 0; i < kick; i++)
+            {
+                float kickForce = Mathf.Lerp(0.45f, 1.55f, Mathf.InverseLerp(0.4f, 5.5f, walkSpeed));
+                var emit = new ParticleSystem.EmitParams
+                {
+                    position = hit.point + hit.normal * 0.03f + side * Random.Range(-0.07f, 0.07f) - back * Random.Range(-0.04f, 0.08f),
+                    velocity = back * Random.Range(0.35f, kickForce)
+                               + hit.normal * Random.Range(0.35f, 0.65f + 0.45f * kickForce)
+                               + side * Random.Range(-0.45f, 0.45f) + vel * 0.25f,
+                    startSize = Random.Range(0.03f, 0.075f + 0.03f * softSnow),
+                    startLifetime = Random.Range(0.22f, 0.48f),
+                    rotation = Random.Range(0f, 360f),
+                    startColor = new Color(1f, 1f, 1f, Random.Range(0.36f, 0.68f))
+                };
+                spray.Emit(emit, 1);
+            }
+
+            if (softSnow > 0.25f && walkSpeed > 1.2f)
+            {
+                var puff = new ParticleSystem.EmitParams
+                {
+                    position = hit.point + hit.normal * 0.06f,
+                    velocity = back * 0.35f + hit.normal * Random.Range(0.2f, 0.45f) + vel * 0.2f,
+                    startSize = Random.Range(0.14f, 0.28f),
+                    startLifetime = Random.Range(0.45f, 0.85f),
+                    rotation = Random.Range(0f, 360f),
+                    startColor = new Color(1f, 1f, 1f, Random.Range(0.12f, 0.24f))
+                };
+                powderCloud.Emit(puff, 1);
+            }
         }
 
         void OnDestroy()
@@ -184,6 +303,8 @@ namespace Mountain
                 motor.BodyHit -= Hit;
             }
             if (thud) Destroy(thud);
+            if (grainMaterial) Destroy(grainMaterial);
+            if (puffMaterial) Destroy(puffMaterial);
             prints?.Destroy();
             trackL?.Destroy();
             trackR?.Destroy();
@@ -191,8 +312,35 @@ namespace Mountain
 
         void LateUpdate()
         {
+            UpdateWindAndSurface();
             LeaveMarks();
             prints.Flush();     // after the animator's footfalls and landings too
+        }
+
+        void UpdateWindAndSurface()
+        {
+            var wind = motor.Wind;
+            // Light clouds drift strongly in wind; crisp spray drifts moderately; dense chunks barely.
+            sprayForce.x = wind.x * 0.28f; sprayForce.y = wind.y * 0.28f; sprayForce.z = wind.z * 0.28f;
+            cloudForce.x = wind.x * 0.52f; cloudForce.y = wind.y * 0.52f; cloudForce.z = wind.z * 0.52f;
+            chunkForce.x = wind.x * 0.08f; chunkForce.y = wind.y * 0.08f; chunkForce.z = wind.z * 0.08f;
+
+            surfaceDue -= Time.deltaTime;
+            if (surfaceDue <= 0f)
+            {
+                surfaceDue = 0.12f;
+                SampleSurfaceNow();
+            }
+        }
+
+        void SampleSurfaceNow()
+        {
+            var pos = transform.position;
+            MountainShape.PisteAt(pos.x, pos.z, out float onPiste);
+            offPiste = 1f - Mathf.Clamp01(onPiste);
+            deepPowder = MountainShape.Powder(pos.x, pos.z);
+            freshSnow = Mathf.InverseLerp(1.05f, 1.35f, motor.SnowFrictionScale);
+            softSnow = Mathf.Clamp01(offPiste * 0.55f + deepPowder * 0.85f + freshSnow * 0.35f);
         }
 
         void LeaveMarks()
@@ -202,6 +350,8 @@ namespace Mountain
                 trackL.Clear();
                 trackR.Clear();
                 spray.Clear();
+                powderCloud.Clear();
+                chunks.Clear();
                 prints.Clear();
             }
             lastPosition = transform.position;
@@ -221,70 +371,109 @@ namespace Mountain
             float braking = motor.IsSliding ? motor.BrakeAmount : motor.Braking ? 1f : 0f;
             float skid = Mathf.Max(Mathf.InverseLerp(0.6f, 5f, motor.SlipSpeed),
                                    braking * Mathf.InverseLerp(0.5f, 6f, speed));
-            if (motor.IsSliding && braking > 0.2f) BrakeFan(speed, braking);
+            if (motor.IsSliding && braking > 0.18f) BrakeFan(speed, braking);
             var up = motor.GroundNormal;
             switch (motor.Kind)
             {
                 case MoveKind.Ski:
-                    trackL.Add(skiL.Contact, up, Mathf.Lerp(0.045f, 0.2f, skid));
-                    trackR.Add(skiR.Contact, up, Mathf.Lerp(0.045f, 0.2f, skid));
-                    Spray(speed, skid, skiL.Tail, skiL.Contact, skiR.Tail, skiR.Contact);
+                    trackL.Add(skiL.Contact, up, Mathf.Lerp(0.048f, 0.20f, skid), softSnow);
+                    trackR.Add(skiR.Contact, up, Mathf.Lerp(0.048f, 0.20f, skid), softSnow);
+                    EmitEdgeSpray(speed, braking, skiL.Tail, skiL.Contact, skiR.Tail, skiR.Contact);
                     break;
-                case MoveKind.Snowboard:        // one board, one line
-                    trackL.Add(board.Contact, up, Mathf.Lerp(0.07f, 0.36f, skid));
+                case MoveKind.Snowboard:        // one board, one groove
+                    trackL.Add(board.Contact, up, Mathf.Lerp(0.08f, 0.36f, skid), softSnow);
                     trackR.Break();
-                    Spray(speed, skid, board.Tail, board.Contact, board.Tail, board.Contact);
+                    EmitEdgeSpray(speed, braking, board.Tail, board.Contact, board.Tail, board.Contact);
                     break;
-                case MoveKind.Sled:             // two thin runners
+                case MoveKind.Sled:             // two thin runner grooves
                     var side_ = Vector3.Cross(up, motor.visual.forward) * 0.26f;
-                    trackL.Add(OnSnow(transform.position - side_), up, 0.035f);
-                    trackR.Add(OnSnow(transform.position + side_), up, 0.035f);
-                    Spray(speed, skid, transform.position - side_, transform.position, transform.position + side_, transform.position);
+                    trackL.Add(OnSnow(transform.position - side_), up, 0.04f, softSnow);
+                    trackR.Add(OnSnow(transform.position + side_), up, 0.04f, softSnow);
+                    EmitEdgeSpray(speed, braking, transform.position - side_, transform.position, transform.position + side_, transform.position);
                     break;
-                case MoveKind.Horse:            // hoof prints
+                case MoveKind.Horse:            // depressed hoof cups
                     trackL.Break();
                     trackR.Break();
                     Hooves(speed);
                     break;
-                default:                        // two fat tyre tracks
+                default:                        // two fat tyre/belt ruts
                     var wheels = motor.Kind == MoveKind.Car ? car : motor.Kind == MoveKind.Snowmobile ? snowmobile : atv;
                     Vector3 left = OnSnow(wheels.RearContactLeft), right = OnSnow(wheels.RearContactRight);
-                    bool sledding = motor.Kind == MoveKind.Snowmobile;     // one broad belt: two strips side by side
+                    bool sledding = motor.Kind == MoveKind.Snowmobile;
                     float tyre = sledding ? 0.16f : motor.Kind == MoveKind.Car ? 0.17f : 0.13f;
-                    if (sledding) skid = Mathf.Max(skid, Mathf.InverseLerp(2f, 14f, speed) * 0.7f);
-                    trackL.Add(left, up, tyre);
-                    trackR.Add(right, up, tyre);
-                    Spray(speed, Mathf.Max(skid, 0.2f), left, left, right, right);
+                    float driveBrake = sledding ? Mathf.Max(braking, Mathf.InverseLerp(2f, 14f, speed) * 0.5f) : braking;
+                    trackL.Add(left, up, tyre, softSnow);
+                    trackR.Add(right, up, tyre, softSnow);
+                    EmitEdgeSpray(speed, driveBrake, left, left, right, right);
                     break;
             }
         }
 
-        /// <summary>The curtain of snow a hockey stop shoves ahead of the edges.</summary>
+        /// <summary>The sweeping snow curtain a hockey stop shoves ahead of the biting edges.</summary>
         void BrakeFan(float speed, float amount)
         {
-            float strength = amount * SkiPhysics.HockeyShare(speed) * Mathf.InverseLerp(3f, 16f, speed);
-            fan += strength * 620f * Time.deltaTime;
-            var travel = Vector3.ProjectOnPlane(motor.Body.linearVelocity, motor.GroundNormal).normalized;
-            var across = Vector3.Cross(motor.GroundNormal, travel);
+            float rate = SnowSprayPhysics.BrakeFanRate(speed, amount, softSnow);
+            int count = SnowSprayPhysics.ConsumePending(ref fanPending, rate, Time.deltaTime, MaxBrakePerFrame);
+            if (count <= 0) return;
+
+            var up = motor.GroundNormal;
+            var travel = Vector3.ProjectOnPlane(motor.Body.linearVelocity, up);
+            if (travel.sqrMagnitude < 1e-4f) return;
+            travel.Normalize();
+            var across = Vector3.Cross(up, travel);
             var ski = motor.IsSkiing ? skiL : board;
             var other = motor.IsSkiing ? skiR : board;
-            for (; fan >= 1f; fan -= 1f)
+
+            for (int i = 0; i < count; i++)
             {
                 var shape = Random.value < 0.5f ? ski : other;
-                var from = shape.Contact + across * Random.Range(-0.7f, 0.7f) + travel * Random.Range(0.05f, 0.35f);
-                spray.Emit(new ParticleSystem.EmitParams
+                var from = shape.Contact + across * Random.Range(-0.72f, 0.72f) + travel * Random.Range(0.05f, 0.35f) + up * 0.04f;
+                var emit = new ParticleSystem.EmitParams
                 {
                     position = from,
-                    velocity = travel * (speed * Random.Range(0.75f, 1.2f)) + across * Random.Range(-2.2f, 2.2f)
-                               + motor.GroundNormal * Random.Range(0.8f, 4.2f),
-                    startSize = Random.Range(0.035f, 0.15f),
-                    startLifetime = Random.Range(0.25f, 0.65f),
-                    startColor = new Color(1f, 1f, 1f, Random.Range(0.28f, 0.7f))
-                }, 1);
+                    velocity = travel * (speed * Random.Range(0.65f, 1.1f))
+                               + across * Random.Range(-2.0f, 2.0f)
+                               + up * Random.Range(0.75f, 3.6f + 1.0f * softSnow),
+                    startSize = Random.Range(0.045f, 0.15f + 0.06f * softSnow),
+                    startLifetime = Random.Range(0.28f, 0.68f + 0.25f * softSnow),
+                    rotation = Random.Range(0f, 360f),
+                    startColor = new Color(1f, 1f, 1f, Random.Range(0.32f, 0.74f))
+                };
+                spray.Emit(emit, 1);
+
+                // Every 3rd fan particle spawns a soft lingering cloud puff so the stop hangs in the air.
+                if (i % 3 == 0)
+                {
+                    var cloud = new ParticleSystem.EmitParams
+                    {
+                        position = from + up * 0.08f,
+                        velocity = travel * (speed * Random.Range(0.35f, 0.65f))
+                                   + across * Random.Range(-1.4f, 1.4f)
+                                   + up * Random.Range(0.55f, 1.85f),
+                        startSize = Random.Range(0.26f, 0.58f + 0.22f * softSnow),
+                        startLifetime = Random.Range(0.65f, 1.35f + 0.35f * softSnow),
+                        rotation = Random.Range(0f, 360f),
+                        startColor = new Color(1f, 1f, 1f, Random.Range(0.14f, 0.28f))
+                    };
+                    powderCloud.Emit(cloud, 1);
+                }
+                else if (i % 4 == 1)
+                {
+                    var bit = new ParticleSystem.EmitParams
+                    {
+                        position = from,
+                        velocity = travel * (speed * Random.Range(0.75f, 1.15f))
+                                   + across * Random.Range(-1.8f, 1.8f)
+                                   + up * Random.Range(1.2f, 3.8f),
+                        startSize = Random.Range(0.025f, 0.058f),
+                        startLifetime = Random.Range(0.25f, 0.55f),
+                        rotation = Random.Range(0f, 360f),
+                        startColor = new Color(0.95f, 0.97f, 1f, Random.Range(0.65f, 0.92f))
+                    };
+                    chunks.Emit(bit, 1);
+                }
             }
         }
-
-        float hoofDistance;
 
         void Hooves(float speed)
         {
@@ -297,7 +486,8 @@ namespace Mountain
             var at = transform.position + side + forward * Random.Range(-0.7f, 0.7f);
             if (!SnowSurface.Raycast(at + up, -up, out var hit, 2f)) return;
             prints.Stamp(hit.point, forward, hit.normal, 1.05f, 0.55f);
-            if (speed > 4f) Puff(hit.point, 1.6f, 0.15f);
+            if (speed > 3.5f)
+                Burst(hit.point, Mathf.Clamp(speed * 0.28f, 1.2f, 3.6f), 0.16f, 7, 2, 4);
         }
 
         Vector3 OnSnow(Vector3 point)
@@ -306,34 +496,85 @@ namespace Mountain
             return SnowSurface.Raycast(point + up, -up, out var hit, 3f) ? hit.point : point;
         }
 
-        void Spray(float speed, float skid, Vector3 tailA, Vector3 midA, Vector3 tailB, Vector3 midB)
+        void EmitEdgeSpray(float speed, float braking, Vector3 tailA, Vector3 midA, Vector3 tailB, Vector3 midB)
         {
-            float lean = motor.IsSliding
-                ? SkiPhysics.LeanAngle(speed, motor.YawRate, motor.ActiveSettings.maxLean) : 0f;
-            float carve = Mathf.Abs(lean) / motor.ActiveSettings.maxLean;
-            float powder = MountainShape.Powder(transform.position.x, transform.position.z);
-            float strength = Mathf.InverseLerp(3f, 22f, speed) * (0.12f + carve * 1.1f + skid * 2f + powder * 1.4f);
+            float maxLean = Mathf.Max(1f, motor.ActiveSettings.maxLean);
+            float lean = motor.IsSliding ? SkiPhysics.LeanAngle(speed, motor.YawRate, maxLean) : 0f;
+            float leanNorm = lean / maxLean;
+            float edge = motor.IsSliding ? motor.Edge : 0f;
 
-            pending += strength * 170f * Time.deltaTime;
-            // Snow is thrown toward the outside of the turn.
-            var outward = motor.visual.right * -Mathf.Sign(lean);
+            var sample = SnowSprayPhysics.Evaluate(speed, edge, leanNorm, motor.SlipSpeed, braking,
+                                                   offPiste, deepPowder, freshSnow);
 
-            for (; pending >= 1f; pending -= 1f)
+            float dt = Time.deltaTime;
+            int sCount = SnowSprayPhysics.ConsumePending(ref sprayPending, sample.SprayRate, dt, MaxSprayPerFrame);
+            int cCount = SnowSprayPhysics.ConsumePending(ref cloudPending, sample.CloudRate, dt, MaxCloudPerFrame);
+            int kCount = SnowSprayPhysics.ConsumePending(ref chunkPending, sample.ChunkRate, dt, MaxChunkPerFrame);
+            if (sCount == 0 && cCount == 0 && kCount == 0) return;
+
+            var vel = motor.Body.linearVelocity;
+            var up = motor.GroundNormal;
+            // Carve spray throws toward the outside of the turn; the loaded outside ski throws more snow.
+            float turnSign = Mathf.Abs(lean) > 1.5f ? Mathf.Sign(lean) : Mathf.Abs(edge) > 0.08f ? Mathf.Sign(edge) : 0f;
+            var outward = turnSign != 0f ? motor.visual.right * -turnSign : motor.visual.right * (Random.value < 0.5f ? -1f : 1f);
+            // Turning right (turnSign > 0) loads the left ski (A); turning left loads the right ski (B).
+            float pickAChance = turnSign > 0f ? 0.72f : turnSign < 0f ? 0.28f : 0.5f;
+
+            for (int i = 0; i < sCount; i++)
             {
-                bool first = Random.value < 0.5f;
-                var velocity = motor.Body.linearVelocity * Random.Range(0.35f, 0.65f)
-                               + motor.GroundNormal * Random.Range(0.6f, 1.6f + 2.4f * (carve + skid) + 1.8f * powder)
-                               + outward * (Random.Range(0.5f, 4f) * (carve + powder * 0.4f))
-                               + Random.insideUnitSphere * (1.1f + 0.7f * powder);
-                var particle = new ParticleSystem.EmitParams
+                bool useA = Random.value < pickAChance;
+                var pos = Vector3.Lerp(useA ? tailA : tailB, useA ? midA : midB, Random.value * 0.7f) + up * 0.03f;
+                var emit = new ParticleSystem.EmitParams
                 {
-                    position = Vector3.Lerp(first ? tailA : tailB, first ? midA : midB, Random.value * 0.6f),
-                    velocity = velocity,
-                    startSize = Random.Range(0.06f, 0.16f + 0.22f * skid + 0.24f * powder),
-                    startLifetime = Random.Range(0.3f, 0.75f + 0.35f * powder),
-                    startColor = new Color(1f, 1f, 1f, Random.Range(0.5f, 0.95f))
+                    position = pos,
+                    velocity = vel * Random.Range(0.32f, 0.58f)
+                               + up * Random.Range(0.45f, sample.UpwardSpeed)
+                               + outward * Random.Range(0.35f, sample.OutwardSpeed)
+                               + Random.insideUnitSphere * (0.75f + 0.55f * sample.SoftSnow),
+                    startSize = Random.Range(0.055f, 0.14f + 0.14f * sample.SkidFactor + 0.14f * sample.SoftSnow),
+                    startLifetime = Random.Range(0.28f, 0.68f + 0.30f * sample.SoftSnow),
+                    rotation = Random.Range(0f, 360f),
+                    startColor = new Color(1f, 1f, 1f, Random.Range(0.42f, 0.84f))
                 };
-                spray.Emit(particle, 1);
+                spray.Emit(emit, 1);
+            }
+
+            for (int i = 0; i < cCount; i++)
+            {
+                bool useA = Random.value < pickAChance;
+                var pos = Vector3.Lerp(useA ? tailA : tailB, useA ? midA : midB, Random.value * 0.55f) + up * 0.10f;
+                var emit = new ParticleSystem.EmitParams
+                {
+                    position = pos,
+                    velocity = vel * Random.Range(0.18f, 0.42f)
+                               + up * Random.Range(0.35f, 0.85f + 1.35f * sample.SoftSnow + 0.75f * sample.SkidFactor)
+                               + outward * Random.Range(0.2f, sample.OutwardSpeed * 0.55f)
+                               + Random.insideUnitSphere * (0.55f + 0.55f * sample.SoftSnow),
+                    startSize = Random.Range(0.26f, 0.48f + 0.34f * sample.SoftSnow),
+                    startLifetime = Random.Range(0.75f, 1.35f + 0.45f * sample.SoftSnow),
+                    rotation = Random.Range(0f, 360f),
+                    startColor = new Color(1f, 1f, 1f, Random.Range(0.14f, 0.24f + 0.14f * sample.SoftSnow))
+                };
+                powderCloud.Emit(emit, 1);
+            }
+
+            for (int i = 0; i < kCount; i++)
+            {
+                bool useA = Random.value < pickAChance;
+                var pos = Vector3.Lerp(useA ? tailA : tailB, useA ? midA : midB, Random.value * 0.8f) + up * 0.03f;
+                var emit = new ParticleSystem.EmitParams
+                {
+                    position = pos,
+                    velocity = vel * Random.Range(0.45f, 0.72f)
+                               + up * Random.Range(0.95f, sample.UpwardSpeed * 1.15f + 0.6f)
+                               + outward * Random.Range(0.55f, sample.OutwardSpeed * 1.15f)
+                               + Random.insideUnitSphere * 0.6f,
+                    startSize = Random.Range(0.025f, 0.062f),
+                    startLifetime = Random.Range(0.26f, 0.58f),
+                    rotation = Random.Range(0f, 360f),
+                    startColor = new Color(0.95f, 0.97f, 1f, Random.Range(0.68f, 0.94f))
+                };
+                chunks.Emit(emit, 1);
             }
         }
     }

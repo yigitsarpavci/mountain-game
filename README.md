@@ -7,7 +7,22 @@
 [![Security: CodeQL](https://img.shields.io/badge/security-CodeQL%20%7C%20Dependabot-success?logo=github)](https://github.com/yigitsarpavci/mountain-game/security)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-An open-world alpine sports game built in **Unity 6 (URP)** with **C#** and custom **HLSL** shaders. Ski or snowboard down two full mountains (30 pistes and link trails served by 20 lifts of five types), drop into off-piste heli-ski bowls, and unwind in a base village with a lodge lounge and mini-games. Maps, models, textures and audio are all generated from code. Single-player; targets **macOS** and **WebGL** (playable in the browser on [itch.io](https://yigitsarpavci.itch.io/mountain-game)). Mobile touch controls are not implemented yet.
+An open-world alpine sports game built in **Unity 6 (URP)** with **C#** and custom **HLSL** shaders. Ski or snowboard down two full mountains (30 pistes and link trails served by 20 lifts of five types), drop into off-piste heli-ski bowls, and unwind in a base village with a lodge lounge and mini-games. Maps, models, textures and audio are all generated from code. A single-player game for computers: macOS, with the same project building for other desktop systems.
+
+## Play
+
+| Version | How |
+| :-- | :-- |
+| **Full version (computer)** | The best way to see the game, with the desktop quality settings (sharper, longer shadows, HDR and anti-aliasing). Follow the steps below. |
+| **Browser demo** | [Play on itch.io](https://yigitsarpavci.itch.io/mountain-game) with no installation. It is a demo with lighter graphics settings and does not show the game at its best. |
+
+**Full version on a Mac (Apple Silicon, macOS 12 or later)**
+
+1. Download `MountainGame-macOS.zip` from the [latest release](https://github.com/yigitsarpavci/mountain-game/releases/latest) and unzip it.
+2. Move `MountainGame.app` to Applications.
+3. The app is not notarized, so the first time macOS blocks it: open it once, then go to **System Settings → Privacy & Security** and choose **Open Anyway**.
+
+**Full version on other computers:** build it from source as described under [Build & Run](#build--run).
 
 ---
 
@@ -103,7 +118,7 @@ Switch between maps anytime using the button inside the interactive map (`M`).
 
 ### Gamepad
 
-Mapped in code (not yet verified with a physical controller on PC/WebGL): Left stick steer, `RT`/`LT` throttle/brake, `LB` sprint/flip/lift boost, `RB` grab, `A`/`X`/`Y` jump/skis/snowboard, `B` interact, D-pad carry/vehicles, `Start` map/close.
+Left stick steer, `RT`/`LT` throttle/brake, `LB` sprint/flip/lift boost, `RB` grab, `A`/`X`/`Y` jump/skis/snowboard, `B` interact, D-pad carry/vehicles, `Start` map/close.
 
 ---
 
@@ -144,14 +159,6 @@ Mapped in code (not yet verified with a physical controller on PC/WebGL): Left s
 
 ---
 
-## Known Limitations
-
-- No mobile touch controls or iOS build module; Windows build has not been generated.
-- UI is built with Unity IMGUI (in-game text is Turkish) without a main/pause/settings menu.
-- Falls use a small position-based ragdoll (`FallRagdoll`, 15 points) rather than full physics-engine ragdolls; audio is procedural and minimal.
-- Snow Park is exclusive to Zirve Mountain; single-player only.
-
----
 
 ## License & Security
 

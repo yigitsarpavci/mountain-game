@@ -363,6 +363,30 @@ public static class Shots
             UnityEditor.EditorApplication.isPaused = true;
             return $"{kind}: {m.Kind} {m.SpeedKmh:F0} km/h deepest sole inside deck {deepest * 100f:F1} cm";
         }
+        else if (kind == "woods")
+        {
+            // Standing at the edge of the nearest stand of trees, looking into it.
+            m.TravelTo(1);
+            await Wait(0.8f);
+            var trees = GameObject.Find("Trees");
+            var best = Vector3.zero; int most = -1;
+            var all = Object.FindObjectsByType<Obstacle>();
+            var from = m.transform.position;
+            foreach (var one in all)
+            {
+                if (one.name != "Tree" || Vector3.Distance(one.transform.position, from) > 420f) continue;
+                int near = 0;
+                foreach (var other in all)
+                    if (other.name == "Tree" && (other.transform.position - one.transform.position).sqrMagnitude < 225f) near++;
+                if (near > most) { most = near; best = one.transform.position; }
+            }
+            Time.timeScale = 0.01f;
+            cam.enabled = false;
+            var eye = best + new Vector3(17f, 0f, 17f);
+            eye.y = MountainShape.Height(eye.x, eye.z) + 4.5f;
+            cam.transform.position = eye;
+            cam.transform.LookAt(best + Vector3.up * 4f);
+        }
         else if (kind.StartsWith("run"))
         {
             m.TravelTo(1);

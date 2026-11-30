@@ -73,7 +73,13 @@ namespace Mountain.EditorTools
                 Debug.LogError($"[BuildWeb] {path} has changed: the page tuning was not applied.");
                 return;
             }
-            File.WriteAllText(path, html.Replace(anchor, added));
+            html = html.Replace(anchor, added);
+            // The browser version is a demo: say so under the game, and where the full one is.
+            const string footer = "<div id=\"unity-warning\">";
+            html = html.Replace(footer, "<p style=\"max-width:960px;margin:6px 0;font:13px/1.4 sans-serif;color:#555\">"
+                + "Browser demo with lighter graphics. For the full game, download the computer version from "
+                + "<a href=\"https://github.com/yigitsarpavci/mountain-game/releases/latest\" target=\"_blank\" rel=\"noopener\">GitHub Releases</a>.</p>\n      " + footer);
+            File.WriteAllText(path, html);
         }
 
         public static void RebuildAndBuildWeb()

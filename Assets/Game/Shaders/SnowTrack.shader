@@ -1,0 +1,183 @@
+// Recessed snow grooves for ski ribbons, snowboard carves, boot prints and hoof prints.
+// Uses vertex tangent (world right + groove depth in w) and local 2D UV ([-1,1] across a
+// ribbon, or unit disc for prints) to sculpt inward-facing groove walls, raised outer snow
+// rims, cavity ambient occlusion, and soft feathered edges instead of flat painted stripes.
+Shader "Mountain/SnowTrack"
+{
+    Properties
+    {
+        _BaseColor ("Snow colour", Color) = (0.94, 0.965, 1, 1)
+        _ShadowTint ("Cavity tint", Color) = (0.72, 0.84, 1, 1)
+        _Smoothness ("Compressed smoothness", Range(0, 1)) = 0.36
+        _GrooveDepth ("Groove depth", Range(0, 2)) = 1.0
+        [NoScaleOffset] _PisteLight ("Floodlight map", 2D) = "black" {}
+        _PisteLightArea ("Map half size (m)", Float) = 768
+        _LampColor ("Floodlight colour", Color) = (1, 0.86, 0.62, 1)
+    }
+    SubShader
+    {
+        // Drawn late in the opaque pass (<= 2500) so terrain, skis and boots are already in depth,
+        // main-light shadows stay enabled on Mobile/WebGL, and snow particles draw cleanly on top.
+        Tags { "RenderType" = "Transparent" "RenderPipeline" = "UniversalPipeline" "Queue" = "Geometry+450" }
+
+        Pass
+        {
+            Name "ForwardLit"
+            Tags { "LightMode" = "UniversalForward" }
+
+            Blend SrcAlpha OneMinusSrcAlpha
+            ZWrite Off
+            ZTest LEqual
+            Cull Back
+            Offset -1, -2
+
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT
+            #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
+            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
+            #pragma multi_compile_fog
+
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+
+            TEXTURE2D(_PisteLight); SAMPLER(sampler_PisteLight);
+
+            CBUFFER_START(UnityPerMaterial)
+                half4 _BaseColor;
+                half4 _ShadowTint;
+                half _Smoothness;
+                half _GrooveDepth;
+                float _PisteLightArea;
+                half4 _LampColor;
+            CBUFFER_END
+
+            float _MountainNight;
+
+            struct Attributes
+            {
+                float4 positionOS : POSITION;
+                float3 normalOS   : NORMAL;
+                float4 tangentOS  : TANGENT;    // xyz: lateral right axis, w: groove depth 0..1
+                float2 uv         : TEXCOORD0;  // ribbon: (-1..+1, 0); stamp: unit-disc coords
+            };
+
+            struct Varyings
+            {
+                float4 positionCS : SV_POSITION;
+                float3 positionWS : TEXCOORD0;
+                float3 normalWS   : TEXCOORD1;
+                float4 tangentWS  : TEXCOORD2;
+                float2 uv         : TEXCOORD3;
+                half   fog        : TEXCOORD4;
+            };
+
+            Varyings Vert(Attributes input)
+            {
+                Varyings o;
+                VertexPositionInputs p = GetVertexPositionInputs(input.positionOS.xyz);
+                o.positionCS = p.positionCS;
+                o.positionWS = p.positionWS;
+                o.normalWS = TransformObjectToWorldNormal(input.normalOS);
+                o.tangentWS = float4(TransformObjectToWorldNormal(input.tangentOS.xyz), input.tangentOS.w);
+                o.uv = input.uv;
+                o.fog = ComputeFogFactor(p.positionCS.z);
+                return o;
+            }
+
+            float Hash(float2 p)
+            {
+                float3 p3 = frac(float3(p.xyx) * 0.1031);
+                p3 += dot(p3, p3.yzx + 33.33);
+                return frac((p3.x + p3.y) * p3.z);
+            }
+
+            float Noise2(float2 p)
+            {
+                float2 i = floor(p);
+                float2 f = frac(p);
+                float2 u = f * f * (3.0 - 2.0 * f);
+                return lerp(lerp(Hash(i), Hash(i + float2(1.0, 0.0)), u.x),
+                            lerp(Hash(i + float2(0.0, 1.0)), Hash(i + float2(1.0, 1.0)), u.x), u.y);
+            }
+
+            half4 Frag(Varyings i) : SV_Target
+            {
+                float3 toEye = GetCameraPositionWS() - i.positionWS;
+                float distanceToEye = length(toEye);
+                half distFade = saturate((half)(1.0 - distanceToEye / 145.0));
+                if (distFade <= 0.005h) discard;
+
+                float rRaw = length(i.uv);
+                float2 dir2D = rRaw > 1e-4 ? i.uv / rRaw : float2(0.0, 0.0);
+
+                // Subtle crumbled-snow edge breakup so borders never look like straight painted stripes.
+                float edgeJitter = (Noise2(i.positionWS.xz * 7.5) - 0.5) * 0.11 * smoothstep(0.35, 0.90, rRaw);
+                float r = saturate(rRaw + edgeJitter);
+
+                float depth = saturate(i.tangentWS.w) * (float)_GrooveDepth;
+                half alpha = (half)(1.0 - smoothstep(0.74, 0.99, r)) * saturate((half)(depth * 1.45)) * distFade;
+                if (alpha < 0.01h) discard;
+
+                float3 N = normalize(i.normalWS);
+                float3 tRaw = i.tangentWS.xyz - N * dot(i.tangentWS.xyz, N);
+                float tLen = length(tRaw);
+                float3 T = tLen > 1e-5 ? tRaw / tLen : float3(1.0, 0.0, 0.0);
+                // In Unity left-handed space: right x up = forward.
+                float3 B = cross(T, N);
+                float3 outwardWS = T * dir2D.x + B * dir2D.y;
+
+                // Cross-section normal profile: concave inner wall tilts inward (-outwardWS) to
+                // create sunlit/shadowed groove banks; outer raised berm tilts outward (+outwardWS).
+                float wall = sin(saturate((r - 0.14) / 0.56) * 3.14159265);
+                float lip = sin(saturate((r - 0.64) / 0.30) * 3.14159265);
+                float tilt = (-wall * 0.92 + lip * 0.42) * depth;
+                float3 grooveN = normalize(N + outwardWS * tilt);
+
+                half cavity = (half)(1.0 - smoothstep(0.12, 0.68, r));
+                half lipMask = (half)lip;
+                half nightMask = 1.0h - saturate((half)_MountainNight);
+                half grain = (half)(Noise2(i.positionWS.xz * 18.0) - 0.5) * 0.045h;
+
+                half depthH = saturate((half)depth);
+                half ao = lerp(1.0h, 0.52h, cavity * depthH);
+                half3 albedo = _BaseColor.rgb * lerp(1.0h, 0.76h, cavity * depthH)
+                             * (1.0h + lipMask * 0.045h * depthH + grain);
+                albedo = saturate(albedo);
+
+                InputData data = (InputData)0;
+                data.positionWS = i.positionWS;
+                data.positionCS = i.positionCS;
+                data.normalWS = grooveN;
+                data.viewDirectionWS = toEye / max(distanceToEye, 1e-4);
+                data.shadowCoord = TransformWorldToShadowCoord(i.positionWS);
+                data.fogCoord = i.fog;
+                half3 rawGI = SampleSH(grooveN);
+                half3 cavityShift = lerp(half3(1.0h, 1.0h, 1.0h), _ShadowTint.rgb * 1.10h,
+                                         nightMask * (0.45h + 0.55h * cavity));
+                data.bakedGI = rawGI * cavityShift * ao;
+                data.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(i.positionCS);
+                data.shadowMask = half4(1, 1, 1, 1);
+
+                SurfaceData surface = (SurfaceData)0;
+                surface.albedo = albedo;
+                surface.smoothness = lerp(0.18h, _Smoothness, cavity);
+                surface.occlusion = ao;
+                surface.alpha = alpha;
+
+                // Night floodlights light ski grooves just like the surrounding snow.
+                float2 mapUV = i.positionWS.xz / (_PisteLightArea * 2.0) + 0.5;
+                half lamps = SAMPLE_TEXTURE2D(_PisteLight, sampler_PisteLight, mapUV).r;
+                surface.emission = albedo * _LampColor.rgb * (lamps * (half)_MountainNight * 0.95h);
+
+                half4 colour = UniversalFragmentPBR(data, surface);
+                colour.rgb = MixFog(colour.rgb, data.fogCoord);
+                return half4(colour.rgb, alpha);
+            }
+            ENDHLSL
+        }
+    }
+}

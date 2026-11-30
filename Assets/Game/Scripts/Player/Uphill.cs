@@ -12,6 +12,8 @@ namespace Mountain
     {
         public const float SkateGivesOut = 8f;         // deg: no more skating above this
         public const float HerringboneFrom = 3.5f, HerringboneLimit = 28f;     // deg
+        public const float HerringboneStopBelow = 2.3f, HerringboneStopAbove = 29f;     // deg hysteresis
+        public const float HerringboneEnterSpeedMargin = 0.55f, HerringboneExitSpeedMargin = 1.15f;
 
         /// <summary>The rise along the way the skis point, degrees (negative downhill).</summary>
         public static float Angle(Vector3 forward) => Mathf.Asin(Mathf.Clamp(forward.y, -1f, 1f)) * Mathf.Rad2Deg;
@@ -25,6 +27,20 @@ namespace Mountain
             if (uphill < HerringboneFrom || uphill > HerringboneLimit) return 0f;
             return uphill < 20f ? Mathf.Lerp(1.25f, 0.8f, Mathf.InverseLerp(HerringboneFrom, 20f, uphill))
                                 : Mathf.Lerp(0.8f, 0.35f, Mathf.InverseLerp(20f, HerringboneLimit, uphill));
+        }
+
+        /// <summary>
+        /// Whether skis should climb in herringbone, with slope and speed hysteresis so undulating
+        /// terrain around 3.5 degrees or transition speed never flickers between skate and climb.
+        /// </summary>
+        public static bool ShouldHerringbone(bool active, float uphill, float speed)
+        {
+            float minAngle = active ? HerringboneStopBelow : HerringboneFrom;
+            float maxAngle = active ? HerringboneStopAbove : HerringboneLimit;
+            if (uphill < minAngle || uphill > maxAngle) return false;
+            float pace = HerringboneSpeed(Mathf.Clamp(uphill, HerringboneFrom, HerringboneLimit));
+            float margin = active ? HerringboneExitSpeedMargin : HerringboneEnterSpeedMargin;
+            return pace > 0f && speed < pace + margin;
         }
 
         /// <summary>The steepest snow each machine can drive up, degrees.</summary>

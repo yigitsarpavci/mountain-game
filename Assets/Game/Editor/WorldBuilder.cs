@@ -248,13 +248,13 @@ namespace Mountain.EditorTools
         public static void BuildForest(string folder, Material bark, Material pine, Material snowCap)
         {
             plainPines.Clear();
-            Mesh Pine(string name, float girth, float tallness, int tiers)
+            Mesh Pine(string name, float girth, float tallness, int shape)
             {
-                var full = SaveMesh(folder, name, MakePineMesh(girth, tallness, tiers));
-                plainPines[full] = MakePineMesh(girth, tallness, tiers, true);
+                var full = SaveMesh(folder, name, MakePineMesh(girth, tallness, shape));
+                plainPines[full] = MakePineMesh(girth, tallness, shape, true);
                 return full;
             }
-            var kinds = new[] { Pine("PineTree", 1f, 1f, 3), Pine("PineSlim", 0.66f, 1.22f, 4), Pine("PineBroad", 1.22f, 0.82f, 3) };
+            var kinds = new[] { Pine("PineTree", 1f, 1.12f, 1), Pine("PineSlim", 0.7f, 1.38f, 2), Pine("PineBroad", 1.2f, 0.9f, 3) };
             var parent = new GameObject("Trees").transform;
             var random = new System.Random(7);       // fixed seed: same forest every build
             float Range(float a, float b) => a + (float)random.NextDouble() * (b - a);
@@ -281,8 +281,8 @@ namespace Mountain.EditorTools
                 go.AddComponent<Obstacle>();
                 var trunk = go.AddComponent<CapsuleCollider>();
                 trunk.radius = 0.3f;
-                trunk.height = 4f;
-                trunk.center = new Vector3(0f, 2f, 0f);
+                trunk.height = 6f;
+                trunk.center = new Vector3(0f, 3f, 0f);
                 placed++;
                 return true;
             }
@@ -528,47 +528,106 @@ namespace Mountain.EditorTools
         public static Mesh PlainPine(Mesh full) => plainPines.TryGetValue(full, out var plain) ? plain : full;
 
         /// <summary>
-        /// A low-polygon pine: trunk, three stacked cones and a snowy tip. Cheap enough for
-        /// thousands. The distant one leaves out the trunk and the undersides, and has a third
-        /// of the triangles: from hundreds of metres it looks the same.
+        /// A spruce: a tapering trunk, whorl on whorl of separate drooping boughs, each of its
+        /// own length and turn, with snow lying on top of it, and a thin leading shoot. The
+        /// distant one is a few ragged cones: from hundreds of metres it looks the same at a
+        /// tenth of the triangles. <paramref name="seed"/> fixes the shape of each kind.
         /// </summary>
-        static Mesh MakePineMesh(float girth, float tallness, int tiers, bool distant = false)
+        static Mesh MakePineMesh(float girth, float tallness, int seed, bool distant = false)
         {
             var vertices = new List<Vector3>();
-            var parts = new[] { new List<int>(), new List<int>(), new List<int>() };
-            int sides = distant ? 6 : 8;
+            var parts = new[] { new List<int>(), new List<int>(), new List<int>() };    // bark, needles, snow
+            var random = new System.Random(seed * 131 + 17);
+            float Range(float low, float high) => low + (float)random.NextDouble() * (high - low);
 
-            void Cone(int part, float bottom, float top, float bottomRadius, float topRadius)
+            // One triangle, turned so that it shows from above (or from below).
+            void Face(int part, Vector3 x, Vector3 y, Vector3 z, bool fromAbove = true)
             {
+                if (Vector3.Cross(y - x, z - x).y < 0f == fromAbove) (y, z) = (z, y);
+                int v = vertices.Count;
+                vertices.Add(x); vertices.Add(y); vertices.Add(z);
+                parts[part].Add(v); parts[part].Add(v + 1); parts[part].Add(v + 2);
+            }
+            Vector3 Ring(float angle, float radius, float height) => new(Mathf.Cos(angle) * radius, height, Mathf.Sin(angle) * radius);
+            // A cone's flank, with a rim that rises and falls so it does not read as a cone.
+            void Skirt(int part, float bottom, float top, float radius, int sides, float ragged, float turn)
+            {
+                var rim = new Vector3[sides];
                 for (int i = 0; i < sides; i++)
                 {
-                    float a = i * Mathf.PI * 2f / sides, b = (i + 1) * Mathf.PI * 2f / sides;
-                    Vector3 Ring(float angle, float radius, float y) => new(Mathf.Cos(angle) * radius, y, Mathf.Sin(angle) * radius);
-                    int v = vertices.Count;
-                    vertices.Add(Ring(a, bottomRadius, bottom));
-                    vertices.Add(Ring(b, bottomRadius, bottom));
-                    vertices.Add(Ring(b, topRadius, top));
-                    vertices.Add(Ring(a, topRadius, top));
-                    parts[part].AddRange(new[] { v, v + 3, v + 1, v + 1, v + 3, v + 2 });
-                    if (distant) continue;
-                    int u = vertices.Count;     // underside, so the branches are not see-through
-                    vertices.Add(Ring(a, bottomRadius, bottom));
-                    vertices.Add(Ring(b, bottomRadius, bottom));
-                    vertices.Add(new Vector3(0f, bottom + 0.15f, 0f));
-                    parts[part].AddRange(new[] { u, u + 1, u + 2 });
+                    float out_ = 1f + (i % 2 == 0 ? ragged : -ragged) * Range(0.6f, 1f);
+                    rim[i] = Ring(turn + i * Mathf.PI * 2f / sides, radius * out_, bottom + (i % 2 == 0 ? -0.22f : 0.18f) * ragged);
                 }
+                var apex = new Vector3(0f, top, 0f);
+                for (int i = 0; i < sides; i++) Face(part, rim[i], rim[(i + 1) % sides], apex);
             }
 
-            if (!distant) Cone(0, 0f, 1.6f * tallness, 0.26f * girth, 0.18f * girth);
-            float foot = 1.1f * tallness, crown = 4.65f * tallness;
-            for (int tier = 0; tier < tiers; tier++)
+            float foot = 1.0f * tallness, crown = 6.9f * tallness, apexAt = crown + 0.9f * tallness;
+            if (distant)
             {
-                float t = tier / (float)tiers;
-                float from = Mathf.Lerp(foot, crown - 0.9f, t);
-                float to = from + (crown - foot) / tiers * 1.55f;
-                Cone(1, from, Mathf.Min(to, crown + 0.1f), Mathf.Lerp(1.55f, 0.78f, t) * girth, Mathf.Lerp(0.34f, 0.28f, t) * girth);
+                for (int tier = 0; tier < 3; tier++)
+                {
+                    float t = tier / 3f, from = Mathf.Lerp(foot * 0.8f, crown - 1.3f, t);
+                    Skirt(1, from, from + (apexAt - foot) * 0.52f, Mathf.Lerp(1.45f, 0.75f, t) * girth, 7, 0.16f, tier * 0.7f);
+                }
+                Skirt(2, crown - 0.55f, apexAt + 0.05f, 0.42f * girth, 5, 0.2f, 0.3f);
             }
-            Cone(2, crown, crown + 0.75f * tallness, 0.4f * girth, 0.02f);
+            else
+            {
+                // The trunk, thinning upward.
+                for (int i = 0; i < 6; i++)
+                {
+                    float a1 = i * Mathf.PI / 3f, a2 = (i + 1) * Mathf.PI / 3f;
+                    Vector3 low1 = Ring(a1, 0.24f * girth, 0f), low2 = Ring(a2, 0.24f * girth, 0f);
+                    Vector3 high1 = Ring(a1, 0.07f * girth, crown), high2 = Ring(a2, 0.07f * girth, crown);
+                    int v = vertices.Count;
+                    vertices.Add(low1); vertices.Add(low2); vertices.Add(high2); vertices.Add(high1);
+                    parts[0].AddRange(new[] { v, v + 3, v + 1, v + 1, v + 3, v + 2 });
+                }
+                // A thin dark heart, so the sky does not show through the middle of the crown.
+                Skirt(1, foot + 0.1f, crown * 0.74f, 0.92f * girth, 9, 0.28f, 0.2f);
+                Skirt(1, crown * 0.45f, crown + 0.2f, 0.6f * girth, 7, 0.26f, 1.1f);
+
+                const int Whorls = 9;
+                for (int whorl = 0; whorl < Whorls; whorl++)
+                {
+                    float t = whorl / (Whorls - 1f);
+                    int boughs = t > 0.75f ? 5 : 6;
+                    float turn = whorl * 2.39996f;         // the golden angle: no boughs line up
+                    for (int k = 0; k < boughs; k++)
+                    {
+                        float angle = turn + (k + Range(-0.22f, 0.22f)) * Mathf.PI * 2f / boughs;
+                        float height = Mathf.Lerp(foot, crown - 0.15f, t) + Range(-0.22f, 0.22f);
+                        float reach = Mathf.Lerp(1.75f, 0.42f, Mathf.Pow(t, 0.9f)) * girth * Range(0.78f, 1.16f);
+                        float droop = reach * Mathf.Lerp(0.52f, 0.2f, t) * Range(0.75f, 1.25f);
+                        var way = new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle));
+                        var side = new Vector3(-way.z, 0f, way.x);
+                        var up = Vector3.up;
+
+                        var root = up * (height + 0.34f * reach);
+                        var spine = way * (reach * 0.55f) + up * (height - droop * 0.3f + 0.1f);
+                        var left = way * (reach * 0.58f) + side * (reach * 0.37f) + up * (height - droop * 0.62f);
+                        var right = way * (reach * 0.58f) - side * (reach * 0.37f) + up * (height - droop * 0.62f);
+                        var tip = way * reach + up * (height - droop * 0.72f);
+
+                        Face(1, root, left, spine); Face(1, root, spine, right);
+                        Face(1, left, tip, spine); Face(1, spine, tip, right);
+                        Face(1, root, left, tip, false); Face(1, root, tip, right, false);
+
+                        // Snow settled along the bough, short of its fringes.
+                        var cover = up * 0.075f;
+                        var crest = spine + up * 0.13f;
+                        var edgeL = Vector3.Lerp(root, left, 0.72f) + cover;
+                        var edgeR = Vector3.Lerp(root, right, 0.72f) + cover;
+                        var end = Vector3.Lerp(spine, tip, Range(0.3f, 0.65f)) + cover;
+                        var head = root + cover;
+                        Face(2, head, edgeL, crest); Face(2, head, crest, edgeR);
+                        Face(2, edgeL, end, crest); Face(2, crest, end, edgeR);
+                    }
+                }
+                Skirt(1, crown - 0.35f, apexAt, 0.34f * girth, 6, 0.2f, 0.9f);
+                Skirt(2, apexAt - 0.55f * tallness, apexAt + 0.12f, 0.15f * girth, 5, 0.18f, 0.1f);
+            }
 
             var mesh = new Mesh();
             mesh.SetVertices(vertices);
