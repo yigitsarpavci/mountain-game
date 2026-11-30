@@ -3,7 +3,9 @@
 [![Play in Browser](https://img.shields.io/badge/Play%20in%20Browser-itch.io-FA5C5C?logo=itchdotio&logoColor=white)](https://yigitsarpavci.itch.io/mountain-game)
 [![Unity](https://img.shields.io/badge/Engine-Unity%206%20(URP)-000000?logo=unity&logoColor=white)](#build--run)
 [![Language: C#](https://img.shields.io/badge/Language-C%23%20%7C%20HLSL-239120?logo=csharp&logoColor=white)](#repository-layout)
-[![EditMode Tests](https://img.shields.io/badge/Tests-351%2B%20EditMode-brightgreen)](#tests--builds)
+[![EditMode Tests](https://img.shields.io/badge/Tests-390%20EditMode-brightgreen)](#tests--builds)
+[![Security: CodeQL](https://img.shields.io/badge/security-CodeQL%20%7C%20Dependabot-success?logo=github)](https://github.com/yigitsarpavci/mountain-game/security)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 An open-world alpine sports game built with **Unity 6000.6.11f1 (URP)**, **C#**, and custom **HLSL** shaders. Explore two full mountains, ski or snowboard down groomed pistes and off-piste heli-ski bowls, ride five types of lifts, and spend time in the base village. Targets **macOS** and **WebGL** (playable in browser on [itch.io](https://yigitsarpavci.itch.io/mountain-game)); mobile touch controls are not implemented yet.
 
@@ -148,7 +150,7 @@ Mapped in code (not yet verified with a physical controller on PC/WebGL): Left s
 
 - No mobile touch controls or iOS build module; Windows build has not been generated.
 - UI is built with Unity IMGUI (in-game text is Turkish) without a main/pause/settings menu.
-- Crash behavior uses authored animations rather than ragdoll physics; minimal procedural audio.
+- Falls use a small position-based ragdoll (`FallRagdoll`, 15 points) rather than full physics-engine ragdolls; audio is procedural and minimal.
 - Snow Park is exclusive to Zirve Mountain; single-player only.
 
 ---
