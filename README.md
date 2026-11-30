@@ -150,3 +150,9 @@ Mapped in code (not yet verified with a physical controller on PC/WebGL): Left s
 - UI is built with Unity IMGUI (in-game text is Turkish) without a main/pause/settings menu.
 - Crash behavior uses authored animations rather than ragdoll physics; minimal procedural audio.
 - Snow Park is exclusive to Zirve Mountain; single-player only.
+
+---
+
+## License & Security
+
+Released under the [MIT License](LICENSE). For vulnerability reporting, see [SECURITY.md](SECURITY.md).
