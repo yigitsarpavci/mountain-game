@@ -7,9 +7,7 @@
 [![Security: CodeQL](https://img.shields.io/badge/security-CodeQL%20%7C%20Dependabot-success?logo=github)](https://github.com/yigitsarpavci/mountain-game/security)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-An open-world alpine sports game built with **Unity 6000.6.11f1 (URP)**, **C#**, and custom **HLSL** shaders. Explore two full mountains, ski or snowboard down groomed pistes and off-piste heli-ski bowls, ride five types of lifts, and spend time in the base village. Targets **macOS** and **WebGL** (playable in browser on [itch.io](https://yigitsarpavci.itch.io/mountain-game)); mobile touch controls are not implemented yet.
-
-> **AI-assisted development note:** Most of the codebase was generated with AI assistance (Claude and Antigravity) under the author's direction, architecture, and review.
+An open-world alpine sports game built in **Unity 6 (URP)** with **C#** and custom **HLSL** shaders. Ski or snowboard down two full mountains (30 pistes and link trails served by 20 lifts of five types), drop into off-piste heli-ski bowls, and unwind in a base village with a lodge lounge and mini-games. Maps, models, textures and audio are all generated from code. Single-player; targets **macOS** and **WebGL** (playable in the browser on [itch.io](https://yigitsarpavci.itch.io/mountain-game)). Mobile touch controls are not implemented yet.
 
 ---
 
