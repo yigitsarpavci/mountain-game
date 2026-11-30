@@ -5,6 +5,8 @@ için [docs/GOREV-DOKUMU.md](docs/GOREV-DOKUMU.md).
 
 ## Büyük işler
 
+- [ ] **ACİL, web sürümünde siyah ekran:** son web derlemesinde arayüz görünüyor ama 3D dünya simsiyah
+      (`UberPost` gölgelendiricisi derlemeden atılıyor). Düzelmeden itch.io'ya gönderilmemeli.
 - [ ] **Batonlar:** kayarken, özellikle slalomda (art arda dönüşlerde) batonlar arada tuhaf hareketler
       yapıyor. Baton saplama zamanlaması, ellerle birlikte yumuşak geçiş ve batonun gövdeye ya da kara
       girmemesi elle oynayarak incelenip düzeltilmeli.
@@ -36,7 +38,6 @@ için [docs/GOREV-DOKUMU.md](docs/GOREV-DOKUMU.md).
   - rulette sayıya ve gruplara bahis, fişi masaya yerleştirme
   - pokerde serbest bahis miktarı, artırma ve rakiplerde daha iyi davranış
   - kumarhane sesleri, daha canlı müşteriler ve çalışanlar, daha ayrıntılı iç mekân
-    ortaya koymak anlamında kullanılır)
   - para her zaman yalnızca oyun parası kalacak
 - [ ] **Boğaziçi (BOUN) kayak ve snowboard takımı ürünleri:** bilerek yapılmadı. Takımın adını, logosunu ya da
       tasarımını kullanmadan önce takımdan **izin alınmalı**.
@@ -71,7 +72,6 @@ için [docs/GOREV-DOKUMU.md](docs/GOREV-DOKUMU.md).
 
 ## Gerçekçilik ve görünüm
 
-- [ ] Fiziksel, gerçekçi düşme (eklemli gövde); şu anki düşme hazır bir animasyon
 - [ ] Daha doğal insan hareketi: uzaktaki insanlar hazır duruşlar arasında geçiş yapıyor, lifttekiler hareketsiz
 - [ ] Daha iyi ağaç, kaya, karakter, at ve araç modelleri; daha ayrıntılı kar
 - [ ] Lifte binerken ve eşya taşırken kalan iç içe geçmeleri elle oynayarak aramak ve düzeltmek
@@ -90,7 +90,8 @@ için [docs/GOREV-DOKUMU.md](docs/GOREV-DOKUMU.md).
 - [ ] **Daha fazla kış sporu:** wingsuit, snowkite, buz pateni (çarşıdaki buz pisti şu an yalnızca görünüm),
       kros kayağı, snowshoe yürüyüşü. Wingsuit ve diğerleri için önce araştırma yapılıp notları yazılmalı.
 - [ ] **Daha fazla kıyafet:** şu an renk takımları ve iki karakter var; farklı mont, pantolon, kask, gözlük,
-      kayak ve board tasarımları eklenebilir.
+      kayak ve board tasarımları eklenebilir; oyuncu kıyafetini, kayağını ve board'unu oyun içinde seçip
+      değiştirebilmeli.
 - [ ] **Daha fazla harita:** başka dağlar. Bansko haritasına Snow Park ve ray eklenebilir.
 
 ## Yayın ve paylaşım
