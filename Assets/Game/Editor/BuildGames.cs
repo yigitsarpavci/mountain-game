@@ -33,10 +33,13 @@ namespace Mountain.EditorTools
                 EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.WebGL, BuildTarget.WebGL);
             Directory.CreateDirectory("Builds/Web");
             PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Gzip;
-            PlayerSettings.WebGL.decompressionFallback = true;
-            // Growing the web player's memory copies all of it and stalls the game, so it starts
-            // with enough. The code is compiled for speed rather than for a small download.
-            PlayerSettings.WebGL.initialMemorySize = 512;
+            // The browser unpacks the files itself (itch.io labels .gz files so it can). The
+            // page's own unpacking loaded the game through a temporary "blob:" address, which
+            // failed in Safari: "both async and sync fetching of the wasm failed".
+            PlayerSettings.WebGL.decompressionFallback = false;
+            // Safari can refuse a large block of memory up front, so it starts small and grows.
+            // The code is compiled for speed rather than for a small download.
+            PlayerSettings.WebGL.initialMemorySize = 32;
             PlayerSettings.SetIl2CppCodeGeneration(UnityEditor.Build.NamedBuildTarget.WebGL, UnityEditor.Build.Il2CppCodeGeneration.OptimizeSpeed);
             EditorUserBuildSettings.SetPlatformSettings("WebGL", "CodeOptimization", "RuntimeSpeed");
             var options = new BuildPlayerOptions
@@ -79,6 +82,22 @@ namespace Mountain.EditorTools
             html = html.Replace(footer, "<p style=\"max-width:960px;margin:6px 0;font:13px/1.4 sans-serif;color:#555\">"
                 + "Browser demo with lighter graphics. For the full game, download the computer version from "
                 + "<a href=\"https://github.com/yigitsarpavci/mountain-game/releases/latest\" target=\"_blank\" rel=\"noopener\">GitHub Releases</a>.</p>\n      " + footer);
+            // While the game is still loading Unity does not ask errorHandler: it opens its dialog
+            // straight away. So the empty browser message is also stopped before Unity hears it.
+            // This listener has to be there before the loader adds its own.
+            const string beforeLoader = "var script = document.createElement(\"script\");";
+            if (!html.Contains(beforeLoader))
+            {
+                Debug.LogError($"[BuildWeb] {path} has changed: the early error filter was not applied.");
+                return;
+            }
+            html = html.Replace(beforeLoader, @"window.addEventListener(""error"", function(event) {
+        if (event.message !== ""Script error."" || event.filename || event.error) return;
+        event.stopImmediatePropagation();
+        console.warn('Ignored a ""Script error."" with no details (raised by the browser, not by the game).');
+      }, true);
+
+      " + beforeLoader);
             File.WriteAllText(path, html);
         }
 
