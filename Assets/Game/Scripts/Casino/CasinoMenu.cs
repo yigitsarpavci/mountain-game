@@ -302,9 +302,11 @@ namespace Mountain
                     if (Button(new Rect(row.x + Drinks.Length * 200, row.y, 90, row.height), "Geri")) drinks = false;
                 }
                 else if (Button(new Rect(row.x, row.y, 300, row.height), free ? "Ücretsiz içki söyle" : "Garson yolda...", free)) drinks = true;
+                // F and Esc close the panel but leave you at the table; Boşluk then gets up.
+                if (!drinks) ui.Label(new Rect(row.x + 320, row.y, row.width - 540, row.height), "F / Esc: paneli kapat", 20, UiKit.Soft, TextAnchor.MiddleCenter);
                 if (Button(new Rect(row.xMax - 190, row.y, 190, row.height), "Kalk")) system.rider.StandUp();
             }
-            else if (Button(new Rect(row.xMax - 190, row.y, 190, row.height), "Kapat (F)")) system.Show(InteractionSystem.Screen_.None);
+            else if (Button(new Rect(row.xMax - 190, row.y, 190, row.height), "Kapat (F / Esc)")) system.Show(InteractionSystem.Screen_.None);
         }
 
         bool Order(CasinoFloor floor, string name, Emote emote)

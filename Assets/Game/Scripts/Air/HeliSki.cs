@@ -34,8 +34,8 @@ namespace Mountain
         public float RotorPower => power;
         public string Prompt => state switch
         {
-            State.Spooling => "Pervane hızlanıyor...  •  Z veya F: hemen var",
-            State.Out => "Shift: hızlandır  •  fare: etrafa bak  •  Z veya F: hemen var",
+            State.Spooling => ControlHints.HeliSpooling,
+            State.Out => ControlHints.HeliFlight,
             _ => ""
         };
 

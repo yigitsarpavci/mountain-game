@@ -6,12 +6,14 @@ namespace Mountain
 {
     /// <summary>
     /// The in-game display: where you are, speed, the few keys that matter right now, and a
-    /// full list of controls on H. Will become a touch interface for the phone.
+    /// short list of controls on H. Will become a touch interface for the phone.
+    /// What is shown when is decided in <see cref="ControlHints"/>.
     /// </summary>
     public class PrototypeHud : MonoBehaviour
     {
-        const float WelcomeSeconds = 12f, MessageSeconds = 3.5f, ControlsWidth = 1720f;
+        const float WelcomeSeconds = 12f, MessageSeconds = 3.5f, ControlsWidth = 1380f, ControlsHeight = 700f;
         const float NarrowestWidth = 1280f;      // the corner cards still fit side by side
+        const float AirDelay = 0.3f;             // a bump on the piste is not yet a jump
         static readonly System.Globalization.CultureInfo Turkish = new("tr-TR");
         static readonly Color Dark = new(0.1f, 0.05f, 0f);
 
@@ -29,6 +31,9 @@ namespace Mountain
         string shownPrompt;
         List<Choice> choices;
         readonly float[] below = new float[4];
+        HintState hint;
+        float airFor;
+        bool inVillage;
 
         // Nothing here uses automatic layout, which would cost an extra pass and garbage every frame.
         void Awake() => useGUILayout = false;
@@ -36,7 +41,10 @@ namespace Mountain
         void Update()
         {
             if (rider && rider.Body)
+            {
                 speedShown = Mathf.Lerp(speedShown, rider.SpeedKmh, 1f - Mathf.Exp(-12f * Time.deltaTime));
+                ReadHintState();
+            }
             var keys = Keyboard.current;
             if (keys == null) return;
             if (help)
@@ -47,6 +55,27 @@ namespace Mountain
             {
                 help = true;
             }
+        }
+
+        /// <summary>What the key hints depend on, once a frame.</summary>
+        void ReadHintState()
+        {
+            airFor = rider.Grounded ? 0f : airFor + Time.deltaTime;
+            hint = new HintState
+            {
+                Kind = rider.Kind,
+                StoredGear = rider.StoredGear,
+                Grounded = airFor < AirDelay,
+                Grinding = rider.Grinding,
+                WingOpen = rider.WingOpen,
+                Crashed = rider.Crashed,
+                Carried = rider.Carried,
+                Sitting = rider.Sitting,
+                Indoors = IndoorArea.At(rider.Body.position) != null,
+                InVillage = inVillage,
+                CanChangeRide = rider.CanChangeRide(),
+                Speed = rider.Body.linearVelocity.magnitude
+            };
         }
 
         void OnGUI()
@@ -95,6 +124,7 @@ namespace Mountain
             int piste = MountainShape.PisteAt(position.x, position.z, out float onPiste);
             var map = MountainShape.Map;
             bool village = (new Vector2(position.x, position.z) - map.Village).magnitude < map.VillageRadius + 10f;
+            inVillage = village;
             bool start = map.Id == MapId.Zirve && new Vector2(position.x, position.z).magnitude < 40f;
             bool onRun = !village && !start && piste >= 0 && onPiste > 0.5f;
             string place = village ? "Çarşı" : start ? "Zirve" : onRun ? MountainShape.Pistes[piste].Name : "Pist dışı";
@@ -177,47 +207,22 @@ namespace Mountain
             ui.Label(chip, action, 20, Dark, TextAnchor.MiddleCenter, true);
         }
 
-        // The lists of hints are made once: this is asked for every frame.
-        static readonly (string, string)[]
-            GrindKeys = { ("A D", "çevir"), ("Boşluk", "atla") },
-            WingGroundKeys = { ("W", "hızlan"), ("Boşluk", "havalan (hız gerekir)"), ("O", "kanadı kapat") },
-            WingAirKeys = { ("A D", "dön"), ("W", "alçal / in"), ("S", "frenle / süzül"), ("O", "kanadı kapat") },
-            SledKeys = { ("W", "it / yaslan"), ("A D", "yönlendir"), ("S", "topukla fren"), ("L", "in") },
-            HorseKeys = { ("W", "yürüt → tırıs → eşkin"), ("Shift", "dörtnal"), ("S", "dizgin / geri"), ("Boşluk", "atla"), ("P", "in") },
-            AtvKeys = { ("W S", "gaz / fren"), ("A D", "direksiyon"), ("V", "in") },
-            CarKeys = { ("W S", "gaz / fren"), ("A D", "direksiyon"), ("X", "in") },
-            SnowmobileKeys = { ("W S", "gaz / fren"), ("A D", "direksiyon"), ("Y", "in") },
-            AirKeys = { ("A D", "dön"), ("Shift + W S", "takla"), ("Q", "tutuş") },
-            SkiKeys = { ("W", "it / çömel"), ("A D", "carving"), ("S", "fren"), ("Boşluk", "zıpla"), ("E", "çıkar") },
-            BoardKeys = { ("W", "it / çömel"), ("A D", "carving"), ("S", "fren"), ("Boşluk", "zıpla"), ("B", "çıkar") },
-            CarriedSkiKeys = { ("W A S D", "yürü"), ("E", "giy"), ("N", "elde / sırtta") },
-            CarriedBoardKeys = { ("W A S D", "yürü"), ("B", "giy"), ("N", "elde / sırtta") },
-            WalkKeys = { ("W A S D", "yürü"), ("E", "kayak"), ("B", "snowboard") };
-
-        /// <summary>Only the keys that are useful right now.</summary>
-        (string, string)[] CurrentKeys()
+        /// <summary>A card with a row of keys in it, whose keycaps start at the given height.</summary>
+        void KeyRow(float y, (string, string)[] keys, Color colour)
         {
-            if (rider.Grinding) return GrindKeys;
-            if (rider.WingOpen) return rider.Grounded ? WingGroundKeys : WingAirKeys;
-            if (rider.Kind == MoveKind.Sled) return SledKeys;
-            if (rider.Kind == MoveKind.Horse) return HorseKeys;
-            if (rider.IsDriving)
-                return rider.Kind == MoveKind.Atv ? AtvKeys : rider.Kind == MoveKind.Car ? CarKeys : SnowmobileKeys;
-            if (rider.IsSliding && !rider.Grounded) return AirKeys;
-            if (rider.IsSliding) return rider.IsSkiing ? SkiKeys : BoardKeys;
-            if (rider.StoredGear != MoveKind.Walk)
-                return rider.StoredGear == MoveKind.Ski ? CarriedSkiKeys : CarriedBoardKeys;
-            return WalkKeys;
+            float total = 20f;
+            foreach (var (key, action) in keys) total += ui.KeyWidth(key, action) + 28f;
+            ui.Sheet(new Rect(24, y - 11, total, 58), colour);
+            float x = 42f;
+            foreach (var (key, action) in keys) x += ui.Key(x, y, key, action) + 28f;
         }
 
         void Hints()
         {
-            float y = ui.Height - 62f, total = 20f;
-            var keys = CurrentKeys();
-            foreach (var (key, action) in keys) total += ui.KeyWidth(key, action) + 28f;
-            ui.Sheet(new Rect(24, y - 11, total, 58), UiKit.Card);
-            float x = 42f;
-            foreach (var (key, action) in keys) x += ui.Key(x, y, key, action) + 28f;
+            float y = ui.Height - 62f;
+            // Only the keys that do something right now (see ControlHints).
+            var keys = ControlHints.Current(hint);
+            if (keys.Length > 0) KeyRow(y, keys, UiKit.Card);
 
             // The way to everything else; prominent at the start, quieter afterwards.
             bool welcome = Time.timeSinceLevelLoad < WelcomeSeconds;
@@ -225,6 +230,10 @@ namespace Mountain
             ui.Sheet(new Rect(24, y - 79, width, 56), welcome ? new Color(0.55f, 0.29f, 0.05f, 0.88f) : new Color(0.055f, 0.085f, 0.13f, 0.56f));
             float at = 42f + ui.Key(42f, y - 68, "H", "tüm kontroller") + 28f;
             ui.Key(at, y - 68, "M", "harita");
+
+            // On foot in the village: what can be got on.
+            var rides = ControlHints.Village(hint);
+            if (rides.Length > 0) KeyRow(y - 141f, rides, new Color(0.055f, 0.085f, 0.13f, 0.6f));
         }
 
         static readonly HashSet<string> KeyNames = new()
@@ -319,20 +328,6 @@ namespace Mountain
             }
         }
 
-        // Four columns, each with one or two groups, so the whole list fits on one screen.
-        static readonly (int column, string title, (string, string)[] keys)[] AllControls =
-        {
-            (0, "KAYAK VE SNOWBOARD", new[] { ("W", "it / yokuş tırman / çömel"), ("A D", "carving dönüş"), ("S", "fren"), ("Boşluk", "zıpla") }),
-            (0, "HAVADA", new[] { ("A D", "dönüş"), ("Shift + W S", "takla"), ("Q", "tutuş") }),
-            (1, "EKİPMAN", new[] { ("E", "kayak giy / çıkar"), ("B", "snowboard"), ("N", "elde / sırtta taşı"), ("O", "kanat (kayakla)"), ("K", "karakter") }),
-            (1, "ARAÇ VE BİNEK", new[] { ("V", "ATV"), ("X", "araba"), ("Y", "kar motoru"), ("L", "kızak"), ("P", "at (Shift: dörtnal)") }),
-            (2, "GEZİNME", new[] { ("M", "harita"), ("1 – 9", "istasyona git"), ("Shift", "koş / lift hızlandır"), ("R", "son istasyona dön") }),
-            (2, "LİFT VE ÇARŞI", new[] { ("F", "lift / heli-ski / kullan"), ("Z", "lift / heli atla"), ("P", "liftte bakış açısı"),
-                                         ("J", "içki"), ("U", "sigara") }),
-            (3, "KAMERA", new[] { ("Fare", "sürükle: etrafa bak"), ("Tekerlek", "yaklaş / uzaklaş"), ("C", "kamerayı ortala") }),
-            (3, "DÜNYA", new[] { ("T", "günün saati"), ("G", "hava durumu"), ("H", "bu pencereyi kapat") })
-        };
-
         void Controls()
         {
             // The view behind is dimmed so that the list reads easily.
@@ -342,22 +337,23 @@ namespace Mountain
             var previous = GUI.matrix;
             GUI.matrix *= Matrix4x4.Scale(new Vector3(fit, fit, 1f));
 
-            var card = new Rect(ui.Width / fit * 0.5f - ControlsWidth * 0.5f, ui.Height / fit * 0.5f - 340f, ControlsWidth, 680f);
+            var card = new Rect(ui.Width / fit * 0.5f - ControlsWidth * 0.5f, ui.Height / fit * 0.5f - ControlsHeight * 0.5f, ControlsWidth, ControlsHeight);
             ui.Sheet(card, new Color(0.035f, 0.06f, 0.1f, 0.95f));
             ui.Label(new Rect(card.x, card.y + 22, card.width, 48), "KONTROLLER", 34, Color.white, TextAnchor.MiddleCenter, true);
-            ui.Flat(new Rect(card.x + 40, card.y + 88, card.width - 80, 1.5f), new Color(1f, 1f, 1f, 0.16f));
+            ui.Label(new Rect(card.x, card.y + 66, card.width, 28), ControlHints.HelpNote, 19, UiKit.Soft, TextAnchor.MiddleCenter);
+            ui.Flat(new Rect(card.x + 40, card.y + 102, card.width - 80, 1.5f), new Color(1f, 1f, 1f, 0.16f));
 
-            float columnWidth = (ControlsWidth - 80f) / 4f;
+            float columnWidth = (ControlsWidth - 80f) / ControlHints.Columns;
             System.Array.Clear(below, 0, below.Length);
-            foreach (var (column, title, keys) in AllControls)
+            foreach (var (column, title, keys) in ControlHints.Help)
             {
                 // Within a column the words line up after the widest key.
                 float caps = 0f;
-                foreach (var group in AllControls)
+                foreach (var group in ControlHints.Help)
                     if (group.column == column)
                         foreach (var (key, _) in group.keys) caps = Mathf.Max(caps, ui.CapWidth(key));
                 float x = card.x + 48f + column * columnWidth;
-                float y = card.y + 108f + below[column];
+                float y = card.y + 120f + below[column];
                 ui.Label(new Rect(x, y, columnWidth, 32), title, 20, UiKit.Accent, TextAnchor.MiddleLeft, true);
                 y += 40f;
                 foreach (var (key, action) in keys)
@@ -365,7 +361,7 @@ namespace Mountain
                     ui.Key(x, y, key, action, caps);
                     y += 38f;
                 }
-                below[column] = y + 18f - card.y - 108f;
+                below[column] = y + 18f - card.y - 120f;
             }
             var closeRect = new Rect(card.center.x - 150f, card.yMax - 60f, 300f, 44f);
             ui.Panel(closeRect, closeRect.Contains(Event.current.mousePosition) ? UiKit.Accent : UiKit.Card);

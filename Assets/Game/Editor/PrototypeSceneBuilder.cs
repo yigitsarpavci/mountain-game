@@ -140,6 +140,7 @@ namespace Mountain.EditorTools
             wing.second = MakeMaterial("WingB", new Color(0.05f, 0.3f, 0.62f), 0.25f);
             wing.line = dark;
             BuildHeli(rider, flake);
+            SummitBuilder.Build(Folder, MakeMaterial, MakeGlass, MakePlanks(), casinoFloor.crowd);
 
             // Mounted last, so woods and boulders keep clear of everything built above.
             WorldBuilder.BuildForest(Folder, bark, pine, MakeMaterial("SnowCap", new Color(0.86f, 0.9f, 0.96f), 0.1f));
@@ -151,7 +152,7 @@ namespace Mountain.EditorTools
 
             // Fuse everything that stands still, so thousands of objects draw as a few hundred.
             int meshes = 0;
-            foreach (var group in new[] { "Rocks", "Floodlights", "Signs", "Park Rails", "Boundary", "Village", "Helipad" })
+            foreach (var group in new[] { "Rocks", "Floodlights", "Signs", "Park Rails", "Boundary", "Village", "Summit", "Helipad" })
             {
                 var root = GameObject.Find(group);
                 if (root) meshes += StaticMerger.Merge(Folder, group, root.transform, 320f);

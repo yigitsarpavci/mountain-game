@@ -387,6 +387,27 @@ public static class Shots
             cam.transform.position = eye;
             cam.transform.LookAt(best + Vector3.up * 4f);
         }
+        else if (kind == "summit" || kind == "hints")
+        {
+            // The start area from above and behind the rider; "hints" also opens the help card.
+            m.Respawn();
+            await Wait(1.2f);
+            if (kind == "hints")
+            {
+                // The help card has no input of its own to press from here: its switch is set.
+                var hud = Object.FindAnyObjectByType<PrototypeHud>();
+                typeof(PrototypeHud).GetField("help", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).SetValue(hud, true);
+                await Wait(0.5f);
+            }
+            else
+            {
+                Time.timeScale = 0.01f;
+                cam.enabled = false;
+                var at = m.transform.position;
+                cam.transform.position = at + new Vector3(34f, 19f, -34f);
+                cam.transform.LookAt(at + Vector3.up * 1.5f);
+            }
+        }
         else if (kind.StartsWith("run"))
         {
             m.TravelTo(1);

@@ -67,8 +67,7 @@ namespace Mountain
         }
 
         // The words on screen are only put together again when they would read differently.
-        const string RideDrag = "P: içeriden / dışarıdan gör  •  fare: etrafa bak  •  Shift: hızlandır  •  F: bırak  •  Z: hemen var";
-        const string RideHanging = "P: içeriden / dışarıdan gör  •  fare: etrafa bak  •  Shift: hızlandır  •  Z veya F: hemen var";
+        // What they say lives in ControlHints, where the keys they name are checked by the tests.
         LiftLine promptLine;
         int promptKey;
         string promptText;
@@ -115,14 +114,14 @@ namespace Mountain
             if (!FindStation(out var line, out bool fromTop)) return;
             if (rider.IsDriving || rider.Kind == MoveKind.Sled)
             {
-                bool sled = rider.Kind == MoveKind.Sled;
-                if (NewWords(line, sled ? -1 : -2))
-                    promptText = $"{line.Title}: binmek için önce {(sled ? "kızaktan" : "araçtan")} in";
+                // Which key gets off depends on what is being ridden.
+                if (NewWords(line, -100 - (int)rider.Kind))
+                    promptText = ControlHints.GetOffFor(rider.Kind, line.Title);
                 Prompt = promptText;
                 return;
             }
             if (NewWords(line, fromTop ? -3 : -4))
-                promptText = $"F: {line.Title} ile {(fromTop ? "aşağı in" : "yukarı çık")}  •  Z: {(fromTop ? "vadiye" : "tepeye")} ışınlan";
+                promptText = ControlHints.Station(line.Title, fromTop);
             Prompt = promptText;
             if (LiftInput.BoardPressed()) Board(line, fromTop);
             else if (LiftInput.TeleportPressed()) Teleport(line, fromTop);
@@ -133,7 +132,7 @@ namespace Mountain
             float seconds = waiting.SecondsUntil(downward ? waiting.Loop.BoardDown : waiting.Loop.BoardUp);
             if (walkingToChair)
             {
-                if (NewWords(waiting, -5)) promptText = $"{waiting.Title}: biniş yerine geçiliyor  •  Z: beklemeden ışınlan";
+                if (NewWords(waiting, -5)) promptText = ControlHints.WalkingToChair(waiting.Title);
                 Prompt = promptText;
                 if (LiftInput.TeleportPressed())
                 {
@@ -145,7 +144,7 @@ namespace Mountain
             }
             int whole = Mathf.CeilToInt(seconds);
             if (NewWords(waiting, whole))
-                promptText = $"{waiting.Title}: sıradaki {whole} saniye sonra geliyor  •  F: vazgeç  •  Z: beklemeden ışınlan";
+                promptText = ControlHints.Waiting(waiting.Title, whole);
             Prompt = promptText;
             if (rider.Crashed || rider.IsDriving || !Near(rider.transform.position, GateAt(waiting, downward), WaitReach)
                 || LiftInput.BoardPressed())
@@ -211,7 +210,7 @@ namespace Mountain
         void UpdateRide()
         {
             bool snow = LiftLayout.OnSnowAllTheWay(riding.Kind);
-            Prompt = snow ? RideDrag : RideHanging;
+            Prompt = snow ? ControlHints.RideDrag : ControlHints.RideHanging;
             riding.Rate = !boardingCabin && LiftInput.Hurry() ? HurryFactor : 1f;
             if (LiftInput.ViewPressed())
             {

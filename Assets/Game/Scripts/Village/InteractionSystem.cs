@@ -127,8 +127,7 @@ namespace Mountain
             if (rider.Sitting)
             {
                 var seat = Nearby;
-                Prompt = CasinoStation.Active ? "F: oyun paneli  •  Boşluk: kalk"
-                       : seat && seat.kind == PlaceKind.CafeSeat ? "F: sipariş ver  •  Boşluk: kalk" : "F veya Boşluk: kalk";
+                Prompt = ControlHints.SittingPrompt(CasinoStation.Active != null, seat && seat.kind == PlaceKind.CafeSeat);
                 if (use)
                 {
                     if (CasinoStation.Active) Show(Screen_.Casino);
@@ -140,7 +139,11 @@ namespace Mountain
 
             Nearby = FindNearby();
             Prompt = "";
-            if (!Nearby) return;
+            if (!Nearby)
+            {
+                Prompt = GetOffPrompt();
+                return;
+            }
             if (Nearby != promptFor)
             {
                 promptFor = Nearby;
@@ -166,6 +169,11 @@ namespace Mountain
         public Interactable FindNearby()
         {
             if (places == null || rider.Kind != MoveKind.Walk || rider.Crashed || rider.Carried) return null;
+            return Closest();
+        }
+
+        Interactable Closest()
+        {
             Interactable best = null;
             float nearest = float.MaxValue;
             foreach (var place in places)
@@ -178,6 +186,29 @@ namespace Mountain
                 }
             }
             return best;
+        }
+
+        Interactable offFor;                // the place the get-off words are for
+        MoveKind offKind;
+        string offPrompt = "";
+
+        /// <summary>
+        /// Stopping beside a place on skis, a vehicle or a horse: places are used on foot, so
+        /// it says which key gets off. Nothing while passing through at speed.
+        /// </summary>
+        string GetOffPrompt()
+        {
+            if (places == null || rider.Kind == MoveKind.Walk || rider.Crashed || rider.Carried || rider.Sitting) return "";
+            if (rider.Body.linearVelocity.sqrMagnitude > 16f) return "";
+            var place = Closest();
+            if (!place) return "";
+            if (place != offFor || rider.Kind != offKind)
+            {
+                offFor = place;
+                offKind = rider.Kind;
+                offPrompt = ControlHints.GetOffFor(rider.Kind, place.title);
+            }
+            return offPrompt;
         }
 
         public void Use(Interactable place)
