@@ -20,7 +20,9 @@ namespace Mountain.EditorTools
                 scenes = Scenes,
                 locationPathName = "Builds/macOS/MountainGame.app",
                 target = BuildTarget.StandaloneOSX,
-                options = BuildOptions.None
+                // A quick rebuild straight after a web build left out the ambient occlusion
+                // files: a black screen and one error every frame. So the cache is cleared.
+                options = BuildOptions.CleanBuildCache
             };
             var report = BuildPipeline.BuildPlayer(options);
             Debug.Log($"[BuildMacOS] {report.summary.result} size={report.summary.totalSize / (1024f * 1024f):F1}MB time={report.summary.totalTime.TotalSeconds:F1}s errors={report.summary.totalErrors}");
