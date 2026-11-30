@@ -5,8 +5,9 @@ için [docs/GOREV-DOKUMU.md](docs/GOREV-DOKUMU.md).
 
 ## Büyük işler
 
-- [ ] **ACİL, web sürümünde siyah ekran:** son web derlemesinde arayüz görünüyor ama 3D dünya simsiyah
-      (`UberPost` gölgelendiricisi derlemeden atılıyor). Düzelmeden itch.io'ya gönderilmemeli.
+- [x] **ACİL, web sürümünde siyah ekran:** `BuildGames` derleme öncesi hedef platform geçişi + URP
+      `m_StripUnusedPostProcessingVariants` kapatılarak çözüldü (`UberPost` 0 → 720 varyant, tarayıcıda
+      doğrulandı, `butler` ile itch.io `#2550011` yayına alındı).
 - [ ] **Batonlar:** kayarken, özellikle slalomda (art arda dönüşlerde) batonlar arada tuhaf hareketler
       yapıyor. Baton saplama zamanlaması, ellerle birlikte yumuşak geçiş ve batonun gövdeye ya da kara
       girmemesi elle oynayarak incelenip düzeltilmeli.

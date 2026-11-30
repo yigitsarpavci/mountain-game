@@ -12,6 +12,8 @@ namespace Mountain.EditorTools
         [MenuItem("Mountain/Build macOS")]
         public static void BuildMacOS()
         {
+            if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.StandaloneOSX)
+                EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.Standalone, BuildTarget.StandaloneOSX);
             Directory.CreateDirectory("Builds/macOS");
             var options = new BuildPlayerOptions
             {
@@ -27,6 +29,8 @@ namespace Mountain.EditorTools
         [MenuItem("Mountain/Build Web")]
         public static void BuildWeb()
         {
+            if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.WebGL)
+                EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.WebGL, BuildTarget.WebGL);
             Directory.CreateDirectory("Builds/Web");
             PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Gzip;
             PlayerSettings.WebGL.decompressionFallback = true;
