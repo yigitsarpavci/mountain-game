@@ -98,6 +98,22 @@ namespace Mountain
             return Mathf.Min(angle, 180f - angle);
         }
 
+        public const float HopSpinRate = 70f;       // deg/s you can turn the skis on a little unplanned hop
+        public const float HopAirTime = 0.8f;       // s: shorter than this, an unplanned lift-off is only a hop
+
+        /// <summary>
+        /// How fast the body can spin in the air. A real jump can be wound up; skimming off a
+        /// bump with a key held for turning must not swing the skis sideways.
+        /// </summary>
+        public static float AirTurnRate(SkiSettings s, bool jumped) => jumped ? s.airSpinRate : HopSpinRate;
+
+        /// <summary>Coming down from a bump you never meant to jump forgives far more than a jump does.</summary>
+        public static bool IsCrashLanding(SkiSettings s, float misalignment, float speed, float impact, bool jumped, float airTime)
+        {
+            if (jumped || airTime >= HopAirTime) return IsCrashLanding(s, misalignment, speed, impact);
+            return impact > s.crashImpact || (speed > 6f && misalignment > Mathf.Max(s.crashAngle, 75f));
+        }
+
         public static bool IsCrashLanding(SkiSettings s, float misalignment, float speed, float impact) =>
             impact > s.crashImpact || (speed > 6f && misalignment > s.crashAngle);
     }

@@ -129,7 +129,7 @@ namespace Mountain
             motor.Tuck = Mathf.MoveTowards(motor.Tuck, !flipping && input.Throttle > 0f ? 1f : 0f, s.tuckRate * dt);
 
             // A spin takes a moment to get going and to stop: the body has angular momentum.
-            motor.YawRate = Mathf.MoveTowards(motor.YawRate, input.Steer * s.airSpinRate, SkiPhysics.AirSpinEase * dt);
+            motor.YawRate = Mathf.MoveTowards(motor.YawRate, input.Steer * SkiPhysics.AirTurnRate(s, motor.Jumped), SkiPhysics.AirSpinEase * dt);
             float spin = motor.YawRate * dt;
             motor.Heading += spin;
             motor.Tricks.AddSpin(spin);

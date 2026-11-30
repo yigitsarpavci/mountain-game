@@ -123,17 +123,23 @@ namespace Mountain
 
             // The lines swing from lying out behind (along the snow) round to straight overhead.
             float angle = Mathf.Lerp(88f, motor.Grounded ? 12f : 2f, Mathf.SmoothStep(0f, 1f, filled));
-            var reach = turn * Quaternion.Euler(-angle, 0f, bank * filled) * Vector3.up;
+            // Overhead it never sits still: rough air rocks it and lets it surge and drop back.
+            float rough = filled * (0.5f + Mathf.Min(motor.Wind.magnitude, 15f) * 0.12f + speed * 0.03f);
+            float rock = (Mathf.PerlinNoise(Time.time * 0.9f, 1.4f) - 0.5f) * 7f * rough;
+            float surge = (Mathf.PerlinNoise(4.8f, Time.time * 0.7f) - 0.5f) * 6f * rough;
+            var reach = turn * Quaternion.Euler(-angle + surge, 0f, bank * filled + rock) * Vector3.up;
             var centre = harness + reach * (LineLength + 0.35f * (1f - filled));
             float ground = MountainShape.Height(centre.x, centre.z);
             centre.y = Mathf.Max(centre.y, ground + 0.12f);
             // Lying down the cloth is flat on the snow; flying it faces the way of travel.
-            var flying = turn * Quaternion.Euler(-4f, 0f, bank);
+            var flying = turn * Quaternion.Euler(-4f + surge * 0.6f, 0f, bank + rock * 1.3f);
             var snowUp = MountainShape.Normal(centre.x, centre.z);
             var lying = Quaternion.LookRotation(Vector3.ProjectOnPlane(turn * Vector3.forward, snowUp), snowUp) * Quaternion.Euler(8f, 0f, 0f);
             var rotation = Quaternion.Slerp(lying, flying, filled);
             // A ripple while filling.
             float flutter = (1f - Mathf.Abs(filled * 2f - 1f)) * Mathf.Sin(Time.time * 17f) * 3f;
+            // Now and then the cloth shivers.
+            flutter += (Mathf.PerlinNoise(Time.time * 11f, 7.2f) - 0.5f) * 9f * Mathf.Max(0f, Mathf.PerlinNoise(Time.time * 0.6f, 3.9f) - 0.5f) * rough;
             canopy.SetPositionAndRotation(centre, rotation * Quaternion.Euler(flutter, 0f, 0f));
             canopy.localScale = new Vector3(open, Mathf.Lerp(0.12f, 1f, filled) * open, open);
 

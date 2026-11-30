@@ -43,7 +43,7 @@ namespace Mountain
         Transform tray;
         readonly Queue<Vector3> path = new();
         readonly List<Vector3> way = new();
-        float walkPhase, serveFor;
+        float walkPhase, serveFor, pace, briskness = 1.65f;
         System.Action onServed;
 
         void Start()
@@ -174,6 +174,8 @@ namespace Mountain
             path.Clear();
             for (int i = 1; i < way.Count; i++) path.Enqueue(way[i]);
             Waiter = Errand.Bringing;
+            pace = 0f;
+            briskness = Random.Range(1.45f, 1.85f);
             waiter.transform.position = way[0];
             if (tray) tray.gameObject.SetActive(true);
             return true;
@@ -187,7 +189,7 @@ namespace Mountain
             {
                 if (path.Count == 0)
                 {
-                    if (Waiter == Errand.Bringing) { Waiter = Errand.Serving; serveFor = 1.3f; }
+                    if (Waiter == Errand.Bringing) { Waiter = Errand.Serving; serveFor = Random.Range(1.1f, 2f); }
                     else
                     {
                         Waiter = Errand.Waiting;
@@ -197,7 +199,12 @@ namespace Mountain
                 }
                 var to = path.Peek() - body.position;
                 to.y = 0f;
-                float step = 1.65f * dt;
+                // Sets off gently, slows for corners and to arrive, and hurries a little going back.
+                float turn = to.sqrMagnitude > 1e-4f ? Vector3.Angle(body.forward, to) : 0f;
+                float wanted = briskness * (Waiter == Errand.Returning ? 1.12f : 1f) * Mathf.Lerp(1f, 0.45f, turn / 90f);
+                if (path.Count == 1) wanted *= Mathf.Clamp(to.magnitude / 0.8f, 0.4f, 1f);
+                pace = Mathf.MoveTowards(pace, wanted, 3f * dt);
+                float step = pace * dt;
                 if (to.magnitude <= step) { body.position = path.Dequeue(); return; }
                 body.position += to.normalized * step;
                 body.rotation = Quaternion.RotateTowards(body.rotation, Quaternion.LookRotation(to), 420f * dt);
@@ -207,9 +214,11 @@ namespace Mountain
             }
             if (Waiter != Errand.Serving)
             {
-                waiter.Pose(new PoseInput { Edge = Mathf.Sin(Time.time * 0.5f) * 0.12f }, MoveKind.Walk, dt, 3f);
+                var waiting = StaffPose(1, Time.time, 100f);      // behind the bar like the others
+                waiter.Pose(waiting, MoveKind.Walk, dt, 3f);
                 return;
             }
+            pace = 0f;
             serveFor -= dt;
             waiter.Pose(new PoseInput { Hold = 1f, Sip = 0.15f, Tuck = 0.12f }, MoveKind.Walk, dt, 6f);
             if (serveFor > 0f) return;
@@ -219,6 +228,82 @@ namespace Mountain
             Waiter = Errand.Returning;
             path.Clear();
             for (int i = way.Count - 2; i >= 0; i--) path.Enqueue(way[i]);
+        }
+
+        /// <summary>
+        /// A member of staff: dealing when there is business, and otherwise shifting about,
+        /// glancing round the room and finding small things to do at moments of their own.
+        /// </summary>
+        /// <param name="since">Seconds since they last had something to deal or hand over.</param>
+        static PoseInput StaffPose(int who, float now, float since)
+        {
+            int seed = 40 + who;
+            var pose = new PoseInput
+            {
+                Edge = (Mathf.PerlinNoise(now * 0.22f, who * 7.7f) - 0.5f) * 0.55f,
+                Look = (Mathf.PerlinNoise(who * 3.1f, now * 0.17f) - 0.5f) * 50f
+            };
+            if (since < 1.5f)
+            {
+                // Reaching out over the table with the right hand, never quite the same way twice.
+                int deal = Mathf.FloorToInt((now - since) * 10f);
+                pose.Hold = 0.9f;
+                pose.Sip = 0.12f + (0.09f + 0.11f * Rhythm.Hash(deal, seed))
+                                   * Mathf.Abs(Mathf.Sin(since * (4.5f + 3f * Rhythm.Hash(seed, deal))));
+                pose.Tuck = 0.1f + 0.12f * Rhythm.Hash(deal, seed + 1);
+                pose.Look *= 0.2f;
+                return pose;
+            }
+            // The barman (the fourth) is busier than the others.
+            float t = Rhythm.Since(now, seed, who == 3 ? 6f : 13f, 3.4f, out int index);
+            float length = 1.4f + 2f * Rhythm.Hash(index, seed + 2);
+            if (t < 0f || t > length) return pose;
+            if (who == 3 || Rhythm.Hash(index, seed + 3) < 0.4f)
+            {
+                // Polishing a glass, or squaring up what lies in front of them.
+                pose.Hold = who == 3 ? 0.8f : 0.55f;
+                pose.Sip = 0.14f + 0.07f * Mathf.Sin(t * 8f);
+                pose.Tuck = who == 3 ? 0.03f : 0.1f;
+                pose.Look *= 0.3f;
+            }
+            else
+            {
+                // A good look to one side of the room.
+                pose.Look = (Rhythm.Hash(index, seed + 4) < 0.5f ? -1f : 1f) * (25f + 30f * Rhythm.Hash(seed, index));
+            }
+            return pose;
+        }
+
+        /// <summary>Someone seated: what they do next, and when, is anybody's guess.</summary>
+        static PoseInput GuestPose(int who, float now, out bool drinking)
+        {
+            int seed = 70 + who;
+            var pose = new PoseInput
+            {
+                Sit = 1f,
+                Look = (Mathf.PerlinNoise(now * 0.2f, who * 5.3f) - 0.5f) * 44f,
+                Tuck = Mathf.Max(0f, Mathf.PerlinNoise(who * 9.1f, now * 0.12f) - 0.45f) * 0.3f      // leaning in
+            };
+            float t = Rhythm.Since(now, seed, 7f, 4.2f, out int index);
+            float choice = Rhythm.Hash(index, seed + 1);
+            drinking = t >= 0f && t < 3.4f && choice < 0.34f;
+            if (t < 0f || t > 4.2f) return pose;
+            if (drinking) { pose.Hold = 1f; pose.Sip = EmoteInfo.Raise(t); }
+            else if (choice < 0.6f && t < 1.4f)
+            {
+                // Reaching for chips.
+                pose.Hold = 0.8f;
+                pose.Sip = 0.06f + 0.08f * Rhythm.Hash(seed, index);
+                pose.Tuck += 0.08f;
+            }
+            else if (choice >= 0.6f && choice < 0.82f && t < 2.6f)
+            {
+                // Making a point to the others.
+                pose.Hold = 0.6f;
+                pose.Sip = 0.18f + 0.2f * Mathf.PerlinNoise(t * 3f, seed);
+                pose.Look += Rhythm.Hash(index, seed + 2) < 0.5f ? -30f : 30f;
+            }
+            return pose;
         }
 
         Camera cachedCam;
@@ -254,29 +339,14 @@ namespace Mountain
             if (!seen) return;
             for (int i = 0; i < staff.Length; i++)
             {
-                float clock = now + i * 2.3f;
                 float since = now - dealingAt[i];
                 if (i == 2 && cashier) since = now - cashier.ActedAt;
-                var pose = new PoseInput { Edge = Mathf.Sin(clock * 0.6f) * 0.1f };
-                if (since < 1.5f)
-                {
-                    // Reaching out over the table with the right hand, a couple of times.
-                    pose.Hold = 0.9f;
-                    pose.Sip = 0.12f + 0.14f * Mathf.Abs(Mathf.Sin(since * 6f));
-                    pose.Tuck = 0.16f;
-                }
-                else if (i == 3)
-                    pose.Hold = Mathf.Repeat(clock, 8f) < 2.5f ? 0.8f : 0f;      // the barman polishes a glass
-                staff[i].Pose(pose, MoveKind.Walk, dt, 7f);
+                staff[i].Pose(StaffPose(i, now, since), MoveKind.Walk, dt, 7f);
             }
             for (int i = 0; i < guests.Length; i++)
             {
-                float clock = now + i * 3.7f;
-                float beat = Mathf.Repeat(clock, 11f + i);
-                var pose = new PoseInput { Sit = 1f };
-                if (beat < 3.2f) { pose.Hold = 1f; pose.Sip = EmoteInfo.Raise(beat); }       // a drink now and then
-                else if (beat > 6f && beat < 7.2f) { pose.Hold = 0.8f; pose.Sip = 0.1f; }    // reaching for chips
-                guests[i].Hold(MoveKind.Walk, false, beat < 3.2f && i % 2 == 0 ? Emote.Beer : Emote.None);
+                var pose = GuestPose(i, now, out bool drinking);
+                guests[i].Hold(MoveKind.Walk, false, drinking && i % 2 == 0 ? Emote.Beer : Emote.None);
                 guests[i].Pose(pose, MoveKind.Walk, dt, 6f);
             }
         }

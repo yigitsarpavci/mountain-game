@@ -16,6 +16,7 @@ namespace Mountain
         ParticleSystem thread, cloud;
         RiderAnimator animator;
         float lastSip, breath, due, puffDue;
+        float deep = 1f, aside;     // each breath out is its own: how full, and which way it goes
 
         void Start()
         {
@@ -59,7 +60,12 @@ namespace Mountain
             bool smoking = emote == Emote.Cigarette;
             float sip = smoking ? EmoteInfo.Raise(motor.EmoteTime) : 0f;
             // The breath comes a moment after the hand starts down.
-            if (smoking && lastSip > 0.6f && sip <= 0.6f) breath = 1.5f;
+            if (smoking && lastSip > 0.6f && sip <= 0.6f)
+            {
+                deep = Random.Range(0.6f, 1.35f);
+                aside = Random.Range(-0.35f, 0.35f);
+                breath = 1.25f + Random.Range(0.1f, 0.5f);
+            }
             lastSip = sip;
             if (!animator || animator.props == null) return;
 
@@ -67,11 +73,14 @@ namespace Mountain
             if (smoking && sip < 0.5f)
             {
                 var tip = animator.props[(int)emote - 1].TransformPoint(new Vector3(0f, 0f, 0.088f));
-                for (due += Time.deltaTime * 34f; due >= 1f; due -= 1f)
+                // The thread thickens and thins, and sways as it climbs.
+                float curl = Mathf.PerlinNoise(Time.time * 0.8f, 2.4f);
+                for (due += Time.deltaTime * (22f + 24f * curl); due >= 1f; due -= 1f)
                     thread.Emit(new ParticleSystem.EmitParams
                     {
                         position = tip + Random.insideUnitSphere * 0.003f,
-                        velocity = Vector3.up * Random.Range(0.14f, 0.2f) + wind,
+                        velocity = Vector3.up * Random.Range(0.14f, 0.2f) + wind
+                                   + new Vector3(curl - 0.5f, 0f, Mathf.PerlinNoise(2.4f, Time.time * 0.65f) - 0.5f) * 0.08f,
                         startSize = 0.011f,
                         startLifetime = Random.Range(1.1f, 1.8f),
                         startColor = new Color(0.56f, 0.59f, 0.66f, 0.44f)
@@ -83,9 +92,9 @@ namespace Mountain
             if (breath > 1.25f) return;
             var head = animator.head;
             var mouth = head.TransformPoint(new Vector3(0f, -0.35f, 0.62f));
-            var out_ = (head.forward + Vector3.down * 0.12f).normalized;
+            var out_ = (head.forward + head.right * aside + Vector3.down * 0.12f).normalized;
             // Strong at first, tailing off as the lungs empty.
-            for (puffDue += Time.deltaTime * 60f * Mathf.Clamp01(breath); puffDue >= 1f; puffDue -= 1f)
+            for (puffDue += Time.deltaTime * 60f * deep * Mathf.Clamp01(breath); puffDue >= 1f; puffDue -= 1f)
                 cloud.Emit(new ParticleSystem.EmitParams
                 {
                     position = mouth + Random.insideUnitSphere * 0.012f,

@@ -170,7 +170,7 @@ Yapılmamış işler: [YAPILACAKLAR.md](YAPILACAKLAR.md). İstek istek durum:
 
 ### EditMode testleri
 
-Unity'de **Window → General → Test Runner → EditMode → Run All**. **321 EditMode testi** kayak/araç/kanat/at
+Unity'de **Window → General → Test Runner → EditMode → Run All**. **390 EditMode testi** kayak/araç/kanat/at
 fiziğini, üst gövde ve balık kılçığı duruşlarını, iki haritayı, pistsiz heli-ski dağını, liftleri, bot engel
 kaçınmasını ve kumarhane kurallarını denetler.
 

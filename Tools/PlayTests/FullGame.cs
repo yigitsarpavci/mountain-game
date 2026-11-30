@@ -387,15 +387,28 @@ public static class FullGame
         r.Override = new RiderInput();
         float lowest = 99f, began = Time.time;
         var animator = m.GetComponent<RiderAnimator>();
-        float spread = 0f;
-        while (m.Crashed)
+        var fellAt = m.transform.position;
+        float spread = 0f, tumbled = 0f;
+        int knocks = 0;
+        void Knock(Vector3 point, float speed) => knocks++;
+        m.BodyHit += Knock;
+        string rest = "";
+        while (m.Crashed && Time.time - began < 40f)
         {
             await Task.Delay(10);
-            lowest = Mathf.Min(lowest, animator.head.position.y - MountainShape.Height(animator.head.position.x, animator.head.position.z));
+            // Against the snow as drawn, which is not quite the mountain's own height between mesh points.
+            var head = animator.head.position;
+            float snow = SnowSurface.Raycast(head + Vector3.up * 3f, Vector3.down, out var hit, 12f)
+                ? hit.point.y : MountainShape.Height(head.x, head.z);
+            lowest = Mathf.Min(lowest, head.y - snow);
             spread = Mathf.Max(spread, Vector3.Distance(animator.skiL.GetComponent<MeshRenderer>().bounds.center, animator.skiR.GetComponent<MeshRenderer>().bounds.center));
+            if (m.Fall.GettingUp) rest = m.Fall.Rest.ToString();
+            else tumbled = Time.time - began;
         }
+        m.BodyHit -= Knock;
+        float lasted = Time.time - began;
         await Wait(0.5f);
-        log.AppendLine($"fall at {before:F0}km/h: lasted {Time.time - began:F1}s, head lowest {lowest:F2}m above snow, skis flung {spread:F1}m apart, gets up={m.Kind} grounded={m.Grounded}");
+        log.AppendLine($"fall at {before:F0}km/h: lasted {lasted:F1}s (tumbling {tumbled:F1}s), slid {Vector3.Distance(fellAt, m.transform.position):F0}m, {knocks} knocks, ended {rest}, head lowest {lowest:F2}m above snow, skis flung {spread:F1}m apart, gets up={m.Kind} grounded={m.Grounded}");
 
         foreach (var (name, press) in new[] { ("sled", new RiderInput { ToggleSledPressed = true }), ("horse", new RiderInput { ToggleHorsePressed = true }) })
         {
@@ -609,6 +622,41 @@ public static class FullGame
         await Wait(0.5f);
         log.AppendLine($"leaving: walked out={!floor.room.Contains(m.transform.position)} at={room.InverseTransformPoint(m.transform.position):F1} kind={m.Kind} sitting={m.Sitting} heading={Mathf.DeltaAngle(room.eulerAngles.y, m.Heading):F0} chips {held}->{Wallet.Chips}, wallet +{Wallet.Coins - wallet}");
         if (topUp > 0) Wallet.Spend(Mathf.Min(topUp, Wallet.Coins));     // test money is handed back
+        r.Override = null;
+        return log.ToString();
+    }
+
+    /// <summary>Falls of different kinds and speeds: none should look or last like another.</summary>
+    public static async Task<string> Falls()
+    {
+        var log = new StringBuilder();
+        var causes = new[] { FallCause.LostBalance, FallCause.CaughtEdge, FallCause.FlipLanding, FallCause.HardLanding, FallCause.HitObstacle, FallCause.CaughtEdge };
+        var pace = new[] { 1.5f, 7f, 6f, 4f, 5f, 9f };
+        for (int i = 0; i < causes.Length; i++)
+        {
+            await Begin();
+            m.TravelTo(1);
+            await Wait(0.6f);
+            await Press(new RiderInput { ToggleSkiPressed = true });
+            m.Heading = MountainShape.PisteHeading(0, 250f);
+            r.Override = new RiderInput { Throttle = 1f };
+            await Wait(pace[i]);
+            float speed = m.SpeedKmh;
+            var from = m.transform.position;
+            var animator = m.GetComponent<RiderAnimator>();
+            m.Crash(causes[i]);
+            r.Override = new RiderInput();
+            float began = Time.time, lowest = 99f;
+            while (m.Crashed && Time.time - began < 40f)
+            {
+                await Task.Delay(10);
+                var head = animator.head.position;
+                lowest = Mathf.Min(lowest, head.y - MountainShape.Height(head.x, head.z));
+            }
+            await Wait(0.6f);
+            var at = m.transform.position;
+            log.AppendLine($"{causes[i],-12} at {speed:F0}km/h: lasted {Time.time - began - 0.6f:F1}s, slid {Vector3.Distance(from, at):F0}m, head lowest {lowest:F2}m, stuck={m.Crashed} ends={m.Kind} grounded={m.Grounded} aboveSnow={at.y - MountainShape.Height(at.x, at.z):F2}");
+        }
         r.Override = null;
         return log.ToString();
     }

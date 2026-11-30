@@ -20,6 +20,35 @@ namespace Mountain
         const float ForeUpper = 0.52f, ForeLower = 0.56f, HindUpper = 0.56f, HindLower = 0.57f;
 
         float phase, blendBounce, pitch;
+        float stood, landing, fallSpeed;
+        bool wasAirborne, snorting;
+        int seed;
+        readonly float[] strideAt = new float[4];
+        readonly float[] uneven = new float[4];     // the snow under each hoof, off the level of the horse, m
+
+        /// <summary>Raised as a hoof comes down: which leg, and the speed, m/s.</summary>
+        public event System.Action<int, float> HoofLanded;
+        /// <summary>Raised now and then while it stands about.</summary>
+        public event System.Action Snorted;
+
+        /// <summary>What a horse left standing does to pass the time.</summary>
+        public enum Fidget { None, Toss, Paw, LookRound, Graze, Snort }
+
+        /// <summary>
+        /// Which fidget it is in the middle of, and how far into it (0 none .. 1 fully). Each
+        /// comes at its own moment, and what it will be cannot be guessed from the last.
+        /// </summary>
+        public static Fidget FidgetAt(float standing, int seed, out float amount, out float since)
+        {
+            const float slot = 6.5f, length = 2.8f;
+            since = Rhythm.Since(standing, seed, slot, length, out int index);
+            amount = 0f;
+            if (standing < 1.5f || since < 0f || since > length) return Fidget.None;
+            var what = (Fidget)(int)(Rhythm.Hash(index, seed + 5) * 6f);
+            if (what == Fidget.None) return what;
+            amount = Mathf.SmoothStep(0f, 1f, Mathf.Min(since, length - since) / 0.7f);
+            return what;
+        }
 
         /// <summary>Footfall: where in the stride each leg lands, by gait.</summary>
         public static float LandsAt(Gait gait, int leg) => gait switch
@@ -59,6 +88,8 @@ namespace Mountain
         /// <summary>How the rider should rise and fall with the back, metres.</summary>
         public float SeatBounce { get; private set; }
 
+        void Awake() => seed = Random.Range(1, 10000);
+
         void LateUpdate()
         {
             if (!motor || !motor.Body) return;
@@ -71,7 +102,9 @@ namespace Mountain
             float turning = Mathf.InverseLerp(12f, 60f, Mathf.Abs(motor.YawRate));
             // Turning on the spot still takes steps.
             float pace = Mathf.Max(speed, turning * 0.9f);
-            phase = Mathf.Repeat(phase + pace / stride * Time.deltaTime, 1f);
+            // No two strides are quite the same length.
+            float even = 1f + (Mathf.PerlinNoise(Time.time * 0.7f, seed * 0.013f) - 0.5f) * 0.12f;
+            phase = Mathf.Repeat(phase + pace / (stride * even) * Time.deltaTime, 1f);
             float moving = Mathf.Clamp01(pace / 0.8f);
 
             float duty = Duty(stepping);
@@ -82,7 +115,23 @@ namespace Mountain
             float wave = Mathf.Sin(phase * Mathf.PI * 2f * beats);
             blendBounce = Mathf.Lerp(blendBounce, depth * moving, 1f - Mathf.Exp(-6f * Time.deltaTime));
             float bounce = wave * blendBounce;
+            // Coming down from a leap, the back gives and comes up again.
+            if (airborne) fallSpeed = Mathf.Max(0f, -v.y);
+            else if (wasAirborne) landing = Mathf.Clamp(fallSpeed * 0.03f, 0f, 0.14f);
+            wasAirborne = airborne;
+            landing = Mathf.Lerp(landing, 0f, 1f - Mathf.Exp(-6f * Time.deltaTime));
+            bounce -= landing;
             SeatBounce = bounce;
+
+            stood = !airborne && moving < 0.05f ? stood + Time.deltaTime : 0f;
+            var fidget = FidgetAt(stood, seed, out float busy, out float since);
+            bool blowing = fidget == Fidget.Snort && since > 0.5f;
+            if (blowing && !snorting) Snorted?.Invoke();
+            snorting = blowing;
+            float toss = fidget == Fidget.Toss ? busy * Mathf.Sin(since * 7.5f) : 0f;
+            float graze = fidget == Fidget.Graze ? busy : 0f;
+            float round = fidget == Fidget.LookRound ? busy * (Rhythm.Hash(seed, 12) < 0.5f ? -1f : 1f) : 0f;
+            float blow = fidget == Fidget.Snort ? busy * Mathf.Sin(since * 11f) * Mathf.Exp(-since) : 0f;
             // Rocking along its length at the canter and gallop; nose up leaping, down landing.
             float wantedPitch = airborne ? Mathf.Clamp(-v.y * 3.2f, -18f, 14f)
                 : stepping >= Gait.Canter ? Mathf.Cos(phase * Mathf.PI * 2f) * (stepping == Gait.Gallop ? 5.5f : 4f) * moving : 0f;
@@ -103,13 +152,17 @@ namespace Mountain
 
             // The head nods with the walk and stretches out at the gallop; at rest it looks about.
             float stretch = Mathf.InverseLerp(4f, 10.5f, speed);
-            float nod = stepping == Gait.Walk ? Mathf.Sin(phase * Mathf.PI * 4f) * 0.055f * moving : bounce * 0.4f;
-            float idle = (1f - moving) * (Mathf.PerlinNoise(Time.time * 0.23f, 3.1f) - 0.5f);
+            float nod = (stepping == Gait.Walk ? Mathf.Sin(phase * Mathf.PI * 4f) * 0.055f * moving : bounce * 0.4f)
+                        + toss * 0.13f + blow * 0.06f;
+            float idle = (1f - moving) * (Mathf.PerlinNoise(Time.time * 0.23f, 3.1f) - 0.5f) + round * 0.55f;
             var withers = On(new Vector3(0f, 1.38f, 0.54f));
             var crest = On(Vector3.Lerp(new Vector3(idle * 0.5f, 1.88f, 0.86f), new Vector3(0f, 1.7f, 1.08f), stretch) + Vector3.up * (nod * 0.5f));
             var poll = On(Vector3.Lerp(new Vector3(idle * 0.85f, 2.1f, 1.1f), new Vector3(0f, 1.74f, 1.5f), stretch) + Vector3.up * nod);
+            // Nosing down at the snow.
+            crest += new Vector3(0f, -0.36f, 0.14f) * graze;
+            poll += new Vector3(0f, -0.95f, 0.26f) * graze;
             neck.Shape(withers, crest, poll, Vector3.right);
-            var down = Quaternion.Euler(Mathf.Lerp(48f, 20f, stretch) + idle * 18f, idle * 40f, 0f) * Vector3.forward;
+            var down = Quaternion.Euler(Mathf.Lerp(48f, 20f, stretch) + idle * 18f + graze * 22f - toss * 16f, idle * 40f, 0f) * Vector3.forward;
             var muzzle = poll + down * 0.54f;
             head.Shape(poll - down * 0.04f, poll + down * 0.24f, muzzle, Vector3.right);
             skull.localPosition = poll;
@@ -119,7 +172,11 @@ namespace Mountain
 
             // The tail swings, and streams out behind at speed.
             float flow = Mathf.InverseLerp(3f, 10f, speed);
-            float sway = Mathf.Sin(Time.time * 2.1f) * 0.08f + Mathf.Sin(phase * Mathf.PI * 2f) * 0.06f * moving;
+            float swish = Rhythm.Since(Time.time, seed + 31, 4.5f, 1.1f, out int flick);
+            swish = swish > 0f && swish < 1.1f ? Mathf.Sin(swish * 11f) * Mathf.Sin(swish / 1.1f * Mathf.PI)
+                                                 * (0.1f + 0.2f * Rhythm.Hash(flick, seed)) : 0f;
+            float sway = (Mathf.PerlinNoise(Time.time * 0.9f, 6.3f) - 0.5f) * 0.2f + swish
+                         + Mathf.Sin(phase * Mathf.PI * 2f) * 0.06f * moving;
             var root = On(new Vector3(0f, 1.34f, -0.76f));       // starts inside the rump
             tail.Shape(root, root + new Vector3(sway * 0.4f, Mathf.Lerp(-0.14f, 0.04f, flow), -0.36f - 0.1f * flow),
                        root + new Vector3(sway, Mathf.Lerp(-0.76f, -0.38f, flow), -0.46f - 0.4f * flow), Vector3.right);
@@ -129,9 +186,24 @@ namespace Mountain
                 bool front = i < 2;
                 float x = i % 2 == 0 ? -0.2f : 0.2f;
                 var joint = On(new Vector3(x * 0.95f, front ? 1.1f : 1.14f, front ? 0.5f : -0.58f));
-                var path = HoofPath(phase - LandsAt(stepping, i), duty);
+                float into = Mathf.Repeat(phase - LandsAt(stepping, i), 1f);
+                if (into < strideAt[i] - 0.5f && !airborne && moving > 0.5f) HoofLanded?.Invoke(i, speed);
+                strideAt[i] = into;
+                var path = HoofPath(into, duty);
                 float rest = front ? 0.54f : -0.66f;
                 var hoof = new Vector3(x, 0.07f + path.y * lift * moving, rest + path.x * stride * moving * 0.9f);
+                // Each hoof finds the snow where it falls, over bumps and hollows.
+                uneven[i] = Mathf.Lerp(uneven[i], airborne ? 0f : Uneven(x, rest), 1f - Mathf.Exp(-18f * Time.deltaTime));
+                hoof.y += uneven[i];
+                // Left standing, it paws at the snow with a forefoot, or rests a hind one on its toe.
+                if (fidget == Fidget.Paw && i == (seed & 1))
+                {
+                    float scrape = Mathf.Sin(since * 6.5f);
+                    hoof += new Vector3(0f, Mathf.Max(0f, scrape) * 0.22f, scrape * 0.17f + 0.08f) * busy;
+                }
+                float restHind = stood > 4f && i == 2 + ((int)(stood / 17f) + seed) % 2
+                    ? Mathf.SmoothStep(0f, 1f, Mathf.Min(stood % 17f, 17f - stood % 17f) - 1f) : 0f;
+                hoof += new Vector3(0f, 0.05f, 0.1f) * restHind;
                 if (airborne)
                 {
                     // Leaping: forelegs tucked, hind legs trailing.
@@ -145,8 +217,18 @@ namespace Mountain
                 legs[i].Shape(joint + Vector3.up * 0.1f, knee, foot, Vector3.right);
                 hooves[i].localPosition = foot + Vector3.down * 0.025f;
                 // The toe tips down as a hoof leaves the ground.
-                hooves[i].localRotation = Quaternion.Euler(path.y * 45f * moving, 0f, 0f);
+                hooves[i].localRotation = Quaternion.Euler(path.y * 45f * moving + restHind * 35f, 0f, 0f);
             }
+        }
+
+        /// <summary>How far the snow under a spot lies above or below the horse's own level, m.</summary>
+        float Uneven(float x, float z)
+        {
+            var middle = transform.position;
+            var spot = transform.TransformPoint(new Vector3(x, 0f, z));
+            float off = MountainShape.Height(spot.x, spot.z) - MountainShape.Height(middle.x, middle.z) - (spot.y - middle.y);
+            // On a floor or a deck the bare mountain says nothing about it.
+            return Mathf.Abs(off) > 0.35f ? 0f : Mathf.Clamp(off, -0.1f, 0.12f);
         }
     }
 }

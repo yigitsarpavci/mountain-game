@@ -61,6 +61,13 @@ namespace Mountain
             var along = Vector3.ProjectOnPlane(forward, normal);
             if (along.sqrMagnitude < 1e-6f) return;
             along.Normalize();
+            // No two prints are pressed quite alike. Long marks (skis, a board) keep their line.
+            if (length < 2f)
+            {
+                along = Quaternion.AngleAxis((Rhythm.Hash(next, Count) - 0.5f) * 11f, normal) * along;
+                width *= 0.92f + 0.16f * Rhythm.Hash(Count, next + 1);
+                length *= 0.94f + 0.12f * Rhythm.Hash(next + 2, Count);
+            }
             var right = Vector3.Cross(normal, along);
             int first = next * Corners;
             for (int c = 0; c < Corners; c++)

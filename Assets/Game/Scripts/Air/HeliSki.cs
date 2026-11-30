@@ -40,17 +40,23 @@ namespace Mountain
         };
 
         /// <summary>Up from the pad, over high, and down to the landing spot.</summary>
-        public static LiftPath Route(Vector3 pad, Vector3 drop)
+        /// <param name="bulge">How far to one side of the straight line it swings out, m (positive = right).</param>
+        /// <param name="height">How far above the higher end it cruises, m.</param>
+        public static LiftPath Route(Vector3 pad, Vector3 drop, float bulge = 0f, float height = 70f)
         {
             const int steps = 140;
             var points = new Vector3[steps + 1];
-            float cruise = Mathf.Max(pad.y, drop.y) + 70f;
+            float cruise = Mathf.Max(pad.y, drop.y) + height;
+            var aside = Vector3.Cross(Vector3.up, new Vector3(drop.x - pad.x, 0f, drop.z - pad.z)).normalized;
             for (int i = 0; i <= steps; i++)
             {
                 float t = i / (float)steps;
                 // Climb away steeply, cruise above the ridges, settle down at the end.
                 float along = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.08f, 0.92f, t));
                 var flat = Vector3.Lerp(pad, drop, along);
+                // Both ends are the same whatever way it goes round.
+                float round = Mathf.Sin(along * Mathf.PI);
+                flat += aside * (bulge * round * round);
                 float lift = Mathf.SmoothStep(0f, 1f, t / 0.26f), settle = Mathf.SmoothStep(0f, 1f, (t - 0.74f) / 0.26f);
                 float y = Mathf.Lerp(Mathf.Lerp(pad.y, cruise, lift), drop.y, settle);
                 float clearance = Mathf.Lerp(0.3f, 14f, Mathf.SmoothStep(0f, 1f, Mathf.Min(t, 1f - t) / 0.12f));
@@ -105,12 +111,20 @@ namespace Mountain
             wash = ParticleFactory.Create("Rotor Wash", transform, snowMaterial, 900, 0.12f, ParticleSystemSimulationSpace.World);
         }
 
+        /// <summary>No two flights go the same way: wide to one side or the other, higher or lower.</summary>
+        LiftPath AnotherWay()
+        {
+            var (pad, drop) = Ends();
+            return Route(pad, drop, Random.Range(25f, 110f) * (Random.value < 0.5f ? -1f : 1f), Random.Range(58f, 96f));
+        }
+
         static float Heading(Vector3 direction) => Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg;
 
         public void Board()
         {
             if (state != State.Parked || rider.Crashed || rider.IsDriving || rider.Carried) return;
             state = State.Spooling;
+            path = AnotherWay();
             timer = travelled = speed = 0f;
             rider.BeginCarry(LiftKind.Gondola);
             view.FirstPerson = false;
@@ -147,6 +161,9 @@ namespace Mountain
             rider.PutOnSkis();
             view.LookAhead();
             state = State.Home;
+            // And home by another way again: both start from where it hovers now.
+            path = AnotherWay();
+            travelled = path.Length;
         }
 
         void FixedUpdate()
@@ -213,7 +230,11 @@ namespace Mountain
             }
             if (beacon) beacon.enabled = state != State.Parked && Mathf.Repeat(Time.time * 1.1f, 1f) < 0.12f;
             sound.volume = Mathf.MoveTowards(sound.volume, state == State.Parked ? 0f : 0.35f + 0.5f * power, dt);
-            sound.pitch = 0.55f + 0.45f * power;
+            // The blades slap harder and the note shifts when it banks, climbs or flares.
+            float load = state == State.Parked ? 0f : Mathf.Clamp01(Mathf.Abs(roll) / 24f + Mathf.Abs(pitch) / 20f);
+            sound.pitch = 0.55f + 0.45f * power - 0.05f * load
+                          + (Mathf.PerlinNoise(Time.time * 2.3f, 6.6f) - 0.5f) * 0.05f * power;
+            if (state != State.Parked) sound.volume = Mathf.Clamp01(sound.volume + (load - 0.3f) * 0.15f * dt);
 
             MoveCraft(dt);
             Downwash(dt);
@@ -248,7 +269,12 @@ namespace Mountain
             var sway = new Vector3(Mathf.PerlinNoise(Time.time * 0.9f, 0f) - 0.5f, Mathf.PerlinNoise(0f, Time.time * 1.1f) - 0.5f, 0f)
                        * (0.18f * Mathf.InverseLerp(8f, 0f, speed) * (state == State.Spooling ? 0f : power));
             var hover = state == State.SteppingOut ? path.PointAt(path.Length) : at;
-            craft.SetPositionAndRotation(hover + sway, Quaternion.Euler(pitch, yaw, roll));
+            // Rough air knocks it about, the more the harder it blows.
+            float buffet = state == State.Spooling ? 0f : (0.7f + Mathf.Min(Breeze.Wind.magnitude, 15f) * 0.22f) * power;
+            var knock = Quaternion.Euler((Mathf.PerlinNoise(Time.time * 1.3f, 9.1f) - 0.5f) * 2f * buffet,
+                                         (Mathf.PerlinNoise(2.7f, Time.time * 0.8f) - 0.5f) * 2.4f * buffet,
+                                         (Mathf.PerlinNoise(Time.time * 1.6f, 15.8f) - 0.5f) * 3f * buffet);
+            craft.SetPositionAndRotation(hover + sway, Quaternion.Euler(pitch, yaw, roll) * knock);
         }
 
         /// <summary>Near the ground the rotor throws the snow out in a ring.</summary>
@@ -257,7 +283,8 @@ namespace Mountain
             if (state == State.Parked || power < 0.35f) return;
             var below = craft.position;
             float ground = MountainShape.Height(below.x, below.z);
-            float near = Mathf.InverseLerp(16f, 2f, below.y - ground) * power;
+            float near = Mathf.InverseLerp(16f, 2f, below.y - ground) * power
+                         * (0.65f + 0.7f * Mathf.PerlinNoise(Time.time * 3.1f, 4.4f));       // the cloud comes in billows
             for (washDue += dt * 420f * near; washDue >= 1f; washDue -= 1f)
             {
                 var ring = Random.insideUnitCircle.normalized;
@@ -267,7 +294,8 @@ namespace Mountain
                 wash.Emit(new ParticleSystem.EmitParams
                 {
                     position = from,
-                    velocity = new Vector3(ring.x, 0f, ring.y) * Random.Range(5f, 13f) + Vector3.up * Random.Range(0.4f, 3.2f),
+                    velocity = new Vector3(ring.x, 0f, ring.y) * Random.Range(5f, 13f) + Vector3.up * Random.Range(0.4f, 3.2f)
+                               + Breeze.Wind * 0.4f,
                     startSize = Random.Range(0.12f, 0.55f),
                     startLifetime = Random.Range(0.5f, 1.3f),
                     startColor = new Color(1f, 1f, 1f, Random.Range(0.18f, 0.5f))

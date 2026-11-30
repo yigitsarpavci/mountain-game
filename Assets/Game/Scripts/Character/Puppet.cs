@@ -85,12 +85,13 @@ namespace Mountain
             p.Switch = F(from.Switch, to.Switch); p.Drag = F(from.Drag, to.Drag);
             p.Spin = F(from.Spin, to.Spin); p.Flip = F(from.Flip, to.Flip);
             p.Windmill = F(from.Windmill, to.Windmill); p.Land = F(from.Land, to.Land);
+            p.Look = F(from.Look, to.Look);
             p.Lag = Vector3.Lerp(from.Lag, to.Lag, k);
             p.HandLag = Vector3.Lerp(from.HandLag, to.HandLag, k);
             return p;
         }
 
-        float breath = -1f, idle = -1f;
+        float breath = -1f, idle = -1f, breathing = 1f, fidgety = 1f;
         BodyDynamics dynamics;
         Vector3 lastPos;
         float lastYaw;
@@ -99,10 +100,16 @@ namespace Mountain
         public void Pose(in PoseInput wanted, MoveKind kind, float dt, float rate = 9f)
         {
             var next = wanted;
-            if (breath < 0f) breath = Random.value * Mathf.PI * 2f;        // not all in step
-            if (idle < 0f) idle = Random.value * RiderPoser.IdleWrap;
-            breath = Mathf.Repeat(breath + dt * 1.7f, Mathf.PI * 2f);
-            idle = Mathf.Repeat(idle + dt, RiderPoser.IdleWrap);
+            if (breath < 0f)
+            {
+                // Not all in step, nor at the same pace: some are calm and some are restless.
+                breath = Random.value * Mathf.PI * 2f;
+                idle = Random.value * RiderPoser.IdleWrap;
+                breathing = Random.Range(0.8f, 1.2f);
+                fidgety = Random.Range(0.7f, 1.35f);
+            }
+            breath = Mathf.Repeat(breath + dt * 1.7f * breathing, Mathf.PI * 2f);
+            idle = Mathf.Repeat(idle + dt * fidgety, RiderPoser.IdleWrap);
             if (dt > 1e-4f)
             {
                 var pos = transform.position;

@@ -40,6 +40,13 @@ namespace Mountain
             renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         }
 
+        /// <summary>
+        /// How far an edge strays from its width: a carved line is clean, a skidded smear
+        /// ragged, and each side its own way.
+        /// </summary>
+        public static float Ragged(Vector3 at, float halfWidth, float side) =>
+            1f + (Mathf.PerlinNoise(at.x * 1.9f + side, at.z * 1.9f) - 0.5f) * 1.1f * Mathf.InverseLerp(0.05f, 0.2f, halfWidth);
+
         /// <summary>Ends the current line, e.g. when the ski leaves the snow.</summary>
         public void Break() => drawing = false;
 
@@ -51,7 +58,8 @@ namespace Mountain
 
             var side = Vector3.Cross(normal, step.normalized) * halfWidth;
             var raised = point + normal * Lift;
-            Vector3 left = raised - side, rightEdge = raised + side;
+            Vector3 left = raised - side * Ragged(point, halfWidth, 0f),
+                    rightEdge = raised + side * Ragged(point, halfWidth, 17f);
 
             if (drawing && length < 3f)
             {

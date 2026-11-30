@@ -15,8 +15,6 @@ namespace Mountain
         public float Rope;          // holding a rope tow
         public bool Chair;          // sitting on a chairlift, which has a bar and a footrest
         public float Bar;           // 0..1, how far down the chairlift's safety bar is
-        public float Fall;          // 0 = not falling, else how far through the fall (up to 1)
-        public float FallSide;      // which side the fall goes to, -1 or 1
         public bool Sledging, Mounted;      // sitting on a sledge; astride a horse
         public float Bounce;                // the horse's back rising and falling, m
         public float Wing;          // 0..1, hands up on the wing's toggles
@@ -66,6 +64,9 @@ namespace Mountain
         public Vector3 KneeHint;            // which way the knees bend
         public float StanceYaw;             // how far the body is turned from the direction of travel, deg
         public float Twist;                 // how far the chest is turned against the hips, deg (positive = right)
+        // A body that has left its feet (see RiderFall) can face any way up: these say how.
+        public bool Free;
+        public Quaternion PelvisFacing, ChestFacing;
     }
 
     /// <summary>
@@ -160,7 +161,7 @@ namespace Mountain
             Inertia(ref pose, i);
             Glance(ref pose, i);
             if (i.Hold > 0.01f) HandToMouth(ref pose, i);
-            if (i.Skiing && !i.Board && i.Fall <= 0f && i.Sit < 0.5f && i.Rope < 0.5f && i.Climb < 0.5f)
+            if (i.Skiing && !i.Board && i.Sit < 0.5f && i.Rope < 0.5f && i.Climb < 0.5f)
             {
                 pose.PoleTipL = KeepPole(pose.HandL, pose.PoleTipL);
                 pose.PoleTipR = KeepPole(pose.HandR, pose.PoleTipR);
@@ -189,7 +190,7 @@ namespace Mountain
         static void Shift(ref RiderPose p, in PoseInput i)
         {
             float s = i.Still * (1f - i.Walk) * (1f - i.Push) * (1f - i.Air);
-            if (s < 0.01f || i.Fall > 0f || i.Sit > 0.01f || i.Mounted || i.Sledging || i.Atv || i.Wing > 0.5f
+            if (s < 0.01f || i.Sit > 0.01f || i.Mounted || i.Sledging || i.Atv || i.Wing > 0.5f
                 || i.Rope > 0.5f || i.Drag > 0.5f) return;
             float w = Mathf.Sin(i.Idle * 0.31f) * 0.75f + Mathf.Sin(i.Idle * 0.13f + 2f) * 0.25f;     // + = on the right leg
             var hips = new Vector3(w * 0.045f, -Mathf.Abs(w) * 0.012f, 0f) * s;
@@ -212,7 +213,6 @@ namespace Mountain
         /// </summary>
         static void Inertia(ref RiderPose p, in PoseInput i)
         {
-            if (i.Fall > 0f) return;
             var lag = Vector3.ClampMagnitude(i.Lag, BodyDynamics.MostLag * 1.4f);
             var swing = Vector3.ClampMagnitude(i.HandLag, BodyDynamics.MostHandLag * 1.4f);
             if (lag.sqrMagnitude < 1e-8f && swing.sqrMagnitude < 1e-8f) return;
@@ -234,7 +234,6 @@ namespace Mountain
         /// </summary>
         static void Glance(ref RiderPose p, in PoseInput i)
         {
-            if (i.Fall > 0f) return;
             float yaw = i.Look + i.Turn * 22f + i.Spin * 48f * i.Air, pitch = 0f;
             if (i.Still > 0.001f)
             {
@@ -346,7 +345,7 @@ namespace Mountain
         /// </summary>
         static void Attack(ref RiderPose p, in PoseInput i)
         {
-            if (!i.Skiing || i.Pitch < 0.01f || i.Fall > 0f || i.Sit > 0f || i.Board) return;
+            if (!i.Skiing || i.Pitch < 0.01f || i.Sit > 0f || i.Board) return;
             float amount = i.Pitch * (1f - i.Tuck * 0.7f);
             var drop = new Vector3(0f, -0.065f, 0.045f) * amount;
             var upper = drop + new Vector3(0f, -0.02f, 0.09f) * amount;
@@ -368,7 +367,7 @@ namespace Mountain
         /// </summary>
         static void Absorb(ref RiderPose p, in PoseInput i)
         {
-            if (Mathf.Abs(i.Compress) < 0.002f || i.Fall > 0f || i.Sit > 0f || i.Mounted || i.Sledging || i.Atv) return;
+            if (Mathf.Abs(i.Compress) < 0.002f || i.Sit > 0f || i.Mounted || i.Sledging || i.Atv) return;
             float give = Mathf.Clamp(i.Compress, -LegSpring.MostStretch, LegSpring.MostGive);
             // Never so low that the knees would have to fold into the snow.
             float lowest = Mathf.Max(p.FootL.y, p.FootR.y) + 0.34f;
@@ -394,7 +393,7 @@ namespace Mountain
         /// <summary>Nobody holds quite still: the chest lifts with each breath, and the head with it.</summary>
         static void Breathe(ref RiderPose p, in PoseInput i)
         {
-            if (i.Breath == 0f || i.Fall > 0f) return;
+            if (i.Breath == 0f) return;
             float rise = Mathf.Sin(i.Breath) * 0.007f;
             var up = Vector3.up * rise;
             p.Chest += up;
@@ -467,7 +466,6 @@ namespace Mountain
 
         static RiderPose Body(in PoseInput i)
         {
-            if (i.Fall > 0f) return Falling(i);
             if (i.Mounted) return Riding(i);
             if (i.Sledging) return OnSledge(i);
             if (i.Wing > 0.5f) return UnderWing(i);
@@ -812,63 +810,6 @@ namespace Mountain
             p.HipR = p.Hip + hipHalf;
             p.KneeL = SolveJoint(p.HipL, p.FootL, Thigh, Shin, p.KneeHint);
             p.KneeR = SolveJoint(p.HipR, p.FootR, Thigh, Shin, p.KneeHint);
-        }
-
-        // The key moments of a fall: time, hips, how the spine leans (side, up, forward), feet, hands.
-        static readonly (float time, Vector3 hip, Vector3 spine, Vector3 footL, Vector3 footR, Vector3 handL, Vector3 handR)[] FallKeys =
-        {
-            (0.00f, new(0f, 0.9f, 0f), new(0f, 1f, 0.25f), new(-0.18f, 0.15f, 0f), new(0.18f, 0.15f, 0f), new(-0.42f, 1.05f, 0.28f), new(0.42f, 1.05f, 0.28f)),
-            // Pitched off balance: arms flung out, one leg kicking up.
-            (0.10f, new(0.08f, 0.68f, 0f), new(0.45f, 0.75f, 0.5f), new(-0.3f, 0.2f, -0.35f), new(0.4f, 0.5f, 0.25f), new(-0.75f, 1.2f, 0.1f), new(0.7f, 0.65f, 0.55f)),
-            (0.22f, new(0.05f, 0.48f, -0.05f), new(-0.3f, 0.6f, -0.65f), new(-0.45f, 0.55f, 0.35f), new(0.3f, 0.2f, 0.55f), new(-0.8f, 0.75f, -0.35f), new(0.75f, 1.05f, 0.2f)),
-            // Down on the back, sliding, limbs sprawled.
-            (0.38f, new(0.06f, 0.2f, 0f), new(0.22f, 0.16f, -1f), new(-0.42f, 0.16f, 0.66f), new(0.24f, 0.34f, 0.5f), new(-0.72f, 0.1f, -0.42f), new(0.66f, 0.1f, -0.2f)),
-            (0.64f, new(0.04f, 0.2f, 0f), new(0.12f, 0.2f, -1f), new(-0.26f, 0.15f, 0.62f), new(0.28f, 0.28f, 0.52f), new(-0.55f, 0.12f, -0.18f), new(0.42f, 0.3f, 0.12f)),
-            // Sits up, pushing with one hand.
-            (0.76f, new(0f, 0.26f, -0.08f), new(0.1f, 0.95f, 0.12f), new(-0.2f, 0.15f, 0.5f), new(0.3f, 0.16f, 0.4f), new(-0.4f, 0.08f, -0.3f), new(0.18f, 0.55f, 0.35f)),
-            // Rolls onto a knee.
-            (0.87f, new(0f, 0.55f, -0.04f), new(0f, 0.75f, 0.66f), new(-0.18f, 0.15f, 0.3f), new(0.2f, 0.15f, -0.3f), new(-0.3f, 0.42f, 0.45f), new(0.35f, 0.55f, 0.4f)),
-            (1.00f, new(0f, 0.97f, 0f), new(0f, 1f, 0.12f), new(-0.14f, 0.15f, 0f), new(0.14f, 0.15f, 0f), new(-0.31f, 0.92f, 0.05f), new(0.31f, 0.92f, 0.05f))
-        };
-
-        /// <summary>A fall from losing balance to standing up again, blended between key moments.</summary>
-        static RiderPose Falling(in PoseInput i)
-        {
-            float t = Mathf.Clamp01(i.Fall), side = i.FallSide < 0f ? -1f : 1f;
-            int k = 0;
-            while (k < FallKeys.Length - 2 && t > FallKeys[k + 1].time) k++;
-            var a = FallKeys[k];
-            var b = FallKeys[k + 1];
-            float u = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(a.time, b.time, t));
-            // Falling to the other side mirrors everything, including which limb is which.
-            Vector3 M(Vector3 v) => new(v.x * side, v.y, v.z);
-            Vector3 Blend(Vector3 x, Vector3 y) => M(Vector3.Lerp(x, y, u));
-
-            var footA = Blend(a.footL, b.footL);
-            var footB = Blend(a.footR, b.footR);
-            var handA = Blend(a.handL, b.handL);
-            var handB = Blend(a.handR, b.handR);
-
-            var p = new RiderPose { Gaze = Vector3.forward, KneeHint = new Vector3(0f, 0.5f, 1f) };
-            p.Hip = Blend(a.hip, b.hip);
-            var spine = M(Vector3.Slerp(a.spine.normalized, b.spine.normalized, u));
-            p.Chest = p.Hip + spine * Torso;
-            // The head lags behind the shoulders and stays off the snow.
-            p.Head = p.Chest + (spine + new Vector3(0f, 0.45f, 0.1f)).normalized * 0.21f;
-            p.FootL = side > 0f ? footA : footB;
-            p.FootR = side > 0f ? footB : footA;
-            // Limbs thrash a little while tumbling.
-            float thrash = Mathf.Clamp01(1f - Mathf.Abs(t - 0.2f) / 0.2f);
-            p.FootL.y = Mathf.Max(AnkleHeight, p.FootL.y + Mathf.Sin(t * 70f) * 0.07f * thrash);
-            p.FootR.y = Mathf.Max(AnkleHeight, p.FootR.y + Mathf.Cos(t * 63f) * 0.07f * thrash);
-            Legs(ref p, new Vector3(0.12f, 0f, 0f));
-            var across = Vector3.Cross(spine, Vector3.forward).sqrMagnitude > 0.1f ? new Vector3(1f, 0f, 0f) : Vector3.right;
-            p.ShoulderL = p.Chest - across * 0.22f;
-            p.ShoulderR = p.Chest + across * 0.22f;
-            Arms(ref p, side > 0f ? handA : handB, side > 0f ? handB : handA);
-            p.PoleTipL = p.HandL + new Vector3(-0.5f, -0.2f, -0.7f);
-            p.PoleTipR = p.HandR + new Vector3(0.6f, -0.2f, -0.6f);
-            return p;
         }
 
         /// <summary>Low on a sledge, legs forward on the front bar, hands on the rope.</summary>

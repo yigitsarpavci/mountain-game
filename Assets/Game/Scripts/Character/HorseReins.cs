@@ -56,9 +56,13 @@ namespace Mountain
         {
             if (!rider || !horse) return;
             Vector3 left = rider.gloveL.position, right = rider.gloveR.position;
-            Strap(0, horse.Bit(-1f), left, 0.1f);
-            Strap(Pieces, horse.Bit(1f), right, 0.1f);
-            Strap(Pieces * 2, left, right, 0.07f);
+            // Slack at a stand, taken up as the pace rises, and jouncing with the horse's back.
+            float speed = rider.motor && rider.motor.Body ? rider.motor.Body.linearVelocity.magnitude : 0f;
+            float slack = Mathf.Lerp(1.25f, 0.5f, Mathf.InverseLerp(1f, 10f, speed));
+            float jounce = horse.SeatBounce * 0.55f;
+            Strap(0, horse.Bit(-1f), left, Mathf.Max(0.02f, 0.1f * slack + jounce));
+            Strap(Pieces, horse.Bit(1f), right, Mathf.Max(0.02f, 0.1f * slack - jounce * 0.4f));
+            Strap(Pieces * 2, left, right, Mathf.Max(0.02f, 0.07f * slack - jounce));
         }
     }
 }

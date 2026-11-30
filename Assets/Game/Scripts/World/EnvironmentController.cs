@@ -38,6 +38,8 @@ namespace Mountain
             // Work on a copy, so playing never changes the saved sky material.
             if (RenderSettings.skybox) RenderSettings.skybox = sky = new Material(RenderSettings.skybox);
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
+            gameObject.AddComponent<FlagFlutter>();
+            FireFlicker.LightAll();
             Apply();
         }
 
@@ -90,9 +92,10 @@ namespace Mountain
             }
 
             // The wind slowly swings round and gusts.
-            float swing = Mathf.PerlinNoise(Time.time * 0.05f, 4.2f) * 90f;
-            float gust = 0.7f + 0.6f * Mathf.PerlinNoise(Time.time * 0.45f, 8.8f);
-            rider.Wind = Quaternion.Euler(0f, 40f + swing, 0f) * Vector3.forward * (s.WindSpeed * gust);
+            float swing = Mathf.PerlinNoise(Time.time * 0.05f, 4.2f) * 90f
+                          + (Mathf.PerlinNoise(Time.time * 0.31f, 12.6f) - 0.5f) * 24f;
+            rider.Wind = Breeze.Wind = Quaternion.Euler(0f, 40f + swing, 0f) * Vector3.forward
+                                       * (s.WindSpeed * Breeze.Gust(Time.time));
             rider.SnowFrictionScale = s.SnowFriction;
         }
 
@@ -137,7 +140,9 @@ namespace Mountain
             wasIndoors = indoors;
             if (indoors) return;
             Sparkle();
-            pending += Current.SnowPerSecond * Time.deltaTime;
+            // Snow comes in waves: thick for a while, then thinning out.
+            float squall = 0.55f + 0.9f * Mathf.PerlinNoise(Time.time * 0.11f, 21.3f);
+            pending += Current.SnowPerSecond * squall * Time.deltaTime;
             var eye = view.transform;
             // Spawn ahead of where the camera is heading, so fast riding stays inside the snowfall.
             var centre = eye.position + eye.forward * 11f + rider.Body.linearVelocity * 0.8f;

@@ -84,6 +84,9 @@ namespace Mountain
             public Vector3 target, velocity;
             public float walked, pause, step, headway, patience;
             public int pauseStyle, hand;         // hand: which side they are passing something on
+            public float stride = 1f;            // long or short in their step
+            public int seed;                     // for the moments at which they do things
+            public Quaternion home;              // which way someone chatting stands
             // snow tracks
             public float lastTrackDist;
             public int lastStep;
@@ -170,7 +173,8 @@ namespace Mountain
                 clothes = wardrobes[colour],
                 phase = Range(0f, 100f),
                 scale = Range(0.92f, 1.07f),            // nobody is quite the same height
-                style = Range(0.7f, 1.15f)
+                style = Range(0.7f, 1.15f),
+                seed = people.Count * 13 + 5
             };
             float build = person.scale * Range(0.95f, 1.05f);       // or the same build
             go.transform.localScale = new Vector3(build, person.scale, build);
@@ -265,6 +269,7 @@ namespace Mountain
                     toward.y = 0f;
                     p.body.SetPositionAndRotation(at, Quaternion.LookRotation(toward) * Quaternion.Euler(0f, Range(-18f, 18f), 0f));
                     p.at = Flat(at);
+                    p.home = p.body.rotation;
                     p.slot = afoot.Count;
                     afoot.Add(p.at);
                     Wear(p, p.clothes.stand);
@@ -291,6 +296,7 @@ namespace Mountain
                 var facing = way.sqrMagnitude > 0.01f ? Quaternion.LookRotation(way) : Quaternion.Euler(0f, Range(0f, 360f), 0f);
                 p.body.SetPositionAndRotation(MountainShape.OnSnow(p.at), facing);
                 p.cruise = Range(0.65f, 1.4f);
+                p.stride = Range(0.9f, 1.12f);
                 p.pause = random.NextDouble() < 0.2 ? Range(2f, 10f) : 0f;
                 p.pauseStyle = random.Next(3);
                 // No two are at the same point of their stride.
@@ -476,6 +482,33 @@ namespace Mountain
             live.figure.gameObject.SetActive(false);
         }
 
+        /// <summary>
+        /// How far into a drink they are (see EmoteInfo.Raise), or -1 between drinks. Each
+        /// takes theirs when it suits them, not by the clock.
+        /// </summary>
+        static float Sipping(Person p, float clock)
+        {
+            float since = Rhythm.Since(clock, p.seed, 10f + p.seed % 7, 4.2f, out _);
+            return since >= 0f && since < 4.2f ? since : -1f;
+        }
+
+        /// <summary>Whether the arm is up in the still picture of someone drinking.</summary>
+        static bool CupRaised(Person p, float clock)
+        {
+            float sip = Sipping(p, clock);
+            return sip >= 1.1f && sip < 3.1f;
+        }
+
+        /// <summary>
+        /// The easy ways of standing, changed at moments of their own: true for one, false
+        /// for the other.
+        /// </summary>
+        static bool AtEase(Person p, float clock)
+        {
+            float since = Rhythm.Since(clock, p.seed + 3, 8f, 5f, out int index);
+            return (Rhythm.Hash(since < 0f ? index - 1 : index, p.seed) < 0.5f);
+        }
+
         /// <summary>What a person's body is doing this instant.</summary>
         void Animate(Person p, float dt)
         {
@@ -511,7 +544,7 @@ namespace Mountain
                 case Role.Walker:
                 {
                     float speed = p.velocity.magnitude;
-                    p.step = Puppet.Stride(p.step, speed * dt / p.scale);
+                    p.step = Puppet.Stride(p.step, speed * dt / (p.scale * p.stride));
                     pose.Walk = Mathf.InverseLerp(0.1f, 1f, speed) * 0.95f;
                     pose.WalkPhase = p.step;
                     if (speed < 0.1f)
@@ -519,8 +552,9 @@ namespace Mountain
                         pose.Edge = (Mathf.PerlinNoise(clock * 0.25f, p.phase) - 0.5f) * 0.5f;      // shifting their weight
                         if (p.pauseStyle == 1)
                         {
+                            float sip = Sipping(p, clock);
                             pose.Hold = 1f;
-                            pose.Sip = EmoteInfo.Raise(clock % 4.2f);
+                            pose.Sip = sip < 0f ? 0f : EmoteInfo.Raise(sip);
                             prop = Emote.HotDrink;
                         }
                     }
@@ -531,11 +565,13 @@ namespace Mountain
                 {
                     float beat = Mathf.PerlinNoise(clock * 0.32f, p.phase);
                     pose.Edge = (Mathf.PerlinNoise(clock * 0.2f, p.phase + 4f) - 0.5f) * 0.55f;
+                    // Heads turn from one of the others to another.
+                    pose.Look = (Mathf.PerlinNoise(p.phase + 11f, clock * 0.28f) - 0.5f) * 60f;
                     if (beat > 0.52f)
                     {
-                        // Talking with their hands.
-                        pose.Hold = 0.55f + 0.3f * Mathf.PerlinNoise(clock * 1.6f, 1.2f);
-                        pose.Sip = 0.12f + 0.3f * Mathf.PerlinNoise(clock * 2.3f, 7.7f);
+                        // Talking with their hands, some with great sweeps and some barely.
+                        pose.Hold = (0.55f + 0.3f * Mathf.PerlinNoise(clock * 1.6f, p.phase)) * p.style;
+                        pose.Sip = (0.12f + 0.3f * Mathf.PerlinNoise(clock * 2.3f, p.phase + 7.7f)) * p.style;
                     }
                     ease = 6f;
                     break;
@@ -543,8 +579,9 @@ namespace Mountain
                 default:
                 {
                     pose.Sit = 1f;
-                    float beat = clock % (9f + p.phase % 6f);
-                    if (beat < 4.2f)
+                    pose.Look = (Mathf.PerlinNoise(p.phase, clock * 0.19f) - 0.5f) * 46f;
+                    float beat = Sipping(p, clock);
+                    if (beat >= 0f)
                     {
                         pose.Hold = 1f;
                         pose.Sip = EmoteInfo.Raise(beat);
@@ -626,11 +663,13 @@ namespace Mountain
                     float beat = Mathf.PerlinNoise(clock * 0.32f, p.phase);
                     bool gesture = beat > 0.56f && Mathf.Repeat(clock * 1.3f, 1f) < 0.62f;
                     Wear(p, gesture ? p.clothes.talk : beat < 0.4f ? p.clothes.standRelaxed : p.clothes.stand);
+                    // Never rooted: they turn a little from one to another, and away again.
+                    p.body.rotation = p.home * Quaternion.Euler(0f, (Mathf.PerlinNoise(clock * 0.11f, p.phase + 2f) - 0.5f) * 34f, 0f);
                 }
                 else
                 {
                     // Sitting, now and then raising a drink.
-                    Wear(p, Mathf.Repeat(clock, 9f + p.phase % 6f) < 1.7f ? p.clothes.sitDrink : p.clothes.sit);
+                    Wear(p, CupRaised(p, clock) ? p.clothes.sitDrink : p.clothes.sit);
                 }
             }
             npcTracks?.Flush();
@@ -812,8 +851,12 @@ namespace Mountain
                 p.velocity = Vector3.zero;
                 // Standing, they still step aside for whoever comes too close.
                 if (!NpcSpacing.Clear(p.at, afoot, NpcSpacing.WalkerGap, p.slot)) Step(p, p.at, dt);
-                Wear(p, p.pauseStyle == 1 ? (Mathf.Repeat(clock, 6f) < 1.8f ? p.clothes.drink : p.clothes.standRelaxed)
-                        : Mathf.Repeat(clock, 7f) < 3.5f ? p.clothes.stand : p.clothes.standRelaxed);
+                Wear(p, p.pauseStyle == 1 ? (CupRaised(p, clock) ? p.clothes.drink : p.clothes.standRelaxed)
+                        : AtEase(p, clock) ? p.clothes.stand : p.clothes.standRelaxed);
+                // Looking about: now and then they turn to see something else.
+                float turned = Rhythm.Since(clock, p.seed + 8, 5.5f, 1.3f, out int look);
+                if (turned >= 0f && turned < 1.3f && Rhythm.Hash(look, p.seed + 9) < 0.6f)
+                    p.body.rotation *= Quaternion.Euler(0f, (Rhythm.Hash(p.seed, look) - 0.5f) * 90f * dt, 0f);
                 return;
             }
 
@@ -883,7 +926,7 @@ namespace Mountain
             }
 
             // The legs follow the distance covered, so feet do not skate.
-            p.walked += p.velocity.magnitude * dt / (StrideLength * p.scale);
+            p.walked += p.velocity.magnitude * dt / (StrideLength * p.scale * p.stride);
             var frames = p.clothes.walk;
             Wear(p, frames[(int)(Mathf.Repeat(p.walked, 1f) * frames.Length) % frames.Length]);
 

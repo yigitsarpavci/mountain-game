@@ -20,6 +20,9 @@ namespace Mountain
         float pending, fan, pivotFrom;
         Vector3 pivotAt, scrapeAt;
         Vector3 lastPosition;
+        AudioSource thuds;
+        AudioClip thud;
+        float thudAt;
 
         void Start()
         {
@@ -33,6 +36,41 @@ namespace Mountain
             animator = GetComponent<RiderAnimator>();
             animator.FootPlanted += StampFoot;
             motor.Landed += Land;
+            motor.BodyHit += Hit;
+            thud = MakeThud();
+            thuds = gameObject.AddComponent<AudioSource>();
+            thuds.playOnAwake = false;
+            thuds.spatialBlend = 0f;
+        }
+
+        /// <summary>A falling body striking the snow (or a tree): spray, and a dull thud.</summary>
+        void Hit(Vector3 point, float speed)
+        {
+            Puff(point, Mathf.Clamp(speed * 1.2f, 1.5f, 11f), 0.3f);
+            if (Time.time - thudAt < 0.11f) return;     // one blow, not one for every joint
+            thudAt = Time.time;
+            thuds.pitch = Random.Range(0.8f, 1.2f);
+            thuds.PlayOneShot(thud, Mathf.Clamp01((speed - 1.8f) / 8f) * 0.8f);
+        }
+
+        /// <summary>A soft low knock with a little crunch of snow, made by code.</summary>
+        static AudioClip MakeThud()
+        {
+            const int rate = 22050;
+            var data = new float[rate / 4];
+            var random = new System.Random(23);
+            float low = 0f;
+            for (int i = 0; i < data.Length; i++)
+            {
+                float t = i / (float)rate;
+                low += ((float)random.NextDouble() * 2f - 1f - low) * 0.12f;
+                data[i] = Mathf.Sin(t * 2f * Mathf.PI * (85f - 110f * t)) * Mathf.Exp(-t * 24f) * 0.7f
+                          + low * Mathf.Exp(-t * 17f) * 0.8f;
+                data[i] *= Mathf.Min(1f, i / 60f);      // no click at the start
+            }
+            var clip = AudioClip.Create("BodyThud", data.Length, 1, rate, false);
+            clip.SetData(data, 0);
+            return clip;
         }
 
         /// <summary>Coming down leaves a dent and throws up a puff that grows with the impact.</summary>
@@ -140,7 +178,12 @@ namespace Mountain
         void OnDestroy()
         {
             if (animator) animator.FootPlanted -= StampFoot;
-            if (motor) motor.Landed -= Land;
+            if (motor)
+            {
+                motor.Landed -= Land;
+                motor.BodyHit -= Hit;
+            }
+            if (thud) Destroy(thud);
             prints?.Destroy();
             trackL?.Destroy();
             trackR?.Destroy();

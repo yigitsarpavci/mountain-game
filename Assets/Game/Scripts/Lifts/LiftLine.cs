@@ -28,6 +28,7 @@ namespace Mountain
         Vector3[][] doorHomes;
         float[] doorOpen, barAngle;
         int gateSide;               // which side of a cabin faces the waiting passengers, -1 or 1
+        float[] swaying;            // how freely each carrier swings: 0 held still, 1 hanging free
 
         public LiftLoop Loop { get; private set; }
         public LiftKind Kind { get; private set; }
@@ -48,6 +49,7 @@ namespace Mountain
             doorHomes = new Vector3[carriers.Length][];
             doorOpen = new float[carriers.Length];
             barAngle = new float[carriers.Length];
+            swaying = new float[carriers.Length];
             for (int i = 0; i < carriers.Length; i++)
             {
                 bars[i] = carriers[i].Find("Bar");
@@ -117,6 +119,23 @@ namespace Mountain
                 float along = k % 2 == 0 ? 1f : -1f;      // the two halves part in the middle
                 doors[i][k].localPosition = doorHomes[i][k] + new Vector3(side * DoorOut, 0f, along * DoorTravel) * slide;
             }
+        }
+
+        /// <summary>
+        /// Chairs and cabins swing on their grips in the wind, each in its own time. At the
+        /// platforms rails hold them still, and the one you ride in does not swing.
+        /// </summary>
+        Quaternion Hang(int i, float distance, Vector3 at, Quaternion rotation, float now, Vector3 eye)
+        {
+            if ((at - eye).sqrMagnitude > ShowPeopleWithin * ShowPeopleWithin) return rotation;
+            float free = i == ridden ? 0f : Mathf.InverseLerp(LiftLoop.BoardingAt + 2f, LiftLoop.BoardingAt + 14f,
+                                                               Loop.FromStation(distance));
+            swaying[i] = Mathf.MoveTowards(swaying[i], free, 1.2f * Time.deltaTime);
+            if (swaying[i] <= 0f) return rotation;
+            var wind = Breeze.Wind;
+            var swing = Breeze.Swing(now, i + lift * 211, Vector3.Dot(wind, rotation * Vector3.right), wind.magnitude,
+                                     Kind == LiftKind.Gondola ? 1.5f : Taken(i) ? 1.25f : 1f) * swaying[i];
+            return rotation * Quaternion.Euler(swing.x, 0f, swing.y);
         }
 
         /// <summary>How far round the loop a carrier is.</summary>
@@ -218,7 +237,7 @@ namespace Mountain
                     at = drag ? new Vector3(passenger.position.x, hung.y, passenger.position.z)
                               : Vector3.Lerp(at, hung, 1f);
                 }
-                carriers[i].SetPositionAndRotation(at, rotation);
+                carriers[i].SetPositionAndRotation(at, drag ? rotation : Hang(i, d, at, rotation, now, eye));
                 MoveParts(i, d);
                 ShowPassengers(i, d, at, rotation, drag, eye);
 

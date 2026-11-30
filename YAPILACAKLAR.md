@@ -5,6 +5,15 @@ için [docs/GOREV-DOKUMU.md](docs/GOREV-DOKUMU.md).
 
 ## Büyük işler
 
+- [ ] **Batonlar:** kayarken, özellikle slalomda (art arda dönüşlerde) batonlar arada tuhaf hareketler
+      yapıyor. Baton saplama zamanlaması, ellerle birlikte yumuşak geçiş ve batonun gövdeye ya da kara
+      girmemesi elle oynayarak incelenip düzeltilmeli.
+- [ ] **Düşme şekilleri:** yeni eklemli düşme her seferinde farklı ama görüntüsü hâlâ yeterince iyi değil.
+      Daha doğal savrulma ve yuvarlanma, kayakların ve kolların daha gerçekçi davranışı, daha kısa ve çeşitli
+      kalkış; hızlı pist düşüşleri uzun sürüyor (yaklaşık 8 sn). Kayaklar üstte kalsa bile yürüyerek kalkılıyor.
+      Boşta kalan atın bacakları binicinin hızını izlemeye devam ediyor.
+- [ ] **Botların tuhaf davranışları:** botlar arada garip hareket ediyor; oynarken görülen durumlar tek tek
+      not edilip düzeltilmeli.
 - [ ] **Güvenilir kütüphanelerle hızlandırma:** gerekirse GitHub'daki güvenilir, bakımı süren ve lisansı uygun
       (MIT, Apache gibi) kütüphanelerden yararlanmak; ör. uzaktaki botlar ve ağaçlar için model sadeleştirme
       (LOD) kütüphanesi. Eklenen her kütüphanenin adı, kaynağı ve lisansı projede belirtilmeli; eklemeden

@@ -28,6 +28,9 @@ namespace Mountain
             float speed = target.Body.linearVelocity.magnitude;
             float amount = target.Crashed || target.Carried ? 0f : Mathf.InverseLerp(startSpeed, fullSpeed, speed);
             pending += amount * maxPerSecond * Time.deltaTime;
+            // A side wind blows them across the view.
+            var drift = transform.InverseTransformDirection(target.Wind) * 0.7f;
+            drift.z = 0f;
 
             for (; pending >= 1f; pending -= 1f)
             {
@@ -36,7 +39,7 @@ namespace Mountain
                 streaks.Emit(new ParticleSystem.EmitParams
                 {
                     position = new Vector3(ring.x * 1.4f, ring.y, Random.Range(7f, 14f)),
-                    velocity = new Vector3(0f, 0f, -speed * 1.5f),
+                    velocity = new Vector3(drift.x, drift.y, -speed * Random.Range(1.3f, 1.7f)),
                     startSize = Random.Range(0.012f, 0.032f),
                     startLifetime = Random.Range(0.25f, 0.45f),
                     startColor = new Color(1f, 1f, 1f, 0.3f + 0.45f * amount)

@@ -45,6 +45,24 @@ namespace Mountain
         /// <summary>How far the legs have given just now, m.</summary>
         public float LegCompression => legs.Compression;
         HorseVisual horseVisual;
+        RiderPose lastDrawn;            // the last pose on the feet, in the body's space
+        bool hasDrawn, fallen;
+        HorseReins reins;
+
+        /// <summary>The pose as last drawn on their feet (or seat), set in the world with the feet at a place.</summary>
+        public bool TryWorldPose(Vector3 feet, out RiderPose world)
+        {
+            world = lastDrawn;
+            if (!hasDrawn || !motor || !motor.visual || !body) return false;
+            var turn = motor.visual.rotation;
+            Vector3 W(Vector3 v) => feet + turn * (body.localPosition + body.localRotation * v);
+            world.Hip = W(world.Hip); world.Chest = W(world.Chest); world.Head = W(world.Head);
+            world.HipL = W(world.HipL); world.HipR = W(world.HipR); world.KneeL = W(world.KneeL); world.KneeR = W(world.KneeR);
+            world.FootL = W(world.FootL); world.FootR = W(world.FootR);
+            world.ShoulderL = W(world.ShoulderL); world.ShoulderR = W(world.ShoulderR);
+            world.ElbowL = W(world.ElbowL); world.ElbowR = W(world.ElbowR); world.HandL = W(world.HandL); world.HandR = W(world.HandR);
+            return true;
+        }
         Quaternion torsoTurn = Quaternion.identity;
         float lean;
 
@@ -69,8 +87,7 @@ namespace Mountain
             pose.Sledging = motor.Kind == MoveKind.Sled;
             // Hands go up to the toggles as soon as the wing starts to fill.
             pose.Wing = motor.WingOpen && (!grounded || speed > 3.5f) ? 1f : 0f;
-            pose.Fall = crashed ? Mathf.Max(0.001f, motor.CrashProgress) : 0f;
-            pose.FallSide = motor.CrashSide;
+            if (fallen && !crashed) Recover();
             if (pose.Mounted && horse)
             {
                 horseVisual ??= horse.GetComponent<HorseVisual>();
@@ -138,7 +155,7 @@ namespace Mountain
                 }
                 else if (!grounded) wasGrounded = false;
             }
-            pose.Lag = dynamics.Lag;
+            pose.Lag = dynamics.Lag + motor.JoltLag;
             pose.HandLag = dynamics.HandLag;
             // Reading the snow just ahead: knees come up to meet a rise, and reach down
             // after the ground where it falls away.
@@ -256,23 +273,12 @@ namespace Mountain
                          && speed < 0.35f && Mathf.Abs(motor.YawRate) < 12f && !motor.Pushing && !motor.Braking;
             pose.Still = Blend(pose.Still, still ? 1f : 0f, 3f);
 
-            // A fast fall rolls right over before the slide.
-            float roll = 0f;
-            if (crashed && motor.CrashSpeed > 7f)
-                roll = -motor.CrashSide * 360f * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.03f, 0.4f, motor.CrashProgress));
-
             // Flips pivot around the middle of the body. Leaning into turns is part of the
-            // pose itself, so that the skis stay on the snow.
+            // pose itself, so that the skis stay on the snow. A fallen body is placed joint by
+            // joint, wherever the fall has taken it.
             var flip = Quaternion.Euler(crashed ? 0f : motor.Tricks.Flip, 0f, 0f);
             var pivot = new Vector3(0f, LegCentre, 0f);
-            if (crashed)
-            {
-                flip = Quaternion.Euler(0f, 0f, roll);
-                pivot = new Vector3(0f, 0.55f, 0f);
-                // Lifted while rolling, so no part of the body dips into the snow.
-                body.localPosition = pivot - flip * pivot + Vector3.up * (Mathf.Abs(Mathf.Sin(roll * 0.5f * Mathf.Deg2Rad)) * 0.35f);
-            }
-            else body.localPosition = pivot - flip * pivot;
+            body.localPosition = crashed ? Vector3.zero : pivot - flip * pivot;
             body.localRotation = flip;
 
             // The drag lift's pole hangs upright behind, however the slope tips the rider:
@@ -296,9 +302,9 @@ namespace Mountain
             SetActive(head, !ownEyes);
             SetActive(neck, !ownEyes);
             SetActive(backpack, !ownEyes);
+            if (crashed) DrawFall();
             // A vehicle or horse carries the rider over bumps, so only feet and boards follow the snow.
-            Apply(RiderPoser.Compute(pose), motor.Kind, pose.Atv || pose.Sledging ? null : snow);
-            if (crashed) ThrowGear(motor.CrashProgress);
+            else Apply(RiderPoser.Compute(pose), motor.Kind, pose.Atv || pose.Sledging ? null : snow);
 
             // Announced after the pose is applied, so the boot is where it landed.
             if (planted != 0) FootPlanted?.Invoke(planted < 0 ? bootL : bootR);
@@ -307,35 +313,94 @@ namespace Mountain
         static float Blend(float current, float target, float rate) =>
             Mathf.Lerp(current, target, 1f - Mathf.Exp(-rate * Time.deltaTime));
 
-        /// <summary>In a fall the skis (or board) come off and slide away, to be gathered up afterwards.</summary>
-        void ThrowGear(float progress)
+        /// <summary>
+        /// The fallen body, and what has come off it: skis, board and poles slide away on their
+        /// own (or stay on, in a gentler fall), and a horse or sledge goes its own way.
+        /// </summary>
+        void DrawFall()
         {
+            if (!fallen)
+            {
+                fallen = true;
+                if (motor.Kind == MoveKind.Horse && horse) ShowReins(false);
+            }
+            var fall = motor.Fall;
+            // Between physics steps, just as the rigidbody itself is drawn.
+            float alpha = Mathf.Clamp01((Time.time - Time.fixedTime) / Mathf.Max(1e-4f, Time.fixedDeltaTime));
+            var world = fall.Pose(alpha);
+            Apply(InBody(world), motor.Kind, null);
+
             var kind = motor.Kind;
-            SetActive(poleL, false);
-            SetActive(poleR, false);
-            if (kind != MoveKind.Ski && kind != MoveKind.Snowboard) return;
-            float away = Mathf.SmoothStep(0f, 1f, progress / 0.45f);
-            float side = motor.CrashSide;
-            var root = motor.visual;
-            void Fly(SkiShape gear, Vector3 resting, float turn)
+            if (kind == MoveKind.Snowboard) LayInWorld(board, RiderFall.SkiLeft, world, alpha);
+            if (kind == MoveKind.Ski)
             {
-                SetActive(gear.transform, true);
-                gear.Shape(body, new Vector3(0f, RiderPoser.AnkleHeight, 0f), 0f, 0f, 0f, null);
-                // It arcs up off the boot, spins, and comes to rest flat on the snow.
-                var at = Vector3.Lerp(new Vector3(resting.x * 0.2f, 0.06f, 0f), resting, away)
-                         + Vector3.up * (Mathf.Sin(away * Mathf.PI) * 0.7f);
-                var spin = Quaternion.Euler(Mathf.Sin(away * Mathf.PI) * 55f, turn * away, Mathf.Sin(away * Mathf.PI) * side * 80f);
-                var rotation = root.rotation * spin;
-                var centre = new Vector3(0f, 0.027f, gear.mountOffset);
-                gear.transform.SetPositionAndRotation(root.TransformPoint(at) - rotation * centre, rotation);
+                LayInWorld(skiL, RiderFall.SkiLeft, world, alpha);
+                LayInWorld(skiR, RiderFall.SkiRight, world, alpha);
+                PoleInWorld(poleL, RiderFall.PoleLeft, world, alpha);
+                PoleInWorld(poleR, RiderFall.PoleRight, world, alpha);
             }
-            if (kind == MoveKind.Snowboard)
+            var mount = kind == MoveKind.Horse ? horse : kind == MoveKind.Sled ? sledge : null;
+            if (mount && fall.Gear[RiderFall.Mount].Present)
             {
-                Fly(board, new Vector3(-side * 1.1f, 0.05f, 0.7f), 150f * side);
-                return;
+                fall.GearPlace(RiderFall.Mount, world, alpha, out var at, out var turn);
+                mount.transform.SetPositionAndRotation(at, turn);
             }
-            Fly(skiL, new Vector3(-side * 1.2f, 0.05f, 0.85f), 115f * side);
-            Fly(skiR, new Vector3(side * 0.95f, 0.05f, -1.25f), -165f * side);
+        }
+
+        void LayInWorld(SkiShape gear, int slot, in RiderPose world, float alpha)
+        {
+            motor.Fall.GearPlace(slot, world, alpha, out var middle, out var rotation);
+            gear.Shape(body, new Vector3(0f, RiderPoser.AnkleHeight, 0f), 0f, 0f, 0f, null);
+            var centre = new Vector3(0f, 0.027f, gear.mountOffset);
+            gear.transform.SetPositionAndRotation(middle - rotation * centre, rotation);
+        }
+
+        void PoleInWorld(Transform pole, int slot, in RiderPose world, float alpha)
+        {
+            motor.Fall.GearPlace(slot, world, alpha, out var middle, out var rotation);
+            var half = rotation * Vector3.forward * (RiderPoser.PoleLength * 0.5f);
+            SetActive(pole, true);
+            Bone(pole, body.InverseTransformPoint(middle - half), body.InverseTransformPoint(middle + half), 0.025f);
+        }
+
+        /// <summary>Back on their feet: everything the fall moved about goes back where it belongs.</summary>
+        void Recover()
+        {
+            fallen = false;
+            if (horse) { horse.transform.localPosition = Vector3.zero; horse.transform.localRotation = Quaternion.identity; }
+            if (sledge) { sledge.transform.localPosition = Vector3.zero; sledge.transform.localRotation = Quaternion.identity; }
+            ShowReins(true);
+            // Nothing from the tumble may jolt the walk that follows.
+            dynamics = default;
+            legs = default;
+            lastPhysics = -1f;
+            wasGrounded = true;
+        }
+
+        /// <summary>With nobody holding them, the reins would stretch to wherever the rider went.</summary>
+        void ShowReins(bool show)
+        {
+            if (!reins && horse) reins = horse.GetComponentInChildren<HorseReins>(true);
+            if (!reins || reins.enabled == show) return;
+            reins.enabled = show;
+            foreach (Transform strap in reins.transform)
+                if (strap.name == "Rein") strap.gameObject.SetActive(show);
+        }
+
+        RiderPose InBody(RiderPose p)
+        {
+            Vector3 L(Vector3 v) => body.InverseTransformPoint(v);
+            p.Hip = L(p.Hip); p.Chest = L(p.Chest); p.Head = L(p.Head);
+            p.HipL = L(p.HipL); p.HipR = L(p.HipR); p.KneeL = L(p.KneeL); p.KneeR = L(p.KneeR);
+            p.FootL = L(p.FootL); p.FootR = L(p.FootR); p.ShoulderL = L(p.ShoulderL); p.ShoulderR = L(p.ShoulderR);
+            p.ElbowL = L(p.ElbowL); p.ElbowR = L(p.ElbowR); p.HandL = L(p.HandL); p.HandR = L(p.HandR);
+            p.PoleTipL = L(p.PoleTipL); p.PoleTipR = L(p.PoleTipR);
+            var inverse = Quaternion.Inverse(body.rotation);
+            p.PelvisFacing = inverse * p.PelvisFacing;
+            p.ChestFacing = inverse * p.ChestFacing;
+            p.Gaze = inverse * p.Gaze;
+            p.KneeHint = inverse * p.KneeHint;
+            return p;
         }
 
         /// <summary>Strikes a pose without a living rider, for other people.</summary>
@@ -378,7 +443,8 @@ namespace Mountain
             SetActive(board.transform, boarding || carrying == MoveKind.Snowboard);
             if (skiing) { AtFeet(skiL.transform); AtFeet(skiR.transform); }
             if (boarding) AtFeet(board.transform);
-            if (boarding)
+            if (p.Free) { }     // a fallen body is already clear of the snow; its gear is placed afterwards
+            else if (boarding)
             {
                 // One board under both feet: both move by however much the board does.
                 var centre = (p.FootL + p.FootR) * 0.5f;
@@ -404,23 +470,31 @@ namespace Mountain
                 footL.y += SkiShape.GroundHeight(body, footL, snow);
                 footR.y += SkiShape.GroundHeight(body, footR, snow);
             }
-            // Bones have a fixed length. If the snow takes a foot further off than the leg
-            // can reach, the hips come down to it: the leg never stretches.
-            RiderPoser.Reachable(ref p, footL, footR);
-            p.KneeL = RiderPoser.SolveJoint(p.HipL, footL, RiderPoser.Thigh, RiderPoser.Shin, p.KneeHint);
-            p.KneeR = RiderPoser.SolveJoint(p.HipR, footR, RiderPoser.Thigh, RiderPoser.Shin, p.KneeHint);
+            if (!p.Free)
+            {
+                // Bones have a fixed length. If the snow takes a foot further off than the leg
+                // can reach, the hips come down to it: the leg never stretches.
+                RiderPoser.Reachable(ref p, footL, footR);
+                p.KneeL = RiderPoser.SolveJoint(p.HipL, footL, RiderPoser.Thigh, RiderPoser.Shin, p.KneeHint);
+                p.KneeR = RiderPoser.SolveJoint(p.HipR, footR, RiderPoser.Thigh, RiderPoser.Shin, p.KneeHint);
+                lastDrawn = p;
+                lastDrawn.FootL = footL;
+                lastDrawn.FootR = footR;
+                hasDrawn = true;
+            }
 
             // The jacket bends at the waist: rounded forward when crouched or seated,
             // and twisted at the chest relative to the hips (counter-rotation, spin wind-up, switch).
-            var stance = Quaternion.Euler(0f, p.StanceYaw, 0f);
-            var chestStance = Quaternion.Euler(0f, p.StanceYaw + p.Twist, 0f);
-            var midStance = Quaternion.Euler(0f, p.StanceYaw + p.Twist * 0.5f, 0f);
+            var stance = p.Free ? p.PelvisFacing : Quaternion.Euler(0f, p.StanceYaw, 0f);
+            var chestStance = p.Free ? p.ChestFacing : Quaternion.Euler(0f, p.StanceYaw + p.Twist, 0f);
+            var midStance = p.Free ? Quaternion.Slerp(stance, chestStance, 0.5f)
+                                   : Quaternion.Euler(0f, p.StanceYaw + p.Twist * 0.5f, 0f);
             var spine = p.Chest - p.Hip;
             var backward = Vector3.ProjectOnPlane(midStance * Vector3.back, spine.normalized).normalized;
             float hunch = 0.025f + 0.07f * Mathf.Max(pose.Tuck, pose.Grab) + 0.02f * pose.Sit;
             var hem = p.Hip - spine.normalized * 0.075f;
             var waist = Vector3.Lerp(p.Hip, p.Chest, 0.48f) + backward * hunch;
-            torsoTurn = Quaternion.FromToRotation(Vector3.up, spine) * chestStance;
+            torsoTurn = p.Free ? chestStance : Quaternion.FromToRotation(Vector3.up, spine) * chestStance;
             torso.Shape(hem, waist, p.Chest + spine.normalized * 0.065f, chestStance * Vector3.right);
             pelvis.localPosition = p.Hip;
             pelvis.localRotation = stance;
@@ -447,7 +521,12 @@ namespace Mountain
             Glove(gloveL, p.ElbowL, p.HandL);
             Glove(gloveR, p.ElbowR, p.HandR);
 
-            if (boarding)
+            if (p.Free)
+            {
+                FreeBoot(bootL, footL, p.KneeL, stance);
+                FreeBoot(bootR, footR, p.KneeR, stance);
+            }
+            else if (boarding)
             {
                 Boot(bootL, footL, p.SkiYawL, p.SkiRollL, 80f);
                 Boot(bootR, footR, p.SkiYawL, p.SkiRollL, 95f);
@@ -562,6 +641,17 @@ namespace Mountain
             // Tip with the ski or board first, then turn the boot to its stance angle on it.
             var rotation = Quaternion.Euler(0f, yaw, 0f) * Quaternion.Euler(0f, 0f, -roll)
                            * Quaternion.Euler(0f, stance, 0f);
+            boot.localPosition = ankle + rotation * new Vector3(0f, -0.04f, 0.04f);
+            boot.localRotation = rotation;
+        }
+
+        /// <summary>A boot on a leg lying any way at all: its sole square to the shin, the toe forward.</summary>
+        static void FreeBoot(Transform boot, Vector3 ankle, Vector3 knee, Quaternion hips)
+        {
+            var up = (knee - ankle).normalized;
+            var toe = Vector3.ProjectOnPlane(hips * Vector3.forward, up);
+            if (toe.sqrMagnitude < 1e-4f) toe = Vector3.ProjectOnPlane(hips * Vector3.up, up);
+            var rotation = Quaternion.LookRotation(toe.normalized, up);
             boot.localPosition = ankle + rotation * new Vector3(0f, -0.04f, 0.04f);
             boot.localRotation = rotation;
         }

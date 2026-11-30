@@ -331,17 +331,26 @@ namespace Mountain.Tests
         [Test]
         public void AFallKeepsBonesWholeAndEndsStanding([Values(-1f, 1f)] float side)
         {
-            for (float t = 0.01f; t <= 1f; t += 0.03f)
+            // Caught sideways at speed, to one side or the other.
+            var start = FallTests.Start(FallCause.CaughtEdge, 9f, seed: 7);
+            start.YawRate = side * 120f;
+            var fall = FallTests.Begin(start, new FallTests.Slope(0f));
+            float lowestChest = 99f;
+            var p = fall.Pose(1f);
+            for (int n = 0; n < 1500 && fall.Active; n++)
             {
-                var p = RiderPoser.Compute(new PoseInput { Fall = t, FallSide = side });
+                fall.Step(0.02f);
+                p = fall.Pose(1f);
                 AssertBones(p.HipL, p.KneeL, p.FootL, RiderPoser.Thigh, RiderPoser.Shin);
                 AssertBones(p.HipR, p.KneeR, p.FootR, RiderPoser.Thigh, RiderPoser.Shin);
                 AssertBones(p.ShoulderL, p.ElbowL, p.HandL, RiderPoser.UpperArm, RiderPoser.ForeArm);
                 AssertBones(p.ShoulderR, p.ElbowR, p.HandR, RiderPoser.UpperArm, RiderPoser.ForeArm);
                 Assert.Greater(p.Head.y, 0.05f, "head stays above the snow");
+                lowestChest = Mathf.Min(lowestChest, p.Chest.y);
             }
-            Assert.Less(RiderPoser.Compute(new PoseInput { Fall = 0.5f, FallSide = side }).Chest.y, 0.45f, "lying down mid-fall");
-            Assert.Greater(RiderPoser.Compute(new PoseInput { Fall = 1f, FallSide = side }).Hip.y, 0.9f, "back on the feet");
+            Assert.IsFalse(fall.Active, "the fall comes to an end");
+            Assert.Less(lowestChest, 0.45f, "lying down mid-fall");
+            Assert.Greater(p.Hip.y - fall.Root.y, 0.9f, "back on the feet");
         }
 
         [Test]
@@ -643,6 +652,26 @@ namespace Mountain.Tests
             var p = RiderPoser.Compute(new PoseInput());
             Assert.Less(Vector3.Angle(p.KneeL - p.HipL, p.FootL - p.KneeL), 38f);
             Assert.AreEqual(RiderPoser.Thigh, Vector3.Distance(p.HipL, p.KneeL), 0.01f);
+        }
+
+        [Test]
+        public void ABumpTakenWhileTurningDoesNotThrowYouButASidewaysJumpDoes()
+        {
+            var s = new SkiSettings();
+            // Half a second off a roll with a turn key held: the skis come round only a little.
+            Assert.Less(SkiPhysics.AirTurnRate(s, false) * 0.5f, s.crashAngle - 10f);
+            Assert.AreEqual(s.airSpinRate, SkiPhysics.AirTurnRate(s, true));
+            Assert.IsFalse(SkiPhysics.IsCrashLanding(s, 62f, 14f, 3f, false, 0.5f), "a hop forgives");
+            Assert.IsTrue(SkiPhysics.IsCrashLanding(s, 62f, 14f, 3f, true, 0.5f), "a jump landed sideways does not");
+            Assert.IsTrue(SkiPhysics.IsCrashLanding(s, 86f, 14f, 3f, false, 0.5f), "square across still catches");
+            Assert.IsTrue(SkiPhysics.IsCrashLanding(s, 0f, 14f, s.crashImpact + 1f, false, 0.5f), "and so does a real drop");
+        }
+
+        [Test]
+        public void FlagsOnlyDroopALittle()
+        {
+            for (float t = 0f; t < 20f; t += 0.7f)
+                Assert.Less(Vector3.Angle(FlagFlutter.ClothTurn(Vector3.zero, t, 3) * Vector3.right, Vector3.right), 18f);
         }
 
         [Test]
