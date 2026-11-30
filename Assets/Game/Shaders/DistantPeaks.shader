@@ -8,7 +8,7 @@ Shader "Mountain/DistantPeaks"
         _SnowColor ("Snow", Color) = (0.93, 0.96, 1, 1)
         _RockColor ("Rock", Color) = (0.24, 0.27, 0.34, 1)
         _ShadowTint ("Shadow tint", Color) = (0.64, 0.77, 0.98, 1)
-        _HazeHeight ("Valley haze ceiling (m)", Float) = -240
+        _HazeHeight ("Valley haze ceiling (m)", Float) = -420
         _HazeSpan ("Valley haze span (m)", Float) = 440
     }
     SubShader
@@ -93,7 +93,7 @@ Shader "Mountain/DistantPeaks"
 
                 // Snow clings to gentler slopes, gullies and high ridges; steep crags expose granite.
                 half elev = (half)saturate((i.positionWS.y + 420.0) / 760.0);
-                half snowLine = smoothstep(0.62h, 0.84h, (half)microN.y + (half)(n1 - 0.5) * 0.22h + elev * 0.14h);
+                half snowLine = smoothstep(0.5h, 0.72h, (half)microN.y + (half)(n1 - 0.5) * 0.26h + elev * 0.17h);
                 half3 rock = _RockColor.rgb * (0.82h + 0.36h * (half)strata);
                 half3 albedo = lerp(rock, _SnowColor.rgb, snowLine);
 
@@ -110,10 +110,19 @@ Shader "Mountain/DistantPeaks"
 
                 // Height-aware valley mist + aerial perspective before global fog.
                 half valleyMist = (half)(1.0 - smoothstep(_HazeHeight - _HazeSpan, _HazeHeight + _HazeSpan * 0.4, i.positionWS.y));
-                half baseAerial = lerp(0.42h, 0.22h, elev);
-                half haze = saturate(baseAerial + valleyMist * 0.42h) * (0.45h + 0.55h * nightMask);
-                colour = lerp(colour, unity_FogColor.rgb, haze);
-                colour = MixFog(colour, i.fog);
+                half baseAerial = lerp(0.46h, 0.26h, elev);
+                half haze = saturate(baseAerial + valleyMist * 0.18h) * (0.45h + 0.55h * nightMask);
+                // The scene's fog is set for the mountain being skied and would swallow these
+                // whole. In clear air their own haze is enough; when the weather closes in
+                // (fog ending near), they go into it with everything else.
+                #if defined(FOG_LINEAR)
+                    float fogEnd = unity_FogParams.w / max(-unity_FogParams.z, 1e-6);
+                    half clearAir = (half)smoothstep(1100.0, 2400.0, fogEnd);
+                    half3 closedIn = MixFog(colour, i.fog);
+                    colour = lerp(closedIn, lerp(colour, unity_FogColor.rgb, haze), clearAir);
+                #else
+                    colour = MixFog(lerp(colour, unity_FogColor.rgb, haze), i.fog);
+                #endif
                 return half4(colour, 1.0h);
             }
             ENDHLSL

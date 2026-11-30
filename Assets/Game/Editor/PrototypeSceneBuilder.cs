@@ -61,7 +61,10 @@ namespace Mountain.EditorTools
             VisualBuilder.SetUpSnow(Folder, snow, posts);
             VisualBuilder.SetUpTracks(track, snow);
             VisualBuilder.MakeSky(Folder);
-            VisualBuilder.BuildDistantPeaks(Folder, MakeMaterial("FarPeaks", new Color(0.5f, 0.58f, 0.72f), 0.05f));
+            var peaks = MakeMaterial("FarPeaks", new Color(0.5f, 0.58f, 0.72f), 0.05f);
+            peaks.shader = Shader.Find("Mountain/DistantPeaks");     // snow on the shelves, rock on the faces
+            EditorUtility.SetDirty(peaks);
+            VisualBuilder.BuildDistantPeaks(Folder, peaks);
             VisualBuilder.SetUpQuality();
             WorldBuilder.BuildTerrain(Folder, snow, SnowTileMetres);
             Occupancy.Clear();

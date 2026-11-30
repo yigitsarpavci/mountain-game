@@ -135,10 +135,30 @@ namespace Mountain.EditorTools
             }
         }
 
-        /// <summary>A ring of far peaks, so the world does not end at the edge of the map.</summary>
+        /// <summary>
+        /// Noise folded about its middle and sharpened, octave on octave, each riding on the one
+        /// below: it makes crests, spurs and the gullies between them, as a real range has.
+        /// </summary>
+        static float Ridged(float x, float z)
+        {
+            float sum = 0f, size = 0.5f, carried = 1f;
+            for (int octave = 0; octave < 5; octave++)
+            {
+                float fold = 1f - Mathf.Abs(Mathf.PerlinNoise(x, z) * 2f - 1f);
+                fold *= fold * carried;
+                carried = Mathf.Clamp01(fold * 2.2f);
+                sum += fold * size;
+                size *= 0.52f;
+                x = x * 2.07f + 11.3f;
+                z = z * 2.07f + 5.9f;
+            }
+            return Mathf.Clamp01(sum * 1.15f);
+        }
+
+        /// <summary>Mountain ranges all round, so the world does not end at the edge of the map.</summary>
         public static void BuildDistantPeaks(string folder, Material rock)
         {
-            const int around = 220, rings = 7;
+            const int around = 900, rings = 40;
             var vertices = new Vector3[around * rings];
             var triangles = new List<int>();
             for (int r = 0; r < rings; r++)
@@ -146,14 +166,20 @@ namespace Mountain.EditorTools
             {
                 float angle = a * Mathf.PI * 2f / around;
                 float t = r / (rings - 1f);
-                float radius = Mathf.Lerp(2250f, 3300f, t);
-                // Noise sampled on a circle, so the ring closes without a seam.
+                float radius = Mathf.Lerp(2250f, 3450f, t);
                 float cx = Mathf.Cos(angle), cz = Mathf.Sin(angle);
-                float broad = Mathf.PerlinNoise(cx * 3.1f + 40f, cz * 3.1f + 40f);
-                float fine = Mathf.PerlinNoise(cx * 11f + t * 3f + 7f, cz * 11f + 7f);
-                float crest = Mathf.Sin(Mathf.Clamp01(t * 1.15f) * Mathf.PI);
-                float height = -900f + crest * (380f + broad * 680f + fine * 230f);
-                vertices[r * around + a] = new Vector3(cx * radius, height, cz * radius);
+                float x = cx * radius, z = cz * radius;
+                // Some stretches of the horizon carry great massifs, others low saddles.
+                float massif = Mathf.SmoothStep(0.25f, 1f, Mathf.PerlinNoise(cx * 2.3f + 40f, cz * 2.3f + 40f) * 1.35f - 0.1f);
+                float ridges = Ridged(x / 760f + 31.7f, z / 760f + 17.2f);
+                // Two crests, one behind the other, so near spurs stand against farther summits.
+                float front = Mathf.Exp(-Mathf.Pow((t - 0.3f) / 0.17f, 2f)), back = Mathf.Exp(-Mathf.Pow((t - 0.74f) / 0.2f, 2f));
+                float shape = Mathf.Max(front * 0.66f, back);
+                float foot = Mathf.Sin(Mathf.Clamp01(t * 1.04f) * Mathf.PI);
+                // The feet stay high enough to meet the far snow, so no summit seems to float.
+                float height = -820f + foot * 430f + shape * (90f + massif * 200f + ridges * 370f)
+                               + (Ridged(x / 190f + 3.3f, z / 190f + 71f) - 0.4f) * 55f * foot;
+                vertices[r * around + a] = new Vector3(x, height, z);
             }
             for (int r = 0; r < rings - 1; r++)
             for (int a = 0; a < around; a++)
@@ -162,7 +188,9 @@ namespace Mountain.EditorTools
                 triangles.AddRange(new[] { i, j, i + around, j, j + around, i + around });
             }
 
-            var mesh = new Mesh { name = "DistantPeaks", vertices = vertices, triangles = triangles.ToArray() };
+            var mesh = new Mesh { name = "DistantPeaks", indexFormat = IndexFormat.UInt32 };
+            mesh.vertices = vertices;
+            mesh.triangles = triangles.ToArray();
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
             string path = $"{folder}/DistantPeaks.asset";
