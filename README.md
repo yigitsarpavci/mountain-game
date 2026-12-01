@@ -2,10 +2,7 @@
 
 [![Play in Browser](https://img.shields.io/badge/Play%20in%20Browser-itch.io-FA5C5C?logo=itchdotio&logoColor=white)](https://yigitsarpavci.itch.io/mountain-game)
 [![Unity](https://img.shields.io/badge/Engine-Unity%206%20(URP)-000000?logo=unity&logoColor=white)](#build--run)
-[![Language: C#](https://img.shields.io/badge/Language-C%23%20%7C%20HLSL-239120?logo=csharp&logoColor=white)](#repository-layout)
 [![EditMode Tests](https://img.shields.io/badge/Tests-453%20EditMode-brightgreen)](#tests--builds)
-[![Security: CodeQL](https://img.shields.io/badge/security-CodeQL%20%7C%20Dependabot-success?logo=github)](https://github.com/yigitsarpavci/mountain-game/security)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 An open-world alpine sports game built in **Unity 6 (URP)** with **C#** and custom **HLSL** shaders. Ski or snowboard down two full mountains (30 pistes and link trails served by 20 lifts of five types), drop into off-piste heli-ski bowls, and unwind in a base village with a lodge lounge and mini-games. Maps, models, textures and audio are all generated from code. A single-player game for computers: macOS, with the same project building for other desktop systems.
 
