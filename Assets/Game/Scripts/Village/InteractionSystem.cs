@@ -17,6 +17,8 @@ namespace Mountain
         public HeliSki heli;
 
         public static bool MenuOpen { get; private set; }
+        /// <summary>Frame in which Gamepad Start closed a village/casino menu, so Start does not also open the map.</summary>
+        public static int ClosedByStartFrame { get; private set; } = -1;
 
         public Screen_ Open { get; private set; }
         public Interactable Nearby { get; private set; }
@@ -42,12 +44,14 @@ namespace Mountain
             places = FindObjectsByType<Interactable>(FindObjectsInactive.Exclude);
             casino = FindAnyObjectByType<CasinoFloor>();
             games = GetComponent<CasinoMenu>();
+            lastScore = rider ? rider.Score : 0;
             Wallet.CashOut();           // chips never leave the casino
         }
 
         void OnDisable()
         {
             MenuOpen = false;
+            ClosedByStartFrame = -1;
             CasinoStation.Active = null;
             CashierStation.Watching = null;
         }
@@ -106,7 +110,8 @@ namespace Mountain
             var keys = Keyboard.current;
             var pad = Gamepad.current;
             bool use = (keys != null && keys.fKey.wasPressedThisFrame) || (pad != null && pad.buttonEast.wasPressedThisFrame);
-            bool close = (keys != null && keys.escapeKey.wasPressedThisFrame) || (pad != null && pad.startButton.wasPressedThisFrame);
+            bool startPressed = pad != null && pad.startButton.wasPressedThisFrame;
+            bool close = (keys != null && keys.escapeKey.wasPressedThisFrame) || startPressed;
 
             EmoteKeys(keys);
 
@@ -120,7 +125,17 @@ namespace Mountain
             {
                 Prompt = "";
                 bool walkedOff = Counter && (rider.transform.position - Counter.yours.position).sqrMagnitude > 9f;
-                if (use || close || walkedOff || MapView.IsOpen) Show(Screen_.None);
+                if (use || close || walkedOff || MapView.IsOpen)
+                {
+                    if (startPressed) ClosedByStartFrame = Time.frameCount;
+                    Show(Screen_.None);
+                }
+                return;
+            }
+
+            if (PrototypeHud.HelpOpen || MapView.IsOpen)
+            {
+                Prompt = "";
                 return;
             }
 
@@ -144,6 +159,11 @@ namespace Mountain
                 Prompt = GetOffPrompt();
                 return;
             }
+            if (Nearby.kind == PlaceKind.Heli && !HeliReady(heli, HeliSki.Ends().pad))
+            {
+                Prompt = heli ? "Helikopter piste dönüyor..." : "";
+                return;
+            }
             if (Nearby != promptFor)
             {
                 promptFor = Nearby;
@@ -152,6 +172,10 @@ namespace Mountain
             Prompt = placePrompt;
             if (use) Use(Nearby);
         }
+
+        /// <summary>True when the helicopter is parked on the pad and ready to board (not flying out or returning home).</summary>
+        public static bool HeliReady(HeliSki heli, Vector3 padPosition) =>
+            heli && !heli.Flying && (!heli.craft || (heli.craft.position - padPosition).sqrMagnitude <= 1f);
 
         /// <summary>What walking up to a place offers.</summary>
         public static string PromptAt(Interactable place, bool casinoBar) => place.kind switch
@@ -202,6 +226,7 @@ namespace Mountain
             if (rider.Body.linearVelocity.sqrMagnitude > 16f) return "";
             var place = Closest();
             if (!place) return "";
+            if (place.kind == PlaceKind.Heli && !HeliReady(heli, HeliSki.Ends().pad)) return "";
             if (place != offFor || rider.Kind != offKind)
             {
                 offFor = place;
@@ -216,7 +241,7 @@ namespace Mountain
             Nearby = place;
             if (place.kind == PlaceKind.CasinoSeat)
             {
-                rider.SitDown(place.transform.position, place.transform.eulerAngles.y);
+                rider.SitDown(place.transform.position, place.transform.eulerAngles.y, RiderMotor.StandUpOffsetFor(place.kind));
                 CasinoStation.Active = place.station;
                 Show(Screen_.Casino);
             }
@@ -225,8 +250,8 @@ namespace Mountain
                 Counter = CashierStation.Watching = place.cashier;
                 Show(Screen_.Casino);
             }
-            else if (place.IsSeat) rider.SitDown(place.transform.position, place.transform.eulerAngles.y);
-            else if (place.kind == PlaceKind.Heli) { if (heli) heli.Board(); }
+            else if (place.IsSeat) rider.SitDown(place.transform.position, place.transform.eulerAngles.y, RiderMotor.StandUpOffsetFor(place.kind));
+            else if (place.kind == PlaceKind.Heli) { if (HeliReady(heli, HeliSki.Ends().pad)) heli.Board(); }
             else
             {
                 atCasinoBar = IsCasinoBar(place, casino);
@@ -261,7 +286,7 @@ namespace Mountain
 
         void EmoteKeys(Keyboard keys)
         {
-            if (keys == null || Open != Screen_.None || MapView.IsOpen) return;
+            if (keys == null || Open != Screen_.None || MapView.IsOpen || PrototypeHud.HelpOpen) return;
             Emote? wanted = keys.jKey.wasPressedThisFrame ? Emote.Beer
                           : keys.uKey.wasPressedThisFrame ? Emote.Cigarette : null;
             if (wanted == null) return;
@@ -269,11 +294,25 @@ namespace Mountain
             else if (!rider.StartEmote(wanted.Value)) Say("Bunun için yürüyor ya da oturuyor olmalısın.");
         }
 
+        /// <summary>Converts trick points above <paramref name="paidScore"/> into coins (10 pts = 1 coin), carrying any remainder.</summary>
+        public static int ConvertTrickCoins(int score, ref int paidScore)
+        {
+            if (score < paidScore)
+            {
+                paidScore = score;
+                return 0;
+            }
+            int coins = (score - paidScore) / 10;
+            paidScore += coins * 10;
+            return coins;
+        }
+
         /// <summary>Tricks pay: a tenth of their points in play money.</summary>
         void EarnFromTricks()
         {
-            if (rider.Score > lastScore) Wallet.Earn((rider.Score - lastScore) / 10);
-            lastScore = rider.Score;
+            if (!rider) return;
+            int coins = ConvertTrickCoins(rider.Score, ref lastScore);
+            if (coins > 0) Wallet.Earn(coins);
         }
     }
 }

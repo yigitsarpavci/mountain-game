@@ -396,6 +396,34 @@ namespace Mountain
         public const float PipeStart = 300f, PipeEnd = 465f;
         public const float PipeFloor = 4.5f, PipeLip = 11.5f, PipeDeck = 13.5f, PipeOuter = 21f, PipeDepth = 3.8f;
 
+        // Kicker footprint reach (ramp 12 m, halfWidth 6 m -> ~13.4 m) plus margin so no coarse seam crosses a jump.
+        public const float KickerFineMargin = 16f;
+
+        /// <summary>
+        /// Whether a terrain chunk overlaps a sharp snow feature (the halfpipe or any kicker)
+        /// that requires fine (1 m) tessellation instead of the default 4 m grid.
+        /// </summary>
+        public static bool NeedsFineSnow(Rect chunk)
+        {
+            var m = Map;
+            int park = m.ParkPiste;
+            if (park >= 0)
+            {
+                for (float r = PipeStart; r <= PipeEnd; r += 6f)
+                {
+                    var at = m.Pistes[park].PointAt(r);
+                    var d = m.Pistes[park].DirectionAt(r);
+                    var across = new Vector2(d.y, -d.x) * PipeOuter;
+                    if (chunk.Contains(at) || chunk.Contains(at + across) || chunk.Contains(at - across)) return true;
+                }
+            }
+            var kickerArea = new Rect(chunk.xMin - KickerFineMargin, chunk.yMin - KickerFineMargin,
+                                      chunk.width + KickerFineMargin * 2f, chunk.height + KickerFineMargin * 2f);
+            foreach (var (piste, at_) in m.Kickers)
+                if (kickerArea.Contains(m.Pistes[piste].PointAt(at_))) return true;
+            return false;
+        }
+
         /// <summary>Extra height the halfpipe adds: a flat floor, curving walls, a deck and a bank outside.</summary>
         public static float PipeProfile(float lateral)
         {

@@ -10,7 +10,9 @@ namespace Mountain
     [DefaultExecutionOrder(-6)]
     public class HeliSki : MonoBehaviour
     {
-        const float Cruise = 26f, Hover = 2.2f, SpoolTime = 3.2f, StepTime = 1.5f;
+        const float Cruise = 26f, Hover = 0.65f, SpoolTime = 2.8f;
+        const float StepInTime = 0.85f, SitTime = 0.55f;
+        const float StandUpTime = 0.35f, StepOutTime = 0.85f, WalkAwayTime = 1.75f, GearUpTime = 0.4f;
 
         public RiderMotor rider;
         public FollowCamera view;
@@ -19,22 +21,23 @@ namespace Mountain
         public Light beacon;
         public Material snowMaterial;
 
-        enum State { Parked, Spooling, Out, SteppingOut, Home }
+        enum State { Parked, Boarding, Spooling, Out, Disembark, Home }
 
         State state;
         LiftPath path;
         float travelled, speed, power = 0.1f, spin, timer, shownSpeed, yaw, roll, pitch;
-        Vector3 stepFrom, stepTo, parkedAt;
+        float doorSide = 1f, walkToDoorTime = 1f, downHeading;
+        Vector3 boardStart, doorOut, cabinIn, clearSpot, parkedAt;
         Quaternion parkedFacing;
         AudioSource sound;
         ParticleSystem wash;
         float washDue;
 
-        public bool Flying => state is State.Spooling or State.Out or State.SteppingOut;
+        public bool Flying => state is State.Boarding or State.Spooling or State.Out or State.Disembark;
         public float RotorPower => power;
         public string Prompt => state switch
         {
-            State.Spooling => ControlHints.HeliSpooling,
+            State.Boarding or State.Spooling => ControlHints.HeliSpooling,
             State.Out => ControlHints.HeliFlight,
             _ => ""
         };
@@ -123,13 +126,24 @@ namespace Mountain
         public void Board()
         {
             if (state != State.Parked || rider.Crashed || rider.IsDriving || rider.Carried) return;
-            state = State.Spooling;
+            state = State.Boarding;
             path = AnotherWay();
             timer = travelled = speed = 0f;
+
+            // Choose the open side door nearest the player so they never walk through the hull.
+            var right = parkedFacing * Vector3.right;
+            doorSide = Vector3.Dot(rider.Body.position - parkedAt, right) >= 0f ? 1f : -1f;
+            boardStart = rider.Body.position;
+            doorOut = parkedAt + parkedFacing * new Vector3(doorSide * 1.65f, 0f, 0.05f);
+            doorOut.y = MountainShape.Height(doorOut.x, doorOut.z);
+            cabinIn = parkedAt + Vector3.up * 0.05f;
+            walkToDoorTime = Mathf.Clamp(Vector3.Distance(boardStart, doorOut) / 1.9f, 0.45f, 1.8f);
+
             rider.BeginCarry(LiftKind.Gondola);
+            rider.SetBoarding(true, false);
             view.FirstPerson = false;
             view.LookAhead();
-            view.Orbit(62f, 6f);
+            view.Orbit(doorSide * 58f, 6f);
         }
 
         /// <summary>Straight to the landing spot.</summary>
@@ -138,26 +152,37 @@ namespace Mountain
             travelled = path.Length;
             var at = path.PointAt(travelled);
             craft.position = at;
-            rider.CarryTo(at, yaw, Vector3.zero);
+            rider.SetBoarding(false, false);
+            rider.CarryTo(at + Vector3.up * 0.05f, yaw, Vector3.zero);
             power = 1f;
-            BeginStepOut();
+            BeginDisembark();
         }
 
-        void BeginStepOut()
+        void BeginDisembark()
         {
-            state = State.SteppingOut;
+            state = State.Disembark;
             timer = 0f;
-            var map = MountainShape.Map;
-            var spot = MountainShape.OnSnow(map.HeliDrop + new Vector2(3.4f, 0f));
-            stepFrom = path.PointAt(path.Length);
-            stepTo = spot + Vector3.up * 0.15f;
+            var dropCraft = path.PointAt(path.Length);
+            var dropFacing = Quaternion.Euler(0f, yaw, 0f);
+            var right = dropFacing * Vector3.right;
+            var down = MountainShape.Normal(dropCraft.x, dropCraft.z);
+            down.y = 0f;
+            if (down.sqrMagnitude < 1e-4f) down = right;
+            downHeading = Heading(down);
+            // Exit through the open side door facing downhill, never through the nose or tail.
+            doorSide = Vector3.Dot(down, right) >= 0f ? 1f : -1f;
+            cabinIn = dropCraft + Vector3.up * 0.05f;
+            doorOut = dropCraft + dropFacing * new Vector3(doorSide * 1.75f, 0f, 0.05f);
+            doorOut.y = MountainShape.Height(doorOut.x, doorOut.z);
+            clearSpot = dropCraft + dropFacing * new Vector3(doorSide * 5.2f, 0f, 0.2f);
+            clearSpot.y = MountainShape.Height(clearSpot.x, clearSpot.z);
         }
 
         void Finish()
         {
+            rider.SetBoarding(false, false);
             rider.EndCarry();
-            var down = MountainShape.Normal(stepTo.x, stepTo.z);
-            rider.PlaceAt(stepTo, Heading(down));
+            rider.PlaceAt(clearSpot + Vector3.up * 0.04f, downHeading);
             rider.PutOnSkis();
             view.LookAhead();
             state = State.Home;
@@ -169,24 +194,29 @@ namespace Mountain
         void FixedUpdate()
         {
             if (!Flying) return;
-            if (!rider.Carried) { state = State.Home; return; }        // left by pressing R
+            if (!rider.Carried)
+            {
+                if (state == State.Disembark) travelled = path.Length;
+                state = State.Home;
+                return;        // left by pressing R or a station key
+            }
             float dt = Time.fixedDeltaTime;
 
+            if (state == State.Boarding)
+            {
+                TickBoarding(dt);
+                return;
+            }
             if (state == State.Spooling)
             {
                 timer += dt;
-                rider.CarryTo(path.PointAt(0f), yaw, Vector3.zero);
+                rider.CarryTo(path.PointAt(0f) + Vector3.up * 0.05f, yaw, Vector3.zero);
                 if (timer >= SpoolTime) state = State.Out;
                 return;
             }
-            if (state == State.SteppingOut)
+            if (state == State.Disembark)
             {
-                // A hop down from the skid onto the snow.
-                timer += dt;
-                float u = Mathf.SmoothStep(0f, 1f, timer / StepTime);
-                var at = Vector3.Lerp(stepFrom, stepTo, u) + Vector3.up * (Mathf.Sin(u * Mathf.PI) * 0.5f);
-                rider.CarryTo(at, Heading(stepTo - stepFrom), (stepTo - stepFrom) / StepTime);
-                if (timer >= StepTime) Finish();
+                TickDisembark(dt);
                 return;
             }
 
@@ -195,15 +225,103 @@ namespace Mountain
             float target = Mathf.Min(Cruise, ahead) * (LiftInput.Hurry() ? 3f : 1f);
             speed = Mathf.MoveTowards(speed, target, 6f * dt);
             travelled += speed * dt;
-            if (travelled >= path.Length) { BeginStepOut(); return; }
+            if (travelled >= path.Length) { BeginDisembark(); return; }
             var tangent = path.DirectionAt(travelled);
-            rider.CarryTo(path.PointAt(travelled), yaw, tangent * speed);
+            rider.CarryTo(path.PointAt(travelled) + Vector3.up * 0.05f, yaw, tangent * speed);
+        }
+
+        void TickBoarding(float dt)
+        {
+            timer += dt;
+            var inwardDir = parkedFacing * new Vector3(-doorSide, 0f, 0f);
+            float inwardHeading = Heading(inwardDir);
+            if (timer < walkToDoorTime)
+            {
+                float u = Mathf.SmoothStep(0f, 1f, timer / walkToDoorTime);
+                var pos = Vector3.Lerp(boardStart, doorOut, u);
+                pos.y = MountainShape.Height(pos.x, pos.z);
+                var walkWay = doorOut - boardStart;
+                walkWay.y = 0f;
+                float walkHeading = walkWay.sqrMagnitude > 0.04f ? Heading(walkWay) : inwardHeading;
+                float heading = Mathf.LerpAngle(walkHeading, inwardHeading, Mathf.InverseLerp(0.65f, 1f, u));
+                rider.SetBoarding(true, false);
+                rider.CarryTo(pos, heading, (pos - rider.Body.position) / dt);
+                return;
+            }
+
+            float stepT = timer - walkToDoorTime;
+            if (stepT < StepInTime)
+            {
+                float u = Mathf.SmoothStep(0f, 1f, stepT / StepInTime);
+                var pos = Vector3.Lerp(doorOut, cabinIn, u);
+                pos.y = Mathf.Lerp(doorOut.y, cabinIn.y, u) + Mathf.Sin(u * Mathf.PI) * 0.16f;
+                float heading = Mathf.LerpAngle(inwardHeading, yaw, Mathf.InverseLerp(0.45f, 1f, u));
+                // Stow gear and begin sitting as the rider enters the cabin so skis never clip the roof.
+                rider.SetBoarding(true, u > 0.65f);
+                rider.CarryTo(pos, heading, (pos - rider.Body.position) / dt);
+                return;
+            }
+
+            float sitT = stepT - StepInTime;
+            rider.SetBoarding(true, true);
+            rider.CarryTo(cabinIn, yaw, Vector3.zero);
+            if (sitT >= SitTime)
+            {
+                rider.SetBoarding(false, false);
+                state = State.Spooling;
+                timer = 0f;
+            }
+        }
+
+        void TickDisembark(float dt)
+        {
+            timer += dt;
+            var outDir = Quaternion.Euler(0f, yaw, 0f) * new Vector3(doorSide, 0f, 0f);
+            float outHeading = Heading(outDir);
+
+            if (timer < StandUpTime)
+            {
+                float u = Mathf.SmoothStep(0f, 1f, timer / StandUpTime);
+                float heading = Mathf.LerpAngle(yaw, outHeading, u);
+                rider.SetBoarding(true, true);
+                rider.CarryTo(cabinIn, heading, Vector3.zero);
+                return;
+            }
+
+            float stepT = timer - StandUpTime;
+            if (stepT < StepOutTime)
+            {
+                float u = Mathf.SmoothStep(0f, 1f, stepT / StepOutTime);
+                var pos = Vector3.Lerp(cabinIn, doorOut, u);
+                pos.y = Mathf.Lerp(cabinIn.y, doorOut.y, u) + Mathf.Sin(u * Mathf.PI) * 0.14f;
+                // Stand up and un-stow skis right as the rider clears the doorway.
+                rider.SetBoarding(true, u < 0.2f);
+                rider.CarryTo(pos, outHeading, (pos - rider.Body.position) / dt);
+                return;
+            }
+
+            float walkT = stepT - StepOutTime;
+            if (walkT < WalkAwayTime)
+            {
+                float u = Mathf.SmoothStep(0f, 1f, walkT / WalkAwayTime);
+                var pos = Vector3.Lerp(doorOut, clearSpot, u);
+                pos.y = MountainShape.Height(pos.x, pos.z);
+                float heading = Mathf.LerpAngle(outHeading, downHeading, Mathf.InverseLerp(0.7f, 1f, u));
+                rider.SetBoarding(true, false);
+                rider.CarryTo(pos, heading, (pos - rider.Body.position) / dt);
+                return;
+            }
+
+            float gearT = walkT - WalkAwayTime;
+            rider.SetBoarding(true, false);
+            rider.CarryTo(clearSpot, downHeading, Vector3.zero);
+            if (gearT >= GearUpTime) Finish();
         }
 
         void LateUpdate()
         {
             float dt = Time.deltaTime;
-            if ((state is State.Spooling or State.Out) && (LiftInput.TeleportPressed() || LiftInput.BoardPressed()) && (travelled > 4f || timer > 0.5f))
+            if ((state is State.Boarding or State.Spooling or State.Out) && (LiftInput.TeleportPressed() || LiftInput.BoardPressed()) && (travelled > 4f || timer > 0.5f))
                 SkipToDrop();
 
             if (state == State.Home)
@@ -218,7 +336,7 @@ namespace Mountain
                 }
             }
 
-            float wantedPower = state == State.Parked ? 0.1f : 1f;
+            float wantedPower = state == State.Parked ? 0.1f : state == State.Boarding ? 0.35f : 1f;
             power = Mathf.MoveTowards(power, wantedPower, dt / (wantedPower > power ? SpoolTime : 5f));
             spin = Mathf.Repeat(spin + dt * 2100f * power * power, 360f);
             mainRotor.localRotation = Quaternion.Euler(0f, spin, 0f);
@@ -242,13 +360,14 @@ namespace Mountain
 
         void MoveCraft(float dt)
         {
-            if (state == State.Parked)
+            if (state is State.Parked or State.Boarding)
             {
-                craft.SetPositionAndRotation(parkedAt, Quaternion.Slerp(craft.rotation, parkedFacing, dt));
+                craft.SetPositionAndRotation(parkedAt, Quaternion.Slerp(craft.rotation, parkedFacing, dt * 4f));
                 yaw = craft.eulerAngles.y;
+                roll = pitch = 0f;
                 return;
             }
-            var at = (state is State.Spooling or State.Out) && rider.Carried ? rider.transform.position : path.PointAt(travelled);
+            var at = (state is State.Spooling or State.Out) && rider.Carried ? rider.transform.position - Vector3.up * 0.05f : path.PointAt(travelled);
             float wantedYaw = yaw, wantedRoll = 0f, wantedPitch = 0f;
             if (state is State.Out or State.Home)
             {
@@ -265,25 +384,28 @@ namespace Mountain
             yaw = Mathf.MoveTowardsAngle(yaw, wantedYaw, 55f * dt);
             roll = Mathf.Lerp(roll, wantedRoll, 1f - Mathf.Exp(-2.2f * dt));
             pitch = Mathf.Lerp(pitch, wantedPitch, 1f - Mathf.Exp(-1.8f * dt));
-            // In the hover it never holds quite still.
+            // Hold extra steady while the passenger steps through the doorway.
+            bool steadyDoor = state == State.Disembark && timer < StandUpTime + StepOutTime;
+            float swayScale = state == State.Spooling ? 0f : steadyDoor ? 0.04f : 0.18f;
             var sway = new Vector3(Mathf.PerlinNoise(Time.time * 0.9f, 0f) - 0.5f, Mathf.PerlinNoise(0f, Time.time * 1.1f) - 0.5f, 0f)
-                       * (0.18f * Mathf.InverseLerp(8f, 0f, speed) * (state == State.Spooling ? 0f : power));
-            var hover = state == State.SteppingOut ? path.PointAt(path.Length) : at;
+                       * (swayScale * Mathf.InverseLerp(8f, 0f, speed) * power);
+            var hover = state == State.Disembark ? path.PointAt(path.Length) : at;
             // Rough air knocks it about, the more the harder it blows.
-            float buffet = state == State.Spooling ? 0f : (0.7f + Mathf.Min(Breeze.Wind.magnitude, 15f) * 0.22f) * power;
+            float buffet = state == State.Spooling ? 0f : (steadyDoor ? 0.25f : 1f) * (0.7f + Mathf.Min(Breeze.Wind.magnitude, 15f) * 0.22f) * power;
             var knock = Quaternion.Euler((Mathf.PerlinNoise(Time.time * 1.3f, 9.1f) - 0.5f) * 2f * buffet,
                                          (Mathf.PerlinNoise(2.7f, Time.time * 0.8f) - 0.5f) * 2.4f * buffet,
                                          (Mathf.PerlinNoise(Time.time * 1.6f, 15.8f) - 0.5f) * 3f * buffet);
             craft.SetPositionAndRotation(hover + sway, Quaternion.Euler(pitch, yaw, roll) * knock);
         }
 
-        /// <summary>Near the ground the rotor throws the snow out in a ring.</summary>
+        /// <summary>Near the ground the rotor throws the snow out in a swirling ring.</summary>
         void Downwash(float dt)
         {
-            if (state == State.Parked || power < 0.35f) return;
+            if (state == State.Parked || power < 0.22f) return;
             var below = craft.position;
             float ground = MountainShape.Height(below.x, below.z);
-            float near = Mathf.InverseLerp(16f, 2f, below.y - ground) * power
+            float thrust = power * power;
+            float near = Mathf.InverseLerp(16f, 1.5f, below.y - ground) * thrust
                          * (0.65f + 0.7f * Mathf.PerlinNoise(Time.time * 3.1f, 4.4f));       // the cloud comes in billows
             for (washDue += dt * 420f * near; washDue >= 1f; washDue -= 1f)
             {
@@ -291,10 +413,11 @@ namespace Mountain
                 float radius = Random.Range(2.2f, 5.5f);
                 var from = new Vector3(below.x + ring.x * radius, 0f, below.z + ring.y * radius);
                 from.y = MountainShape.Height(from.x, from.z) + 0.15f;
+                var swirl = new Vector3(-ring.y, 0f, ring.x) * (2.4f * thrust);
                 wash.Emit(new ParticleSystem.EmitParams
                 {
                     position = from,
-                    velocity = new Vector3(ring.x, 0f, ring.y) * Random.Range(5f, 13f) + Vector3.up * Random.Range(0.4f, 3.2f)
+                    velocity = new Vector3(ring.x, 0f, ring.y) * Random.Range(5f, 13f) + swirl + Vector3.up * Random.Range(0.4f, 3.2f)
                                + Breeze.Wind * 0.4f,
                     startSize = Random.Range(0.12f, 0.55f),
                     startLifetime = Random.Range(0.5f, 1.3f),

@@ -127,10 +127,15 @@ namespace Mountain
             if (EmoteTime > EmoteInfo.Duration(Emote) || Kind != MoveKind.Walk || Crashed || Carried) Emote = Emote.None;
         }
 
+        static int sessionScore;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ClearSessionScore() => sessionScore = 0;
+
         public TrickTracker Tricks { get; } = new TrickTracker();
         public TrickResult LastTrick { get; private set; }
         public float LastTrickAt { get; private set; } = -100f;
-        public int Score { get; private set; }
+        public int Score { get => sessionScore; private set => sessionScore = value; }
 
         readonly RaycastHit[] groundHits = new RaycastHit[16];
         GrindState grind;
@@ -144,6 +149,7 @@ namespace Mountain
         ILocomotionMode walkMode, skiMode, boardMode, atvMode, carMode, sledMode, sledgeMode, horseMode, mode, modeBeforeLift;
         float bodyRadius;
         Vector3 spawnPoint, lastVelocity, fallFrom, fallTarget;
+        Vector3 standUpOffset = new(0f, 0f, 0.45f);
         float spawnHeading, airTime, jumpLock, lastSpeed, bodyDip, takeOffSpeed, sinceTouch, settleLeft, lastFlipRate;
         readonly SnowGround snow = new();
         RiderAnimator drawnBy;
@@ -313,7 +319,7 @@ namespace Mountain
 
         bool TryStartGrind()
         {
-            if (!IsSliding || Kind == MoveKind.Sled || Crashed || grindCooldown > 0f) return false;
+            if (!IsSliding || Kind == MoveKind.Sled || WingOpen || Crashed || grindCooldown > 0f) return false;
             for (int i = 0; i < rails.Length; i++)
             {
                 var found = GrindState.TryCatch(rails[i], RailLayout.Kind(i), Body.position, Body.linearVelocity);
@@ -450,13 +456,17 @@ namespace Mountain
             _ => bodyRadius
         };
 
-        /// <summary>A wider vehicle or horse must not appear inside a tree or a rock.</summary>
+        /// <summary>True if the collider belongs to a solid obstacle or barrier that blocks spawning a wider ride.</summary>
+        public static bool BlocksRideSpawn(Collider collider) =>
+            collider && (collider.GetComponentInParent<Obstacle>() || collider.GetComponentInParent<Barrier>());
+
+        /// <summary>A wider vehicle or horse must not appear inside a tree, rock, wall, fence or fire pit.</summary>
         bool RoomForRide(float radius)
         {
             int count = Physics.OverlapSphereNonAlloc(Body.position + capsule.center, radius, overlaps, groundMask,
                                                       QueryTriggerInteraction.Ignore);
             for (int i = 0; i < count; i++)
-                if (overlaps[i].GetComponentInParent<Obstacle>()) return false;
+                if (BlocksRideSpawn(overlaps[i])) return false;
             return true;
         }
 
@@ -513,12 +523,20 @@ namespace Mountain
             Body.linearVelocity = Vector3.zero;
             transform.position = spawnPoint;
             Heading = spawnHeading;
-            airTime = jumpLock = 0f;
             lastVelocity = Vector3.zero;
-            Score = 0;
+            Jumped = false;
             LastTrickAt = -100f;
+            ResetGroundState(false);
             ResetMotionState();
             SetMode(walkMode);
+        }
+
+        /// <summary>Resets the accumulated score (e.g. when starting a new game).</summary>
+        public void ResetScore()
+        {
+            Score = 0;
+            LastTrick = default;
+            LastTrickAt = -100f;
         }
 
         /// <summary>Jumps to a station, which also becomes the place R returns to.</summary>
@@ -528,12 +546,21 @@ namespace Mountain
             Respawn();
         }
 
+        /// <summary>Local offset to step clear of a seat when standing up.</summary>
+        public static Vector3 StandUpOffsetFor(PlaceKind kind) => kind switch
+        {
+            PlaceKind.CasinoSeat => new Vector3(0f, 0f, -0.55f),
+            PlaceKind.CafeSeat => new Vector3(0.55f, 0f, 0f),
+            _ => new Vector3(0f, 0f, 0.45f)
+        };
+
         /// <summary>Sits down on a seat at a place, facing a direction.</summary>
-        public void SitDown(Vector3 seatFeet, float heading)
+        public void SitDown(Vector3 seatFeet, float heading, Vector3? standUpLocalOffset = null)
         {
             if (Carried || Crashed || IsDriving) return;
             if (IsSliding) SetMode(walkMode);
             PlaceAt(seatFeet, heading);
+            standUpOffset = standUpLocalOffset ?? StandUpOffsetFor(PlaceKind.Seat);
             Sitting = true;
             Grounded = true;
             GroundNormal = Vector3.up;
@@ -547,8 +574,8 @@ namespace Mountain
             Sitting = false;
             Body.useGravity = true;
             capsule.enabled = true;
-            // Step back from the seat.
-            PlaceAt(Body.position - Quaternion.Euler(0f, Heading, 0f) * Vector3.forward * 0.55f + Vector3.up * 0.05f, Heading);
+            // Step clear of the seat without passing through its backrest or table.
+            PlaceAt(Body.position + Quaternion.Euler(0f, Heading, 0f) * standUpOffset + Vector3.up * 0.05f, Heading);
         }
 
         public void BeginCarry(LiftKind kind)
@@ -861,7 +888,8 @@ namespace Mountain
         {
             var normal = GroundNormal;
             Heading = Fall.Heading;
-            SetMode(walkMode);
+            if (!Fall.KeptGear) SetMode(walkMode);
+            else ResetMotionState();
             Body.useGravity = true;
             Body.linearVelocity = Vector3.zero;
             ResetGroundState(true);
@@ -966,8 +994,10 @@ namespace Mountain
             {
                 // The fallen body is drawn where it really is; this only turns what goes with it.
                 if (Fall.GettingUp && Fall.GetUpProgress > 0.6f)
-                    target = Quaternion.LookRotation(ForwardOn(BodyUp(MoveKind.Walk, GroundNormal, false, false)),
-                                                     BodyUp(MoveKind.Walk, GroundNormal, false, false));
+                {
+                    var endUp = BodyUp(Fall.KeptGear ? Kind : MoveKind.Walk, GroundNormal, false, false);
+                    target = Quaternion.LookRotation(ForwardOn(endUp), endUp);
+                }
                 visual.rotation = Quaternion.Slerp(visual.rotation, target, 1f - Mathf.Exp(-9f * Time.deltaTime));
             }
             else

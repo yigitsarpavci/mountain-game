@@ -93,11 +93,11 @@ namespace Mountain
 
         Camera cachedCam;
 
-        void MoveParts(int i, float distance)
+        void MoveParts(int i, float distance, bool aboard)
         {
             if (bars[i])
             {
-                float wanted = BarDown(Loop, distance, i == ridden || Taken(i)) ? 0f : BarRaised;
+                float wanted = BarDown(Loop, distance, i == ridden || aboard) ? 0f : BarRaised;
                 float next = Mathf.MoveTowards(barAngle[i], wanted, 110f * Time.deltaTime * Mathf.Max(1f, Rate));
                 if (!Mathf.Approximately(next, barAngle[i]))
                 {
@@ -193,22 +193,37 @@ namespace Mountain
             return best / Rate;
         }
 
-        void ShowPassengers(int carrier, float distance, Vector3 at, Quaternion rotation, bool drag, Vector3 eye)
+        /// <summary>Whether an NPC passenger is currently seated or towed on a carrier at the given loop distance.</summary>
+        public static bool IsPassengerAboard(LiftLoop loop, LiftKind kind, bool taken, float distance, bool drag)
+        {
+            if (!taken) return false;
+            if (kind == LiftKind.Gondola) return true;
+            if (drag) return distance >= 0.5f && distance < loop.LeaveUp + 1f;
+            // On from half-way round the bottom wheel, so a taken chair is seen to arrive taken.
+            return distance < loop.LeaveUp + 1f || distance > loop.Path.Length - loop.ArcLength * 0.5f;
+        }
+
+        bool PassengerAboard(int carrier, float distance, bool drag) =>
+            IsPassengerAboard(Loop, Kind, Taken(carrier), distance, drag);
+
+        void ShowPassengers(int carrier, float distance, Vector3 at, Quaternion rotation, bool drag, bool aboard, Vector3 eye)
         {
             if (!Taken(carrier)) return;
             var passengers = people[carrier];
-            // People ride up. Only the closed gondola brings anyone down.
-            // On from half-way round the bottom wheel, so a taken one is seen to arrive taken.
-            bool aboard = Kind == LiftKind.Gondola || distance < Loop.LeaveUp + 1f || distance > Loop.Path.Length - Loop.ArcLength * 0.5f;
             float range = (at - eye).sqrMagnitude;
             bool show = aboard && range < ShowPeopleWithin * ShowPeopleWithin;
             if (passengers.activeSelf != show) passengers.SetActive(show);
             bool shadows = range < PassengerShadowsWithin * PassengerShadowsWithin;
             if (shadows != peopleShadows[carrier]) CastShadows(carrier, peopleShadows[carrier] = shadows);
             if (!show || !drag) return;
-            // Towed riders stay on the snow however the rope sags.
-            var ground = new Vector3(at.x, MountainShape.Height(at.x, at.z), at.z);
-            passengers.transform.SetPositionAndRotation(ground, rotation);
+            // Towed riders stay on the snow and tilt with the slope however the rope sags.
+            var heading = Loop.HeadingAt(distance);
+            var spot = at + LiftLayout.BesideRope(Kind, heading) - heading * LiftLayout.DragTrail(Kind);
+            var ground = new Vector3(spot.x, MountainShape.Height(spot.x, spot.z), spot.z);
+            var normal = MountainShape.Normal(ground.x, ground.z, 1f);
+            var forward = Vector3.ProjectOnPlane(heading, normal);
+            var slopeRot = forward.sqrMagnitude > 1e-4f ? Quaternion.LookRotation(forward, normal) : rotation;
+            passengers.transform.SetPositionAndRotation(ground, slopeRot);
         }
 
         /// <summary>While someone rides, their carrier is drawn round them so the two can't shake apart.</summary>
@@ -229,25 +244,46 @@ namespace Mountain
             {
                 float d = DistanceOf(i, now);
                 var at = Loop.Path.PointAt(d);
-                var rotation = Quaternion.LookRotation(Loop.HeadingAt(d));
+                var heading = Loop.HeadingAt(d);
+                var rotation = Quaternion.LookRotation(heading);
                 if (i == ridden && passenger && Kind != LiftKind.RopeTow)      // a rope stays where it is
                 {
-                    float drop = LiftLayout.DropFor(Kind);
-                    var hung = passenger.position + Vector3.up * drop;
-                    at = drag ? new Vector3(passenger.position.x, hung.y, passenger.position.z)
-                              : Vector3.Lerp(at, hung, 1f);
+                    if (drag)
+                    {
+                        var grip = passenger.position + heading * LiftLayout.DragTrail(Kind);
+                        at = new Vector3(grip.x, at.y, grip.z);
+                    }
+                    else
+                    {
+                        float drop = LiftLayout.DropFor(Kind);
+                        at = passenger.position + Vector3.up * drop;
+                    }
                 }
                 carriers[i].SetPositionAndRotation(at, drag ? rotation : Hang(i, d, at, rotation, now, eye));
-                MoveParts(i, d);
-                ShowPassengers(i, d, at, rotation, drag, eye);
+                bool aboard = PassengerAboard(i, d, drag);
+                MoveParts(i, d, aboard);
+                ShowPassengers(i, d, at, rotation, drag, aboard, eye);
 
-                // An empty drag bar is wound up out of the way; only a ridden one hangs low.
+                // An empty drag bar is wound up out of the way; a ridden one extends down to the rider's hips.
                 if (drag && Kind != LiftKind.RopeTow && carriers[i].childCount > 0)
                 {
                     var hanger = carriers[i].GetChild(0);
-                    float wanted = i == ridden || Taken(i) ? 1f : 0.45f;      // down for whoever is being towed
+                    float wanted = 0.45f;
+                    float barHeight = LiftLayout.DragBarHeight;
+                    float baseLength = LiftLayout.CableHeight(Kind) - barHeight;
+                    if (i == ridden && passenger)
+                    {
+                        wanted = Mathf.Clamp((at.y - (passenger.position.y + barHeight)) / baseLength, 0.35f, 1.35f);
+                    }
+                    else if (aboard)
+                    {
+                        var riderAt = at - heading * LiftLayout.DragTrail(Kind);
+                        float snowY = MountainShape.Height(riderAt.x, riderAt.z);
+                        wanted = Mathf.Clamp((at.y - (snowY + barHeight)) / baseLength, 0.35f, 1.35f);
+                    }
                     var scale = hanger.localScale;
-                    float nextY = Mathf.MoveTowards(scale.y, wanted, Time.deltaTime * 1.5f);
+                    float rate = i == ridden ? 12f : aboard ? 5f : 1.5f;
+                    float nextY = Mathf.MoveTowards(scale.y, wanted, Time.deltaTime * rate);
                     if (!Mathf.Approximately(nextY, scale.y))
                     {
                         scale.y = nextY;

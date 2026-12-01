@@ -83,7 +83,7 @@ namespace Mountain
             AirRow = { ("A D", "dön"), ("Shift + W S", "takla"), ("Q", "tutuş") },
             SkiCore = { ("W", "it / çömel"), ("A D", "carving"), ("S", "fren"), ("Boşluk", "zıpla") },
             SledCore = { ("W", "it / yaslan"), ("A D", "yönlendir"), ("S", "topukla fren") },
-            HorseCore = { ("W", "yürüt → tırıs → eşkin"), ("Shift", "dörtnal"), ("S", "dizgin / geri") },
+            HorseCore = { ("W", "yürüt -> tırıs -> eşkin"), ("Shift", "dörtnal"), ("S", "dizgin / geri") },
             DriveCore = { ("W S", "gaz / fren"), ("A D", "direksiyon") },
             FootRow = { ("W A S D", "yürü"), ("Shift", "koş"), ("E", "kayak giy"), ("B", "snowboard") },
             CarriedSki = { ("W A S D", "yürü"), ("Shift", "koş"), ("E", "kayakları giy"), ("N", "elde / sırtta") },
@@ -155,8 +155,8 @@ namespace Mountain
 
         public static readonly (int column, string title, (string, string)[] keys)[] Help =
         {
-            (0, "HAREKET", new[] { ("W A S D", "yürü, kay, sür"), ("Shift", "koş"), ("Boşluk", "zıpla"), ("R", "son istasyona dön") }),
-            (0, "GEZİNME", new[] { ("M", "harita"), ("1 – 9", "istasyona git"), ("H / Esc", "bu pencereyi kapat") }),
+            (0, "HAREKET", new[] { ("W A S D", "yürü, kay, sür"), ("Shift", "koş"), ("Boşluk", "zıpla"), ("R", "son istasyona dön (puan korunur)") }),
+            (0, "GEZİNME", new[] { ("M", "harita / ışınlan (puan korunur)"), ("1 - 9", "istasyona git (puan korunur)"), ("H / Esc", "bu pencereyi kapat") }),
             (1, "TAKIM VE BİNEK (dururken)", new[] { ("E", "kayak giy / çıkar"), ("B", "snowboard giy / çıkar"), ("V", "ATV"),
                                                      ("X", "araba"), ("Y", "kar motoru"), ("L", "kızak"), ("P", "at (Shift: dörtnal)") }),
             (2, "ÇARŞI VE LİFT", new[] { ("F", "kullan, otur, lifte bin"), ("Z", "lift ve heli için ışınlan"), ("J", "içki"), ("U", "sigara") }),

@@ -72,6 +72,9 @@ namespace Mountain.EditorTools
             One("chairSit", new PoseInput { Sit = 1f, Skiing = true, Chair = true, Bar = 1f }, MoveKind.Ski);
             // The same with the bar still up, for going through the stations.
             One("chairOpen", new PoseInput { Sit = 1f, Skiing = true, Chair = true }, MoveKind.Ski);
+            One("drag", new PoseInput { Skiing = true, Drag = 1f, Uphill = 16f }, MoveKind.Ski);
+            One("platter", new PoseInput { Skiing = true, Drag = 1f, Platter = true, Uphill = 16f }, MoveKind.Ski);
+            One("rope", new PoseInput { Skiing = true, Rope = 1f }, MoveKind.Ski);
 
             // Colours: jacket, trousers, trim.
             var colours = new[]

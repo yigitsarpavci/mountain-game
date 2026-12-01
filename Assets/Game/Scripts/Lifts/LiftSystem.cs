@@ -146,7 +146,8 @@ namespace Mountain
             if (NewWords(waiting, whole))
                 promptText = ControlHints.Waiting(waiting.Title, whole);
             Prompt = promptText;
-            if (rider.Crashed || rider.IsDriving || !Near(rider.transform.position, GateAt(waiting, downward), WaitReach)
+            if (rider.Crashed || rider.IsDriving || rider.Kind == MoveKind.Sled
+                || !Near(rider.transform.position, GateAt(waiting, downward), WaitReach)
                 || LiftInput.BoardPressed())
                 waiting = null;
             else if (LiftInput.TeleportPressed())
@@ -294,11 +295,11 @@ namespace Mountain
                 {
                     // Checked again here: the rider may have travelled away since the last frame.
                     // Chairlifts require walking out first so a skipped chair doesn't pull through the fence.
-                    if (walkingToChair || (waiting.Kind != LiftKind.Chair && !rider.Crashed && !rider.IsDriving && Near(rider.transform.position, GateAt(waiting, downward), WaitReach)))
+                    if (walkingToChair || (waiting.Kind != LiftKind.Chair && !rider.Crashed && !rider.IsDriving && rider.Kind != MoveKind.Sled && Near(rider.transform.position, GateAt(waiting, downward), WaitReach)))
                         StepAboard(arrived);
                     else if (waiting.Kind != LiftKind.Chair) waiting = null;
                 }
-                else if (!walkingToChair && waiting.Kind == LiftKind.Chair && !rider.Crashed && !rider.IsDriving
+                else if (!walkingToChair && waiting.Kind == LiftKind.Chair && !rider.Crashed && !rider.IsDriving && rider.Kind != MoveKind.Sled
                          && Near(rider.transform.position, GateAt(waiting, downward), WaitReach))
                 {
                     float seconds = waiting.SecondsUntil(BoardPoint);
@@ -378,8 +379,10 @@ namespace Mountain
 
         Vector3 RiderPoint(float distance)
         {
+            var heading = riding.Loop.HeadingAt(distance);
             var p = riding.Loop.Path.PointAt(distance) + Vector3.down * LiftLayout.DropFor(riding.Kind)
-                    + LiftLayout.BesideRope(riding.Kind, riding.Loop.HeadingAt(distance));
+                    + LiftLayout.BesideRope(riding.Kind, heading)
+                    - heading * LiftLayout.DragTrail(riding.Kind);
             if (LiftLayout.OnSnowAllTheWay(riding.Kind)) p.y = MountainShape.Height(p.x, p.z);
             return p;
         }

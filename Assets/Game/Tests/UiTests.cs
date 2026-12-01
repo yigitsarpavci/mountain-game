@@ -20,8 +20,8 @@ namespace Mountain.Tests
         [Test]
         public void AMenuLineShowsThePriceOrSaysFree()
         {
-            Assert.AreEqual("Bira   —   35", VillageMenu.OrderLabel("Bira", 35));
-            Assert.AreEqual("Bira   —   ücretsiz", VillageMenu.OrderLabel("Bira", 0));
+            Assert.AreEqual("Bira   -   35", VillageMenu.OrderLabel("Bira", 35));
+            Assert.AreEqual("Bira   -   ücretsiz", VillageMenu.OrderLabel("Bira", 0));
         }
 
         [Test]
@@ -134,6 +134,171 @@ namespace Mountain.Tests
             Assert.IsTrue(UiKit.Wanted(EventType.MouseUp));
             Assert.IsFalse(UiKit.Wanted(EventType.Layout));
             Assert.IsFalse(UiKit.Wanted(EventType.MouseMove));
+        }
+
+        [Test]
+        public void ScoreSurvivesRespawnAndTravelWhileInProgressTricksAreCancelled()
+        {
+            var go = new GameObject("rider score test");
+            RiderMotor motor = null;
+            try
+            {
+                motor = go.AddComponent<RiderMotor>();
+                var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                typeof(RiderMotor).GetMethod("Awake", flags).Invoke(motor, null);
+                var award = typeof(RiderMotor).GetMethod("Award", flags);
+
+                motor.ResetScore();
+                award.Invoke(motor, new object[] { new TrickResult("360", 200) });
+                Assert.AreEqual(200, motor.Score);
+
+                // Mid-air trick in progress before R (Respawn) must be cancelled without awarding points,
+                // while existing Score is preserved.
+                motor.Tricks.AddSpin(360f);
+                motor.Tricks.AddFlip(360f);
+                motor.Tricks.AddGrab(0.8f);
+                typeof(RiderMotor).GetField("takeOffSpeed", flags).SetValue(motor, 15f);
+                motor.Respawn();
+
+                Assert.AreEqual(200, motor.Score, "R / Respawn must preserve score");
+                Assert.AreEqual(0f, motor.Tricks.Spin, "in-progress spin must be cancelled");
+                Assert.AreEqual(0f, motor.Tricks.Flip, "in-progress flip must be cancelled");
+                Assert.AreEqual(0f, motor.Tricks.GrabTime, "in-progress grab must be cancelled");
+                Assert.AreEqual(0f, motor.LaunchSpeed, "take-off speed must be cleared on respawn");
+                Assert.IsFalse(motor.Jumped);
+
+                // Teleporting to another station (1-9 or map click) must also preserve score and cancel in-progress tricks.
+                motor.Tricks.AddSpin(540f);
+                motor.TravelTo(1);
+                Assert.AreEqual(200, motor.Score, "TravelTo must preserve score");
+                Assert.AreEqual(0f, motor.Tricks.Spin, "in-progress trick must be cancelled on TravelTo");
+
+                // Explicit ResetScore clears score when intended (e.g. new game).
+                motor.ResetScore();
+                Assert.AreEqual(0, motor.Score);
+            }
+            finally
+            {
+                if (motor) motor.ResetScore();
+                Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void UiStringsAvoidMissingWebGlGlyphs()
+        {
+            char[] forbidden = { '\u2022', '\u2014', '\u2013', '\u25BA', '\u2715', '\u2192' };
+            void Check(string text, string context)
+            {
+                if (string.IsNullOrEmpty(text)) return;
+                foreach (char bad in forbidden)
+                    Assert.Less(text.IndexOf(bad), 0, $"{context} contains unsupported WebGL glyph U+{(int)bad:X4}: \"{text}\"");
+            }
+
+            try
+            {
+                foreach (MapId id in new[] { MapId.Zirve, MapId.Bansko })
+                {
+                    MountainShape.Use(id);
+                    var catalog = MapCatalog.Build();
+                    Check(catalog.HeaderTitle, $"{id}.HeaderTitle");
+                    Check(catalog.SwitchButtonText, $"{id}.SwitchButtonText");
+                    Check(catalog.ElevationRangeText, $"{id}.ElevationRangeText");
+                    Check(catalog.PisteSummaryText, $"{id}.PisteSummaryText");
+                    foreach (var p in catalog.Pistes)
+                    {
+                        Check(p.Name, $"{id}.Piste.{p.Name}");
+                        Check(p.BadgeText, $"{id}.Piste.Badge");
+                        Check(p.GradeLabel, $"{id}.Piste.GradeLabel");
+                        Check(p.AltitudeText, $"{id}.Piste.AltitudeText");
+                    }
+                    foreach (var l in catalog.Lifts)
+                    {
+                        Check(l.Name, $"{id}.Lift.{l.Name}");
+                        Check(l.SubtitleText, $"{id}.Lift.Subtitle");
+                        Check(l.AltitudeText, $"{id}.Lift.Altitude");
+                    }
+                    foreach (var lm in catalog.Landmarks)
+                    {
+                        Check(lm.Name, $"{id}.Landmark.{lm.Name}");
+                        Check(lm.ShortLabel, $"{id}.Landmark.ShortLabel");
+                        Check(lm.Subtitle, $"{id}.Landmark.Subtitle");
+                        Check(lm.Metric2Value, $"{id}.Landmark.Metric2");
+                        Check(lm.AltitudeText, $"{id}.Landmark.Altitude");
+                    }
+                }
+            }
+            finally
+            {
+                MountainShape.Use(MapId.Zirve);
+            }
+
+            Check(VillageMenu.OrderLabel("Bira", 35), "VillageMenu.OrderLabel");
+            Check(ControlHints.HelpNote, "ControlHints.HelpNote");
+            foreach (var (_, title, keys) in ControlHints.Help)
+            {
+                Check(title, "ControlHints.Help.Title");
+                foreach (var (k, a) in keys)
+                {
+                    Check(k, "ControlHints.Help.Key");
+                    Check(a, "ControlHints.Help.Action");
+                }
+            }
+            foreach (var (k, a) in ControlHints.Current(new HintState { Kind = MoveKind.Horse, Grounded = true }))
+            {
+                Check(k, "ControlHints.Horse.Key");
+                Check(a, "ControlHints.Horse.Action");
+            }
+        }
+
+        [Test]
+        public void MapLabelsOmitDisabledNumberKeyPrefixes()
+        {
+            try
+            {
+                foreach (MapId id in new[] { MapId.Zirve, MapId.Bansko })
+                {
+                    MountainShape.Use(id);
+                    var catalog = MapCatalog.Build();
+                    foreach (var lm in catalog.Landmarks)
+                        Assert.IsFalse(lm.ShortLabel.Length >= 2 && char.IsDigit(lm.ShortLabel[0]) && lm.ShortLabel[1] == ' ',
+                                       $"{id} landmark label still shows key number: {lm.ShortLabel}");
+                    foreach (var p in catalog.Pistes)
+                        Assert.AreEqual(p.Name, p.BadgeText, $"{id} piste badge should not prepend a number key");
+                    foreach (var l in catalog.Lifts)
+                        Assert.AreEqual(l.Name, l.BadgeText, $"{id} lift badge should not prepend a number key");
+                }
+            }
+            finally
+            {
+                MountainShape.Use(MapId.Zirve);
+            }
+        }
+
+        [Test]
+        public void GamepadStartDoesNotOpenMapWhileClosingAnotherMenu()
+        {
+            Assert.IsTrue(MapView.ShouldStartToggleMap(mapOpen: false, menuOpen: false, helpOpen: false, closedOtherThisFrame: false));
+            Assert.IsTrue(MapView.ShouldStartToggleMap(mapOpen: true, menuOpen: false, helpOpen: false, closedOtherThisFrame: false));
+            Assert.IsFalse(MapView.ShouldStartToggleMap(mapOpen: false, menuOpen: true, helpOpen: false, closedOtherThisFrame: false));
+            Assert.IsFalse(MapView.ShouldStartToggleMap(mapOpen: false, menuOpen: false, helpOpen: true, closedOtherThisFrame: false));
+            Assert.IsFalse(MapView.ShouldStartToggleMap(mapOpen: false, menuOpen: false, helpOpen: false, closedOtherThisFrame: true));
+        }
+
+        [Test]
+        public void HelpCardExplainsScoreBehaviorForTeleportAndReturnKeys()
+        {
+            string rText = null, mText = null, numText = null;
+            foreach (var (_, _, keys) in ControlHints.Help)
+                foreach (var (k, a) in keys)
+                {
+                    if (k == "R") rText = a;
+                    else if (k == "M") mText = a;
+                    else if (k == "1 - 9") numText = a;
+                }
+            StringAssert.Contains("puan", rText);
+            StringAssert.Contains("puan", mText);
+            StringAssert.Contains("puan", numText);
         }
     }
 }

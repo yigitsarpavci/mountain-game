@@ -83,11 +83,17 @@ namespace Mountain
             p.Herringbone = F(from.Herringbone, to.Herringbone);
             p.Turn = F(from.Turn, to.Turn); p.Speed = F(from.Speed, to.Speed); p.Still = F(from.Still, to.Still);
             p.Switch = F(from.Switch, to.Switch); p.Drag = F(from.Drag, to.Drag);
+            p.Uphill = F(from.Uphill, to.Uphill);
+            p.Rope = F(from.Rope, to.Rope); p.Compress = F(from.Compress, to.Compress);
             p.Spin = F(from.Spin, to.Spin); p.Flip = F(from.Flip, to.Flip);
             p.Windmill = F(from.Windmill, to.Windmill); p.Land = F(from.Land, to.Land);
+            p.Sit = F(from.Sit, to.Sit); p.Bar = F(from.Bar, to.Bar); p.Climb = F(from.Climb, to.Climb);
+            p.Wing = F(from.Wing, to.Wing); p.Grab = F(from.Grab, to.Grab);
             p.Look = F(from.Look, to.Look);
             p.Lag = Vector3.Lerp(from.Lag, to.Lag, k);
             p.HandLag = Vector3.Lerp(from.HandLag, to.HandLag, k);
+            if (from.Grip.sqrMagnitude > 1e-6f && to.Grip.sqrMagnitude > 1e-6f)
+                p.Grip = Vector3.Lerp(from.Grip, to.Grip, k);
             return p;
         }
 

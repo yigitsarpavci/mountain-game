@@ -30,14 +30,14 @@ namespace Mountain
         public const int Count = 15;
 
         const int Substeps = 4, Iterations = 5, MostImpacts = 6;
-        const float Gravity = 9.81f, Bounce = 0.18f, BouncesFrom = 2.2f, MostSpeed = 40f;
-        public const float DigInAfter = 3.8f;      // s of sliding before the body manages to dig in
+        const float Gravity = 9.81f, Bounce = 0.1f, BouncesFrom = 2.2f, MostSpeed = 40f;
+        public const float DigInAfter = 1.4f;      // s of sliding before the body manages to dig in
 
         static readonly float[] Mass = { 12f, 16f, 5f, 5f, 5f, 2.5f, 2.5f, 1.5f, 1.5f, 7f, 7f, 5f, 5f, 4f, 4f };
         /// <summary>How thick the body is round each point, m: the point never comes nearer the snow.</summary>
         public static readonly float[] Radius = { 0.13f, 0.15f, 0.16f, 0.1f, 0.1f, 0.065f, 0.065f, 0.05f, 0.05f, 0.11f, 0.11f, 0.075f, 0.075f, 0.09f, 0.09f };
         // Sliding friction on snow: bare gloves and knees catch more than a smooth jacket or boot.
-        static readonly float[] Friction = { 0.56f, 0.56f, 0.45f, 0.58f, 0.58f, 0.62f, 0.62f, 0.7f, 0.7f, 0.56f, 0.56f, 0.66f, 0.66f, 0.5f, 0.5f };
+        static readonly float[] Friction = { 0.64f, 0.64f, 0.52f, 0.66f, 0.66f, 0.7f, 0.7f, 0.78f, 0.78f, 0.64f, 0.64f, 0.74f, 0.74f, 0.58f, 0.58f };
 
         public const float NeckLength = 0.206f, ShoulderOut = 0.2354f, HipOut = 0.12f;
 
@@ -68,8 +68,9 @@ namespace Mountain
             new(HipR, KneeR, RiderPoser.Thigh), new(KneeR, FootR, RiderPoser.Shin),
             new(HipL, FootL, 0.36f, 0.89f), new(HipR, FootR, 0.36f, 0.89f),
             // Parts that cannot pass through each other.
-            new(KneeL, KneeR, 0.16f, 9f), new(FootL, FootR, 0.18f, 9f), new(Chest, KneeL, 0.3f, 9f), new(Chest, KneeR, 0.3f, 9f),
-            new(Chest, HandL, 0.2f, 9f), new(Chest, HandR, 0.2f, 9f), new(Hip, ElbowL, 0.22f, 9f), new(Hip, ElbowR, 0.22f, 9f),
+            new(KneeL, KneeR, 0.16f, 0.65f), new(FootL, FootR, 0.18f, 9f), new(Chest, KneeL, 0.3f, 9f), new(Chest, KneeR, 0.3f, 9f),
+            new(Chest, HandL, 0.2f, 9f), new(Chest, HandR, 0.2f, 9f), new(Chest, ElbowL, 0.22f, 9f), new(Chest, ElbowR, 0.22f, 9f),
+            new(Hip, ElbowL, 0.22f, 9f), new(Hip, ElbowR, 0.22f, 9f),
             new(Head, HandL, 0.18f, 9f), new(Head, HandR, 0.18f, 9f), new(Head, KneeL, 0.24f, 9f), new(Head, KneeR, 0.24f, 9f),
             new(Chest, FootL, 0.34f, 9f), new(Chest, FootR, 0.34f, 9f)
         };
@@ -274,10 +275,10 @@ namespace Mountain
             }
             // The harder it is pressed on the snow, the more the snow takes from the slide.
             float press = Mathf.Max(pushed[i] / h, into < -BouncesFrom ? -into * 0.5f : 0f);
-            float loss = (Friction[i] + digging * 0.14f) * press;
+            float loss = (Friction[i] + digging * 0.3f) * press;
             float speed = along.magnitude;
             along = speed <= loss ? Vector3.zero : along * ((speed - loss) / speed);
-            along *= 1f - 0.2f * h;                         // snow ploughed up ahead of it
+            along *= 1f - 0.55f * h;                        // snow ploughed up ahead of it
             prev[i] = pos[i] - (along + up * outward) * h;
         }
 
@@ -362,8 +363,10 @@ namespace Mountain
                 Cone(root, knee, -outward, -0.75f);
                 Cone(root, knee, outward, -0.3f);
             }
-            Cone(ShoulderL, ElbowL, forward, -0.7f);
-            Cone(ShoulderR, ElbowR, forward, -0.7f);
+            Cone(ShoulderL, ElbowL, forward, -0.65f);
+            Cone(ShoulderR, ElbowR, forward, -0.65f);
+            Cone(ShoulderL, ElbowL, -right, -0.45f);
+            Cone(ShoulderR, ElbowR, right, -0.45f);
         }
 
         /// <summary>Keeps the middle of a limb on its proper side of the line from end to end.</summary>
@@ -397,7 +400,8 @@ namespace Mountain
         {
             if (Tone <= 0f) return;
             Ease(HipL, FootL, 0.72f); Ease(HipR, FootR, 0.72f);
-            Ease(ShoulderL, HandL, 0.46f); Ease(ShoulderR, HandR, 0.46f);
+            Ease(ShoulderL, HandL, 0.44f); Ease(ShoulderR, HandR, 0.44f);
+            Ease(Chest, HandL, 0.38f); Ease(Chest, HandR, 0.38f);
             Ease(Chest, KneeL, 0.72f); Ease(Chest, KneeR, 0.72f);
         }
 

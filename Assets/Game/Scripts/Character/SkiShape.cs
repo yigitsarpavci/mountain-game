@@ -45,6 +45,10 @@ namespace Mountain
         public Vector3 Contact { get; private set; }
         /// <summary>World position of the back end, where snow sprays from.</summary>
         public Vector3 Tail { get; private set; }
+        /// <summary>World forward direction of this ski or board (including plough, hockey, skate and herringbone yaw).</summary>
+        public Vector3 WorldForward { get; private set; } = Vector3.forward;
+        /// <summary>How high the boot/ski is lifted above the snow surface, m (0 when planted).</summary>
+        public float Lift { get; private set; }
 
         void EnsureMesh()
         {
@@ -110,8 +114,10 @@ namespace Mountain
             laidAt = new Vector3(ankle.x, 0f, ankle.z);
             laidForward = turn * Vector3.forward;
             laidUp = up;
+            WorldForward = body.TransformDirection(laidForward);
             float sine = Mathf.Abs(Mathf.Sin(roll * Mathf.Deg2Rad));
             float lift = ankle.y - RiderPoser.AnkleHeight;      // above zero when the foot is raised
+            Lift = Mathf.Max(0f, lift);
             var result = ankle;
 
             for (int r = 0; r < Rows; r++)
@@ -146,7 +152,7 @@ namespace Mountain
                 if (r == Rows / 2 - 1)
                 {
                     result.y = height + RiderPoser.AnkleHeight - Thickness * 0.5f - Clearance - halfWidth * sine;
-                    var onSnow = new Vector3(flat.x, height - halfWidth * sine - Thickness * 0.5f - Clearance, flat.z);
+                    var onSnow = new Vector3(flat.x, height - lift - halfWidth * sine - Thickness * 0.5f - Clearance, flat.z);
                     Contact = body.TransformPoint(onSnow);
                 }
             }

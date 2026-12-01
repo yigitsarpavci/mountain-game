@@ -719,7 +719,9 @@ namespace Mountain.EditorTools
                 foreach (float bx in new[] { hatchX - 0.85f, hatchX + 0.85f })
                     Strut(hut, beam, new Vector3(bx, 0.65f, halfD + 0.08f), new Vector3(bx, 1.0f, halfD + 0.54f), 0.09f);
                 // Open shutter raised overhead on steel props.
-                Box(hut, rescueRed, new Vector3(hatchX, 2.38f, halfD + 0.48f), new Vector3(2.04f, 0.08f, 0.78f), new Vector3(18f, 0f, 0f));
+                Box(hut, rescueRed, new Vector3(hatchX, 2.18f, halfD + 0.48f), new Vector3(2.04f, 0.08f, 0.78f), new Vector3(18f, 0f, 0f));
+                foreach (float px in new[] { hatchX - 0.94f, hatchX + 0.94f })
+                    Strut(hut, steel, new Vector3(px, 1.85f, halfD + 0.12f), new Vector3(px, 2.09f, halfD + 0.72f), 0.035f);
 
                 // Interactable kiosk counter so the player can warm up with a hot drink at the summit.
                 var use = Child(hut, "Use " + title, new Vector3(hatchX, 0f, halfD + 1.35f), 0f).gameObject.AddComponent<Interactable>();
@@ -744,6 +746,8 @@ namespace Mountain.EditorTools
             float signW = w * 0.84f;
             float signY = porchTop + 0.62f;
             float signZ = halfD + porchD + 0.08f;
+            foreach (float bx in new[] { -signW * 0.36f, signW * 0.36f })
+                Strut(hut, beam, new Vector3(bx, porchTop - 0.02f, halfD + porchD), new Vector3(bx, signY - 0.12f, signZ), 0.1f);
             Box(hut, planks, new Vector3(0f, signY, signZ), new Vector3(signW, 0.86f, 0.11f));
             Box(hut, beam, new Vector3(0f, signY + 0.46f, signZ), new Vector3(signW + 0.14f, 0.1f, 0.15f));
             Box(hut, beam, new Vector3(0f, signY - 0.46f, signZ), new Vector3(signW + 0.14f, 0.1f, 0.15f));
@@ -1051,6 +1055,7 @@ namespace Mountain.EditorTools
 
             // Radiation shield stack & ultrasonic snow-depth boom.
             Strut(mast, steel, new Vector3(0f, 3.9f, 0f), new Vector3(-0.72f, 3.9f, 0f), 0.05f);
+            Cyl(mast, steel, new Vector3(-0.68f, 3.83f, 0f), 0.05f, 0.24f, Quaternion.identity);
             for (int p = 0; p < 4; p++)
                 Cyl(mast, snow, new Vector3(-0.68f, 3.74f + p * 0.06f, 0f), 0.22f, 0.03f, Quaternion.identity);
             Strut(mast, steel, new Vector3(0f, 3.3f, 0f), new Vector3(0.75f, 3.3f, 0f), 0.05f);
@@ -1229,7 +1234,7 @@ namespace Mountain.EditorTools
                     : variant % 4 == 2 ? yellow : accentColours[3];
             Shape(pole, mat, flagWave, new Vector3(0.04f, height - 0.52f, 0f), Quaternion.identity, Vector3.one);
             // Contrasting stripe band along the top/middle of the banner for alpine resort identity.
-            Box(pole, snow, new Vector3(0.44f, height - 0.52f, 0.045f), new Vector3(0.48f, 0.18f, 0.042f));
+            Box(pole, snow, new Vector3(0.36f, height - 0.52f, 0.014f), new Vector3(0.42f, 0.18f, 0.056f));
 
             SolidBox(pole, "Pole Bounds", new Vector3(0f, 1.3f, 0f), new Vector3(0.28f, 2.6f, 0.28f), obstacle: true);
         }

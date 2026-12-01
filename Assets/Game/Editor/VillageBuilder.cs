@@ -74,8 +74,8 @@ namespace Mountain.EditorTools
                             "MEHANA", "Après-Ski Bar", 4.6f);
             Place(bar, PlaceKind.Bar, "Mehana Après-Ski Bar", 4.9f);
             foreach (float x in new[] { -4.2f, 3.4f, 4.4f }) Barrel(bar, new Vector3(x, 0f, 4.8f), 1f);
-            Mug(bar, new Vector3(-4.3f, 0.94f, 4.85f));
-            Mug(bar, new Vector3(-4.05f, 0.94f, 4.7f));
+            Mug(bar, new Vector3(-4.3f, 0.875f, 4.85f));
+            Mug(bar, new Vector3(-4.05f, 0.875f, 4.7f));
 
             Stand(new Vector3(11.5f, 0f, -13f), -90f);
 
@@ -137,12 +137,12 @@ namespace Mountain.EditorTools
             foreach (float z in new[] { -5.6f, 5.6f })
                 Box(rink, boards, new Vector3(x, 0.45f, z), new Vector3(0.18f, 0.9f, 7.8f), true);
             foreach (float z in new[] { -9.6f, 9.6f }) Box(rink, boards, new Vector3(0f, 0.45f, z), new Vector3(11.4f, 0.9f, 0.18f), true);
-            SignBuilder.Text(rink, "BUZ PİSTİ", new Vector3(-5.72f, 1.15f, 5.6f), 90f, 0.4f);
+            SignBuilder.Text(rink, "BUZ PİSTİ", new Vector3(-5.71f, 0.48f, 5.6f), 90f, 0.34f);
             // Snow along the top of the boards and a lamp at each corner.
             foreach (float x in new[] { -5.6f, 5.6f })
             {
                 foreach (float z in new[] { -5.6f, 5.6f }) Box(rink, snow, new Vector3(x, 0.93f, z), new Vector3(0.22f, 0.07f, 7.8f));
-                foreach (float z in new[] { -9.6f, 9.6f }) Lamp(rink, new Vector3(x, 0f, z), 2.6f);
+                foreach (float z in new[] { -9.6f, 9.6f }) Lamp(rink, new Vector3(x + Mathf.Sign(x) * 0.28f, 0f, z + Mathf.Sign(z) * 0.28f), 2.6f);
             }
             foreach (float z in new[] { -9.6f, 9.6f }) Box(rink, snow, new Vector3(0f, 0.93f, z), new Vector3(11.4f, 0.07f, 0.22f));
 
@@ -307,8 +307,8 @@ namespace Mountain.EditorTools
 
             if (streetGable)
             {
-                Window(face, 0f, height + 0.9f, 1.1f, 0.85f, paint, false);
-                Balcony(face, height + 0.2f, Mathf.Min(width * 0.38f, 3.6f), 0.55f);
+                Window(face, 0f, height + 1.15f, 1.1f, 0.85f, paint, false);
+                Balcony(face, height + 0.45f, Mathf.Min(width * 0.38f, 3.6f), 0.55f);
             }
             if (tall)
             {
@@ -493,9 +493,9 @@ namespace Mountain.EditorTools
             Box(house, iron, new Vector3(1.18f, 1.86f, front + 0.28f), new Vector3(0.18f, 0.04f, 0.18f));
             foreach (float x in new[] { -1.38f, 1.38f })
             {
-                Tiled(house, deck, new Vector3(x, 0.32f, front + 0.42f), new Vector3(0.48f, 0.44f, 0.48f));
-                Box(house, paint, new Vector3(x, 0.47f, front + 0.42f), new Vector3(0.51f, 0.07f, 0.51f));
-                Fir(house, new Vector3(x, 0.54f, front + 0.42f), 0.95f);
+                Tiled(house, deck, new Vector3(x, 0.22f, front + 0.42f), new Vector3(0.48f, 0.44f, 0.48f));
+                Box(house, paint, new Vector3(x, 0.37f, front + 0.42f), new Vector3(0.51f, 0.07f, 0.51f));
+                Fir(house, new Vector3(x, 0.44f, front + 0.42f), 0.95f);
             }
         }
 
@@ -744,8 +744,9 @@ namespace Mountain.EditorTools
             for (int i = 0; i < 6; i++)
                 Box(stall, i % 2 == 0 ? red : snow, new Vector3(-1.55f + i * 0.62f, 2.72f, 0.1f), new Vector3(0.62f, 0.08f, 1.9f))
                     .localRotation = Quaternion.Euler(12f, 0f, 0f);
-            Box(stall, door, new Vector3(0f, 3.25f, 0f), new Vector3(3.4f, 0.55f, 0.1f));
-            SignBuilder.Text(stall, "BÜFE  •  SOSİS & BANİTSA", new Vector3(0f, 3.25f, 0.07f), 180f, 0.28f);
+            foreach (float x in new[] { -1.4f, 1.4f }) Box(stall, beam, new Vector3(x, 2.86f, 0f), new Vector3(0.08f, 0.34f, 0.08f));
+            Box(stall, door, new Vector3(0f, 3.04f, 0f), new Vector3(3.4f, 0.55f, 0.1f));
+            SignBuilder.Text(stall, "BÜFE  •  SOSİS & BANİTSA", new Vector3(0f, 3.04f, 0.07f), 180f, 0.28f);
             for (int i = 0; i < 4; i++)
                 PrototypeSceneBuilder.Part(PrimitiveType.Capsule, stall, make("Sausage", new Color(0.55f, 0.2f, 0.1f), 0.4f),
                     new Vector3(-0.9f + i * 0.6f, 1.24f, 0.2f), new Vector3(0.13f, 0.2f, 0.13f)).localRotation = Quaternion.Euler(0f, 0f, 90f);

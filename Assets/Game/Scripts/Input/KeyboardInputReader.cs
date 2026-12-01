@@ -62,7 +62,7 @@ namespace Mountain
             }
 
             // While a window is open the keys belong to it, not to the rider.
-            if (InteractionSystem.MenuOpen || MapView.IsOpen)
+            if (InteractionSystem.MenuOpen || MapView.IsOpen || PrototypeHud.HelpOpen)
             {
                 jump = toggle = board = atv = car = sled = carry = reset = sledge = horse = wing = false;
                 station = 0;

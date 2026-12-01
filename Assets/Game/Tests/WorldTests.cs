@@ -362,5 +362,39 @@ namespace Mountain.Tests
                 Assert.AreEqual(middle, MountainShape.Height(p.x, p.y), 0.4f, $"angle {a}");
             }
         }
+
+        [Test]
+        public void KickersAreCoveredByFineTerrainChunks()
+        {
+            var map = MountainShape.Map;
+            const float chunkMetres = 96f;
+            int chunksX = Mathf.RoundToInt((map.MaxX - map.MinX) / chunkMetres);
+            int chunksZ = Mathf.RoundToInt((map.MaxZ - map.MinZ) / chunkMetres);
+            float sizeX = (map.MaxX - map.MinX) / chunksX;
+            float sizeZ = (map.MaxZ - map.MinZ) / chunksZ;
+
+            foreach (var (piste, at) in map.Kickers)
+            {
+                var centre = map.Pistes[piste].PointAt(at);
+                var along = map.Pistes[piste].DirectionAt(at);
+                var across = new Vector2(along.y, -along.x);
+                var samples = new[]
+                {
+                    centre,
+                    centre - along * 12f,
+                    centre + along * 2.5f,
+                    centre + across * 6f,
+                    centre - across * 6f
+                };
+                foreach (var s in samples)
+                {
+                    int cx = Mathf.FloorToInt((s.x - map.MinX) / sizeX);
+                    int cz = Mathf.FloorToInt((s.y - map.MinZ) / sizeZ);
+                    var chunk = new Rect(map.MinX + cx * sizeX, map.MinZ + cz * sizeZ, sizeX, sizeZ);
+                    Assert.IsTrue(MountainShape.NeedsFineSnow(chunk),
+                                  $"{map.Pistes[piste].Name} kicker at {at:0} m sample ({s.x:0.0},{s.y:0.0}) fell in coarse chunk ({cx},{cz})");
+                }
+            }
+        }
     }
 }

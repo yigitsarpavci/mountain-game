@@ -94,7 +94,7 @@ namespace Mountain
     {
         public const int SkiLeft = 0, SkiRight = 1, PoleLeft = 2, PoleRight = 3, Mount = 4;      // a snowboard is in SkiLeft
         public const int GearCount = 5;
-        const float LongestTumble = 14f, LongestInAir = 25f, WalkLean = 0.12f, MostSwing = 5.5f;
+        const float LongestTumble = 7.5f, LongestInAir = 25f, WalkLean = 0.12f, MostSwing = 5.5f;
 
         public FallRagdoll Ragdoll { get; } = new FallRagdoll();
         public readonly LooseGear[] Gear = new LooseGear[GearCount];
@@ -103,6 +103,9 @@ namespace Mountain
         public bool GettingUp { get; private set; }
         public FallCause Cause { get; private set; }
         public MoveKind Kind { get; private set; }
+        /// <summary>True when skis or a snowboard stayed on the feet through the fall.</summary>
+        public bool KeptGear => (Kind == MoveKind.Ski && Gear[SkiLeft].Present && !Gear[SkiLeft].Loose && Gear[SkiRight].Present && !Gear[SkiRight].Loose)
+                                || (Kind == MoveKind.Snowboard && Gear[SkiLeft].Present && !Gear[SkiLeft].Loose);
         /// <summary>0 a gentle sit-down .. 1 a really bad one.</summary>
         public float Severity { get; private set; }
         public float Time { get; private set; }
@@ -175,7 +178,7 @@ namespace Mountain
             Time = still = upTime = 0f;
             Active = true;
             GettingUp = false;
-            lieFor = 0.2f + Severity * 1.1f + dice.Range(0f, 0.3f);
+            lieFor = 0.15f + Severity * 0.45f + dice.Range(0f, 0.2f);
 
             FallRagdoll.Read(pose, joints);
             Throw(joints, speeds, start, flat, speed);
@@ -215,10 +218,10 @@ namespace Mountain
                     // The edge stops the feet; the rest of the body carries on over them.
                     lower = dice.Range(0.45f, 0.75f);
                     upper = dice.Range(1f, 1.1f);
-                    spin += tumble * (Mathf.Clamp(speed * 0.3f, 1.2f, 5.5f) * dice.Range(0.6f, 1.3f));
-                    spin += way * (dice.Side() * dice.Range(0.3f, 0.2f * speed + 0.8f));
+                    spin += tumble * (Mathf.Clamp(speed * 0.28f, 1.2f, 4.8f) * dice.Range(0.6f, 1.25f));
+                    spin += way * (dice.Side() * dice.Range(0.6f, 0.24f * speed + 1.1f));
                     spin += Vector3.up * dice.Range(-2.5f, 2.5f);
-                    velocity += Vector3.up * dice.Range(0.2f, 0.4f + Mathf.Min(2.2f, speed * 0.12f));
+                    velocity += Vector3.up * dice.Range(0.1f, 0.35f + Mathf.Min(0.9f, speed * 0.05f));
                     break;
                 }
                 case FallCause.FlipLanding:
@@ -284,10 +287,10 @@ namespace Mountain
                 speeds[FallRagdoll.KneeL] += knees + across * dice.Range(-1.2f, 0.4f);
                 speeds[FallRagdoll.KneeR] += knees + across * dice.Range(-0.4f, 1.2f);
             }
-            // Arms fly out to catch the fall.
-            float fling = 0.4f + Severity * 2f;
-            speeds[FallRagdoll.HandL] += (-across * dice.Range(0.3f, 1f) + Vector3.up * dice.Range(-0.3f, 1f)) * fling;
-            speeds[FallRagdoll.HandR] += (across * dice.Range(0.3f, 1f) + Vector3.up * dice.Range(-0.3f, 1f)) * fling;
+            // Arms reach forward and out to brace against the fall rather than flinging straight sideways.
+            float fling = 0.4f + Severity * 1.6f;
+            speeds[FallRagdoll.HandL] += (-across * dice.Range(0.2f, 0.65f) + facing * dice.Range(0.35f, 0.9f) + Vector3.down * dice.Range(0f, 0.4f)) * fling;
+            speeds[FallRagdoll.HandR] += (across * dice.Range(0.2f, 0.65f) + facing * dice.Range(0.35f, 0.9f) + Vector3.down * dice.Range(0f, 0.4f)) * fling;
         }
 
         /// <summary>What was on the rider, and which of it this fall is hard enough to knock off.</summary>
@@ -300,7 +303,7 @@ namespace Mountain
             if (start.Kind == MoveKind.Ski)
             {
                 for (int i = SkiLeft; i <= SkiRight; i++)
-                    Gear[i] = new LooseGear { Present = true, ReleaseAt = Release(0.45f), Friction = 0.5f, HalfLength = 0.85f, Height = 0.03f };
+                    Gear[i] = new LooseGear { Present = true, ReleaseAt = Release(0.45f), Friction = 0.58f, HalfLength = 0.85f, Height = 0.03f };
                 for (int i = PoleLeft; i <= PoleRight; i++)
                     Gear[i] = new LooseGear { Present = true, ReleaseAt = Release(0.3f), Friction = 0.62f, HalfLength = RiderPoser.PoleLength * 0.5f, Height = 0.025f };
             }
@@ -471,11 +474,15 @@ namespace Mountain
             ground.Sample(back, out float backHeight, out _);
             float frontLow = frontHeight + 0.03f - front.y, backLow = backHeight + 0.03f - back.y;
             if (frontLow <= 0f && backLow <= 0f) return;
-            front.y += Mathf.Max(0f, frontLow);
-            back.y += Mathf.Max(0f, backLow);
-            middle = (front + back) * 0.5f;
-            var level = front - back;
-            rotation = Quaternion.LookRotation(level.normalized, Vector3.ProjectOnPlane(sole, level.normalized).sqrMagnitude > 1e-4f ? sole : GroundNormal);
+            // Pivot the ski about the boot first so the binding stays on the sole while ends clear the snow.
+            float lift = Mathf.Max(0f, Mathf.Min(frontLow, backLow));
+            if (lift > 0f) { middle.y += lift; frontLow -= lift; backLow -= lift; }
+            float tilt = Mathf.Clamp((Mathf.Max(0f, frontLow) - Mathf.Max(0f, backLow)) / half, -0.85f, 0.85f);
+            var level = (along + Vector3.up * tilt).normalized;
+            float clear = Mathf.Max(frontHeight + 0.03f - (middle.y + level.y * half),
+                                    backHeight + 0.03f - (middle.y - level.y * half));
+            if (clear > 0f) middle.y += clear;
+            rotation = Quaternion.LookRotation(level, Vector3.ProjectOnPlane(sole, level).sqrMagnitude > 1e-4f ? sole : GroundNormal);
         }
 
         /// <summary>Where a ski, the board, a pole, the sledge or the horse is now (its middle, or its feet for a mount).</summary>
@@ -523,10 +530,13 @@ namespace Mountain
             }
         }
 
-        // Sat up, knees drawn in, propped on one hand.
+        // Sat up, knees drawn in, propped on one hand (left or right).
         static readonly Stance SatUp = new(new(0f, 0.2f, -0.05f), new(0.1f, 0.95f, 0.12f),
             new(-0.2f, 0.12f, 0.5f), new(0.3f, 0.13f, 0.4f), new(0f, 1f, 0.2f), new(0.2f, 1f, 0.2f),
             new(-0.38f, 0.06f, -0.3f), new(0.18f, 0.55f, 0.35f), new(-0.5f, 0f, -1f), new(0.7f, -0.4f, -0.5f));
+        static readonly Stance SatUpRight = new(new(0f, 0.2f, -0.05f), new(-0.1f, 0.95f, 0.12f),
+            new(-0.3f, 0.13f, 0.4f), new(0.2f, 0.12f, 0.5f), new(-0.2f, 1f, 0.2f), new(0f, 1f, 0.2f),
+            new(-0.18f, 0.55f, 0.35f), new(0.38f, 0.06f, -0.3f), new(-0.7f, -0.4f, -0.5f), new(0.5f, 0f, -1f));
         // Pushed up off the chest on both hands.
         static readonly Stance PushedUp = new(new(0f, 0.2f, -0.14f), new(0f, 0.42f, 0.9f),
             new(-0.18f, 0.11f, -1f), new(0.2f, 0.11f, -0.98f), new(0f, -1f, 0.2f), new(0f, -1f, 0.2f),
@@ -541,10 +551,17 @@ namespace Mountain
         static readonly Stance PropLeft = new(new(0f, 0.2f, -0.1f), new(-0.6f, 0.76f, 0.22f),
             new(0.1f, 0.13f, 0.46f), new(0.38f, 0.12f, 0.28f), new(0f, 0.8f, 0.6f), new(0f, 0.8f, 0.6f),
             new(-0.62f, 0.06f, 0.12f), new(-0.05f, 0.42f, 0.3f), new(-0.2f, 0f, -1f), new(0.7f, -0.3f, -0.6f));
-        // One foot planted, the other knee on the snow.
+        // One foot planted, the other knee on the snow (left or right foot leading).
         static readonly Stance OnAKnee = new(new(0f, 0.55f, -0.04f), new(0f, 0.8f, 0.6f),
             new(-0.18f, 0.13f, 0.3f), new(0.2f, 0.11f, -0.38f), new(0f, 0.3f, 1f), new(0f, -1f, 0.6f),
             new(-0.3f, 0.44f, 0.45f), new(0.35f, 0.55f, 0.4f), new(-0.7f, -0.4f, -0.6f), new(0.7f, -0.4f, -0.6f));
+        static readonly Stance OnAKneeRight = new(new(0f, 0.55f, -0.04f), new(0f, 0.8f, 0.6f),
+            new(-0.2f, 0.11f, -0.38f), new(0.18f, 0.13f, 0.3f), new(0f, -1f, 0.6f), new(0f, 0.3f, 1f),
+            new(-0.35f, 0.55f, 0.4f), new(0.3f, 0.44f, 0.45f), new(-0.7f, -0.4f, -0.6f), new(0.7f, -0.4f, -0.6f));
+        // Both boots planted parallel in a low crouch, pushing up off the snow (used with skis on, and as a varied rise).
+        static readonly Stance SquatRise = new(new(0f, 0.46f, -0.14f), new(0f, 0.68f, 0.73f),
+            new(-0.2f, 0.15f, 0.08f), new(0.2f, 0.15f, 0.08f), new(-0.15f, 0.35f, 1f), new(0.15f, 0.35f, 1f),
+            new(-0.34f, 0.22f, 0.26f), new(0.34f, 0.22f, 0.26f), new(-0.7f, 0.1f, -0.7f), new(0.7f, 0.1f, -0.7f));
 
         static void Build(in Stance s, Vector3 origin, Quaternion frame, Vector3[] j)
         {
@@ -605,40 +622,50 @@ namespace Mountain
             FallRagdoll.Read(settled, risenBefore);
             keyAt[0] = 0f;
             keyCount = 1;
+            bool kept = KeptGear;
+            bool mirror = dice.Next() < 0.5f;
+            bool squat = kept || dice.Next() < 0.4f;
+            var knee = mirror ? OnAKneeRight : OnAKnee;
+            var sat = mirror ? SatUpRight : SatUp;
             switch (Rest)
             {
                 case FallRest.Back:
-                    AddKey(SatUp, 1.1f, slope);
-                    AddKey(OnAKnee, 0.85f, slope);
+                    AddKey(sat, 0.95f, slope);
+                    AddKey(squat ? SquatRise : knee, 0.8f, slope);
                     break;
                 case FallRest.Front:
-                    AddKey(PushedUp, 0.8f, slope);
-                    AddKey(AllFours, 0.65f, slope);
-                    AddKey(OnAKnee, 0.7f, slope);
+                    AddKey(PushedUp, 0.75f, slope);
+                    if (kept || (squat && Severity < 0.5f)) AddKey(SquatRise, 0.8f, slope);
+                    else
+                    {
+                        AddKey(AllFours, 0.6f, slope);
+                        AddKey(knee, 0.65f, slope);
+                    }
                     break;
                 case FallRest.LeftSide:
-                    AddKey(PropLeft, 1f, slope);
-                    AddKey(OnAKnee, 0.85f, slope);
+                    AddKey(PropLeft, 0.9f, slope);
+                    AddKey(squat ? SquatRise : knee, 0.8f, slope);
                     break;
                 case FallRest.RightSide:
-                    AddKey(PropRight, 1f, slope);
-                    AddKey(OnAKnee, 0.85f, slope);
+                    AddKey(PropRight, 0.9f, slope);
+                    AddKey(squat ? SquatRise : knee, 0.8f, slope);
                     break;
                 default:
-                    AddKey(OnAKnee, 1f, slope);
+                    AddKey(squat ? SquatRise : knee, 0.9f, slope);
                     break;
             }
-            // Standing exactly as someone on foot stands, so that walking takes over without a jump.
-            var walkUp = Vector3.Slerp(Vector3.up, normal, WalkLean);
-            var standing = Quaternion.LookRotation(Vector3.ProjectOnPlane(forward, walkUp).normalized, walkUp);
-            FallRagdoll.Read(RiderPoser.Compute(new PoseInput()), keys[keyCount]);
+            // Stand up into ski/board stance when gear stayed on, otherwise into ordinary walking stance.
+            var endUp = Vector3.Slerp(Vector3.up, normal, kept ? 0.55f : WalkLean);
+            var standing = Quaternion.LookRotation(Vector3.ProjectOnPlane(forward, endUp).normalized, endUp);
+            var endPose = kept ? new PoseInput { Skiing = Kind == MoveKind.Ski, Board = Kind == MoveKind.Snowboard } : new PoseInput();
+            FallRagdoll.Read(RiderPoser.Compute(endPose), keys[keyCount]);
             for (int i = 0; i < FallRagdoll.Count; i++) keys[keyCount][i] = upGround + standing * keys[keyCount][i];
-            keyAt[keyCount] = keyAt[keyCount - 1] + 1f;
+            keyAt[keyCount] = keyAt[keyCount - 1] + 0.9f;
             keyCount++;
 
             float total = keyAt[keyCount - 1];
             // The worse the fall, the slower and stiffer the way up.
-            upLength = total * (0.4f + Severity * 0.26f) * dice.Range(0.92f, 1.12f);
+            upLength = total * (0.32f + Severity * 0.18f) * dice.Range(0.9f, 1.1f);
             for (int k = 0; k < keyCount; k++) keyAt[k] /= total;
             upTime = 0f;
             GettingUp = true;

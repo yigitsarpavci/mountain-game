@@ -94,17 +94,19 @@ namespace Mountain
         void LateUpdate()
         {
             if (!motor || !motor.Body) return;
-            var v = motor.Body.linearVelocity;
+            bool loose = motor.Crashed && motor.Kind == MoveKind.Horse && motor.Fall.Gear[RiderFall.Mount].Loose;
+            if (motor.Crashed && !loose) { SeatBounce = 0f; return; }
+            var v = loose ? motor.Fall.Gear[RiderFall.Mount].Velocity : motor.Body.linearVelocity;
             float speed = new Vector2(v.x, v.z).magnitude;
             gaits.Step(speed, Time.deltaTime);
-            bool airborne = !motor.Grounded;
+            bool airborne = !loose && !motor.Grounded;
             // Standing is drawn as a walk that has stopped. Everything that differs between two
             // gaits is mixed while the one passes into the other.
             Gait was = gaits.From == Gait.Halt ? Gait.Walk : gaits.From, now = gaits.To == Gait.Halt ? Gait.Walk : gaits.To;
             float over = gaits.Weight;
             float Mixed(float a, float b) => Mathf.Lerp(a, b, over);
             float stride = Mixed(StrideLength(was), StrideLength(now));
-            float turning = Mathf.InverseLerp(12f, 60f, Mathf.Abs(motor.YawRate));
+            float turning = loose ? 0f : Mathf.InverseLerp(12f, 60f, Mathf.Abs(motor.YawRate));
             // Turning on the spot still takes steps.
             float pace = Mathf.Max(speed, turning * 0.9f);
             // No two strides are quite the same length.
@@ -124,7 +126,7 @@ namespace Mountain
             wasAirborne = airborne;
             landing = Mathf.Lerp(landing, 0f, 1f - Mathf.Exp(-6f * Time.deltaTime));
             bounce -= landing;
-            SeatBounce = bounce;
+            SeatBounce = loose ? 0f : bounce;
 
             stood = !airborne && moving < 0.05f ? stood + Time.deltaTime : 0f;
             var fidget = FidgetAt(stood, seed, out float busy, out float since);
@@ -191,7 +193,7 @@ namespace Mountain
                 float x = i % 2 == 0 ? -0.2f : 0.2f;
                 var joint = On(new Vector3(x * 0.95f, front ? 1.1f : 1.14f, front ? 0.5f : -0.58f));
                 float into = Mathf.Repeat(phase - GaitBlend.Around(LandsAt(was, i), LandsAt(now, i), over), 1f);
-                if (into < strideAt[i] - 0.5f && !airborne && moving > 0.5f) HoofLanded?.Invoke(i, speed);
+                bool landed = into < strideAt[i] - 0.5f && !airborne && moving > 0.5f;
                 strideAt[i] = into;
                 var path = HoofPath(into, duty);
                 float rest = front ? 0.54f : -0.66f;
@@ -222,6 +224,8 @@ namespace Mountain
                 hooves[i].localPosition = foot + Vector3.down * 0.025f;
                 // The toe tips down as a hoof leaves the ground.
                 hooves[i].localRotation = Quaternion.Euler(path.y * 45f * moving + restHind * 35f, 0f, 0f);
+                // Announced after the hoof is placed, so tracks land directly under it.
+                if (landed && !loose) HoofLanded?.Invoke(i, speed);
             }
         }
 

@@ -81,7 +81,7 @@ namespace Mountain.EditorTools
                 var wheel = Part(parent, PrimitiveType.Cylinder, look.dark, Vector3.zero,
                                  new Vector3(LiftLoop.HalfGap * 1.9f, 0.09f, LiftLoop.HalfGap * 1.9f));
                 wheel.position = end + Vector3.up * 0.16f;
-                var mast = Rod(parent, look.steel, OnSnow(end), end + Vector3.up * 0.3f, kind == LiftKind.RopeTow ? 0.25f : 0.5f);
+                var mast = Rod(parent, look.steel, OnSnow(end) + Vector3.down * 0.35f, end + Vector3.up * 0.3f, kind == LiftKind.RopeTow ? 0.25f : 0.5f);
                 mast.gameObject.AddComponent<BoxCollider>();
                 mast.gameObject.AddComponent<Obstacle>();
             }
@@ -97,14 +97,14 @@ namespace Mountain.EditorTools
                 {
                     // One post between the two ropes with a short arm out to each, so nothing
                     // crosses the track on the outside, where the passenger is.
-                    var mast = Rod(parent, look.steel, OnSnow(top), top + Vector3.up * 0.12f, 0.16f);
+                    var mast = Rod(parent, look.steel, OnSnow(top) + Vector3.down * 0.35f, top + Vector3.up * 0.12f, 0.16f);
                     mast.gameObject.AddComponent<BoxCollider>();
                     mast.gameObject.AddComponent<Obstacle>();
                     Rod(parent, look.steel, top - side * LiftLoop.HalfGap, top + side * LiftLoop.HalfGap, 0.08f);
                 }
                 else if (!drag)
                 {
-                    var mast = Rod(parent, look.steel, OnSnow(top), top + Vector3.up * 0.3f, 0.5f);
+                    var mast = Rod(parent, look.steel, OnSnow(top) + Vector3.down * 0.35f, top + Vector3.up * 0.3f, 0.5f);
                     mast.gameObject.AddComponent<BoxCollider>();
                     mast.gameObject.AddComponent<Obstacle>();
                     Rod(parent, look.steel, top - side * 3f + Vector3.up * 0.2f, top + side * 3f + Vector3.up * 0.2f, 0.26f);
@@ -113,7 +113,7 @@ namespace Mountain.EditorTools
                 {
                     var foot = OnSnow(top + side * 5.2f);
                     var head = new Vector3(foot.x, top.y + 0.2f, foot.z);
-                    var mast = Rod(parent, look.steel, foot, head, 0.32f);
+                    var mast = Rod(parent, look.steel, foot + Vector3.down * 0.35f, head, 0.32f);
                     mast.gameObject.AddComponent<BoxCollider>();
                     mast.gameObject.AddComponent<Obstacle>();
                     Rod(parent, look.steel, head, top - side * 3f + Vector3.up * 0.2f, 0.14f);
@@ -122,14 +122,15 @@ namespace Mountain.EditorTools
 
             // Station roofs for the big lifts; drags and ropes have only their wheels.
             if (drag) return;
-            foreach (var station in new[] { LiftLayout.BottomStation(lift), LiftLayout.TopStation(lift) })
+            foreach (var (station, end) in new[] { (LiftLayout.BottomStation(lift), cable[0]), (LiftLayout.TopStation(lift), cable[cable.Length - 1]) })
             {
-                float roof = station.y + (kind == LiftKind.Gondola ? 5.6f : 6.2f);
+                float baseY = Mathf.Max(station.y, end.y - LiftLayout.StationCableHeight);
+                float roof = baseY + (kind == LiftKind.Gondola ? 5.6f : 6.2f);
                 foreach (float x in new[] { -5.4f, 5.4f })
                 foreach (float z in new[] { -4.2f, 3f })
                 {
                     var corner = station + side * x + direction * z;
-                    var post = Rod(parent, look.wood, OnSnow(corner), new Vector3(corner.x, roof, corner.z), 0.3f);
+                    var post = Rod(parent, look.wood, OnSnow(corner) + Vector3.down * 0.35f, new Vector3(corner.x, roof + 0.14f, corner.z), 0.3f);
                     post.gameObject.AddComponent<BoxCollider>();
                 }
                 var centre = new Vector3(station.x, roof + 0.2f, station.z) - direction * 0.6f;
@@ -140,7 +141,7 @@ namespace Mountain.EditorTools
                 snow.SetPositionAndRotation(centre + Vector3.up * 0.22f, Quaternion.LookRotation(direction));
                 snow.localScale = new Vector3(11.2f, 0.16f, 8f);
                 var band = Part(parent, PrimitiveType.Cube, look.paint, Vector3.zero, Vector3.one);
-                band.SetPositionAndRotation(centre + Vector3.up * 0.55f + direction * 4.2f, Quaternion.LookRotation(direction));
+                band.SetPositionAndRotation(centre + Vector3.up * 0.2f + direction * 4.2f, Quaternion.LookRotation(direction));
                 band.localScale = new Vector3(11.8f, 0.55f, 0.3f);
             }
         }
@@ -166,11 +167,11 @@ namespace Mountain.EditorTools
                 {
                     foreach (float height in new[] { 0.55f, 1.05f })
                         Rod(fences, look.wood, from + Vector3.up * height, to + Vector3.up * height, 0.07f);
-                    Rod(fences, look.wood, from, from + Vector3.up * 1.15f, 0.11f);
+                    Rod(fences, look.wood, from + Vector3.down * 0.2f, from + Vector3.up * 1.15f, 0.11f);
                 }
                 else
                     foreach (var post in new[] { from, to })
-                        Rod(fences, look.paint, post, post + Vector3.up * 1.35f, 0.14f);
+                        Rod(fences, look.paint, post + Vector3.down * 0.2f, post + Vector3.up * 1.35f, 0.14f);
 
                 var wall = new GameObject("Fence Wall");
                 wall.transform.SetParent(fences, false);
@@ -294,20 +295,26 @@ namespace Mountain.EditorTools
                 // The first child is the hanging part, which winds up when nobody is on it.
                 var hanger = new GameObject("Hanger").transform;
                 hanger.SetParent(root, false);
-                float length = LiftLayout.CableHeight(kind) - 0.78f;
+                float length = LiftLayout.CableHeight(kind) - LiftLayout.DragBarHeight;
                 if (kind == LiftKind.RopeTow)
                 {
                     // Just a grip knotted onto the rope.
                     Part(hanger, PrimitiveType.Cylinder, look.paint, Vector3.zero, new Vector3(0.11f, 0.2f, 0.11f))
                         .localRotation = Quaternion.Euler(90f, 0f, 0f);
                 }
+                else if (kind == LiftKind.TBar)
+                {
+                    Box(hanger, look.steel, new Vector3(0f, -length * 0.5f, -RiderPoser.DragPoleBehind), new Vector3(0.045f, length, 0.045f));
+                    Box(hanger, look.wood, new Vector3(0f, -length, -0.19f), new Vector3(0.94f, 0.085f, 0.085f));
+                }
                 else
                 {
-                    Box(hanger, look.steel, new Vector3(0f, -length * 0.5f, -0.28f), new Vector3(0.045f, length, 0.045f));
-                    if (kind == LiftKind.TBar)
-                        Box(hanger, look.wood, new Vector3(0f, -length, -0.24f), new Vector3(0.9f, 0.09f, 0.09f));
-                    else
-                        Part(hanger, PrimitiveType.Cylinder, look.dark, new Vector3(0f, -length, -0.14f), new Vector3(0.34f, 0.03f, 0.34f));
+                    // Platter: pole angles back from the cable grip down between the rider's legs,
+                    // with the disc behind the thighs.
+                    var poleEnd = new Vector3(0f, -length, -0.66f);
+                    Part(hanger, PrimitiveType.Cube, look.steel, poleEnd * 0.5f, new Vector3(0.042f, 0.042f, poleEnd.magnitude))
+                        .localRotation = Quaternion.LookRotation(poleEnd);
+                    Part(hanger, PrimitiveType.Cylinder, look.dark, new Vector3(0f, -length, -0.82f), new Vector3(0.34f, 0.035f, 0.34f));
                 }
             }
             return root;

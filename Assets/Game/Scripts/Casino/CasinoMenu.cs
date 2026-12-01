@@ -100,7 +100,7 @@ namespace Mountain
             if (station.floor) station.floor.Gesture(0);
             string colour = number == 0 ? "yeşil" : CasinoGames.IsRed(number) ? "kırmızı" : "siyah";
             outcome = "Top dönüyor...";
-            Owe(station, paid, $"{number} {colour}  —  " + (paid > 0 ? $"kazandın: {paid}" : "kasa aldı"));
+            Owe(station, paid, $"{number} {colour}  -  " + (paid > 0 ? $"kazandın: {paid}" : "kasa aldı"));
             return true;
         }
 
@@ -246,7 +246,7 @@ namespace Mountain
             ui.Panel(card, new Color(0.03f, 0.05f, 0.1f, 0.88f));
 
             if (station is SlotStation slot && machineTitle.Stale(slot.machine))
-                machineTitle.Text = $"{slot.Machine.Name}  •  {slot.Machine.Style}";
+                machineTitle.Text = $"{slot.Machine.Name}  |  {slot.Machine.Style}";
             string title = !station ? "Kasa" : station.game switch
             {
                 CasinoGame.Slot => machineTitle.Text,
@@ -354,7 +354,7 @@ namespace Mountain
             if (Button(new Rect(area.x, area.y, 300, 62), station.Busy ? "Dönüyor..." : "ÇEVİR", idle && Wallet.Chips >= stake)) SpinSlot();
             Result(new Rect(area.x, area.y + 10, area.width, 40), outcome);
             if (machineRule.Stale(station.machine))
-                machineRule.Text = $"Üç aynı: {machine.Lowest}x – {machine.Top}x" + (machine.PairPay > 0 ? $"   •   İki {machine.Symbols[0]}: bahsin geri" : "");
+                machineRule.Text = $"Üç aynı: {machine.Lowest}x - {machine.Top}x" + (machine.PairPay > 0 ? $"   |   İki {machine.Symbols[0]}: bahsin geri" : "");
             ui.Label(new Rect(area.x, area.y + 70, area.width, 32), machineRule.Text, 20, UiKit.Soft);
         }
 

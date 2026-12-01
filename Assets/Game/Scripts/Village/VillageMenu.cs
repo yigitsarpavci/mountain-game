@@ -29,7 +29,7 @@ namespace Mountain
         string[] outfitLabels;
 
         /// <summary>A line of a menu: the name, and the price or "ücretsiz".</summary>
-        public static string OrderLabel(string name, int price) => price > 0 ? $"{name}   —   {price}" : $"{name}   —   ücretsiz";
+        public static string OrderLabel(string name, int price) => price > 0 ? $"{name}   -   {price}" : $"{name}   -   ücretsiz";
 
         static string[] Labels((string name, int price)[] items, bool free) =>
             System.Array.ConvertAll(items, item => OrderLabel(item.name, free ? 0 : item.price));
@@ -113,7 +113,7 @@ namespace Mountain
             {
                 var palette = RiderLook.Palettes[i];
                 outfitLabels[i] = "      " + (look.Palette == i ? $"{palette.name}  (üzerinde)"
-                                            : look.Owns(i) ? palette.name : $"{palette.name}  —  {palette.price}");
+                                            : look.Owns(i) ? palette.name : $"{palette.name}  -  {palette.price}");
             }
             return outfitLabels;
         }

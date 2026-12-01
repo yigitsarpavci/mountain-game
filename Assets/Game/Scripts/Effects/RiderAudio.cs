@@ -138,12 +138,14 @@ namespace Mountain
 
         void OnHoof(int leg, float speed)
         {
+            if (motor.Crashed) return;
             bool front = leg < 2;
             Play(steps, hooves, (0.2f + 0.055f * speed) * knockVolume, (front ? 1.06f : 0.94f) * (1f + speed * 0.008f));
         }
 
         void OnSnort()
         {
+            if (motor.Crashed) return;
             steps.pitch = Random.Range(0.85f, 1.15f);
             steps.PlayOneShot(snort, 0.35f * knockVolume);
         }

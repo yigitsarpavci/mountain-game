@@ -15,23 +15,26 @@ namespace Mountain
         public AtvVisual atv, car, snowmobile;
         public Material trackMaterial, sprayMaterial;
 
-        static readonly float[] TwoSkis = { -0.19f, 0.19f }, OneBoard = { 0f };
+        static readonly float[] SledRunners = { -0.26f, 0.26f };
         static readonly int BaseMapId = Shader.PropertyToID("_BaseMap");
 
         // Per-frame emit caps prevent hitch spikes from saturating CPU particle buffers.
         const int MaxSprayPerFrame = 24, MaxCloudPerFrame = 10, MaxChunkPerFrame = 8, MaxBrakePerFrame = 22;
+        const float SkiLiftThreshold = 0.02f;
 
-        SkiTrack trackL, trackR;
+        SkiTrack trackL, trackR, frontTrackL, frontTrackR;
         ParticleSystem spray, powderCloud, chunks;
         ParticleSystem.ForceOverLifetimeModule sprayForce, cloudForce, chunkForce;
         Material grainMaterial, puffMaterial;
         FootprintTrail prints;
         RiderAnimator animator;
+        HorseVisual horseVisual;
 
         float sprayPending, cloudPending, chunkPending, fanPending;
         float pivotFrom, hoofDistance, surfaceDue;
         float offPiste, deepPowder, freshSnow, softSnow;
-        Vector3 pivotAt, scrapeAt, lastPosition;
+        Vector3 pivotAt, scrapeAt, lastPosition, lastPoleL, lastPoleR;
+        bool poleDownL, poleDownR;
         AudioSource thuds;
         AudioClip thud;
         float thudAt;
@@ -40,6 +43,8 @@ namespace Mountain
         {
             trackL = new SkiTrack("Track L", trackMaterial);
             trackR = new SkiTrack("Track R", trackMaterial);
+            frontTrackL = new SkiTrack("Track Front L", trackMaterial);
+            frontTrackR = new SkiTrack("Track Front R", trackMaterial);
 
             bool light = Application.platform == RuntimePlatform.WebGLPlayer || Application.isMobilePlatform;
             if (sprayMaterial)
@@ -69,6 +74,12 @@ namespace Mountain
             prints = new FootprintTrail("Footprints", trackMaterial, autoFlush: false);
             animator = GetComponent<RiderAnimator>();
             animator.FootPlanted += StampFoot;
+            animator.SkiPlanted += StampSki;
+            if (animator.horse)
+            {
+                horseVisual = animator.horse.GetComponent<HorseVisual>();
+                if (horseVisual) horseVisual.HoofLanded += StampHoof;
+            }
             motor.Landed += Land;
             motor.BodyHit += Hit;
             thud = MakeThud();
@@ -119,10 +130,15 @@ namespace Mountain
             var forward = motor.visual.forward;
             if (motor.IsSkiing)
             {
-                StampShape(skiL.Contact, 1.1f, 5.6f);
-                StampShape(skiR.Contact, 1.1f, 5.6f);
+                StampShape(skiL.Contact, skiL.WorldForward, 1.1f, 5.6f);
+                StampShape(skiR.Contact, skiR.WorldForward, 1.1f, 5.6f);
             }
-            else if (motor.Kind == MoveKind.Snowboard) StampShape(board.Contact, 2.4f, 4.6f);
+            else if (motor.Kind == MoveKind.Snowboard) StampShape(board.Contact, board.WorldForward, 2.4f, 4.6f);
+            else if (motor.Kind == MoveKind.Sled)
+            {
+                var right = Vector3.Cross(up, forward);
+                foreach (float side in SledRunners) StampShape(transform.position + right * side, forward, 0.55f, 3.6f);
+            }
             else prints.Stamp(hit.point, forward, hit.normal, 2.2f, 1.5f);
 
             SampleSurfaceNow();
@@ -188,12 +204,39 @@ namespace Mountain
             }
         }
 
-        void StampShape(Vector3 at, float width, float length)
+        void StampShape(Vector3 at, Vector3 along, float width, float length)
         {
             var up = motor.GroundNormal;
-            var along = motor.visual.forward;
             if (SnowSurface.Raycast(at + up, -up, out var hit, 2f))
                 prints.Stamp(hit.point, along, hit.normal, width, length);
+        }
+
+        /// <summary>Stamps one short V-angled herringbone ski mark where the stepping ski planted.</summary>
+        void StampSki(SkiShape ski)
+        {
+            if (!ski || !motor.Grounded || !motor.GroundCollider || motor.Carried || motor.Crashed) return;
+            if (IndoorArea.At(ski.Contact)) return;
+            var up = motor.GroundNormal;
+            var sampleAt = TrackGeometry.HerringboneStampPoint(ski.Contact, ski.WorldForward, up);
+            if (!SnowSurface.Raycast(sampleAt + up, -up, out var hit, 2f)) return;
+            prints.Stamp(hit.point, ski.WorldForward, hit.normal,
+                         TrackGeometry.HerringboneWidth, TrackGeometry.HerringboneLength);
+            int kick = SnowSprayPhysics.FootstepKickCount(motor.Body.linearVelocity.magnitude, softSnow);
+            if (kick > 0) Burst(hit.point, 0.9f, 0.16f, Mathf.Min(kick, 4), softSnow > 0.35f ? 1 : 0, 0);
+        }
+
+        /// <summary>Stamps a hoof cup under the exact animated hoof as it lands in the gait cycle.</summary>
+        void StampHoof(int leg, float speed)
+        {
+            if (motor.Kind != MoveKind.Horse || !motor.Grounded || motor.Carried || motor.Crashed) return;
+            if (!horseVisual || horseVisual.hooves == null || leg < 0 || leg >= horseVisual.hooves.Length) return;
+            var hoof = horseVisual.hooves[leg];
+            if (!hoof || IndoorArea.At(hoof.position)) return;
+            var up = motor.GroundNormal;
+            if (!SnowSurface.Raycast(hoof.position + up, -up, out var hit, 2f)) return;
+            prints.Stamp(hit.point, motor.visual.forward, hit.normal, 1.05f, 0.55f);
+            if (speed > 3.5f)
+                Burst(hit.point, Mathf.Clamp(speed * 0.28f, 1.2f, 3.6f), 0.16f, 7, 2, 4);
         }
 
         /// <summary>
@@ -203,7 +246,7 @@ namespace Mountain
         void Pivot()
         {
             if (!motor.IsSliding || !motor.Grounded || motor.Carried || motor.Grinding || motor.Crashed
-                || motor.Body.linearVelocity.magnitude > 1.2f)
+                || motor.Herringbone || motor.Body.linearVelocity.magnitude > 1.2f)
             {
                 pivotFrom = motor.Heading;
                 pivotAt = transform.position;
@@ -218,12 +261,19 @@ namespace Mountain
             var up = motor.GroundNormal;
             var forward = motor.ForwardOn(up);
             var right = Vector3.Cross(up, forward);
-            bool ski = motor.IsSkiing;
-            foreach (float side in ski ? TwoSkis : OneBoard)
+            if (motor.IsSkiing)
             {
-                var at = transform.position + right * side + forward * (ski ? 0.1f : 0f);
-                if (SnowSurface.Raycast(at + up, -up, out var hit, 2f))
-                    prints.Stamp(hit.point, forward, hit.normal, ski ? 0.62f : 1.5f, ski ? 5.6f : 4.8f);
+                if (skiL && skiL.Lift < SkiLiftThreshold) StampShape(skiL.Contact, skiL.WorldForward, 0.62f, 5.6f);
+                if (skiR && skiR.Lift < SkiLiftThreshold) StampShape(skiR.Contact, skiR.WorldForward, 0.62f, 5.6f);
+            }
+            else if (motor.Kind == MoveKind.Snowboard)
+            {
+                if (board) StampShape(board.Contact, board.WorldForward, 1.5f, 4.8f);
+            }
+            else
+            {
+                foreach (float side in SledRunners)
+                    StampShape(transform.position + right * side, forward, 0.38f, 3.6f);
             }
             if (turned)
                 Burst(transform.position + forward * (Random.value < 0.5f ? 0.8f : -0.7f), 1.3f, 0.22f, 8, 2, 3);
@@ -240,6 +290,48 @@ namespace Mountain
             prints.Stamp(hit.point, motor.Body.linearVelocity, hit.normal, Random.Range(3.4f, 5.2f), Random.Range(1.6f, 2.4f));
             float speed = Mathf.Min(7f, motor.Body.linearVelocity.magnitude * 0.6f);
             Burst(hit.point, speed, 0.45f, 10, 4, 4);
+        }
+
+        /// <summary>Stamps small round pole-tip punches whenever a ski or climbing pole plants in the snow.</summary>
+        void StampPoles()
+        {
+            if (!animator || !motor.Grounded || motor.Carried || motor.Crashed || motor.Grinding
+                || (!motor.IsSkiing && !motor.Climbing))
+            {
+                poleDownL = poleDownR = false;
+                return;
+            }
+            var up = motor.GroundNormal;
+            var forward = motor.visual.forward;
+            StampPole(animator.poleL, up, forward, ref poleDownL, ref lastPoleL);
+            StampPole(animator.poleR, up, forward, ref poleDownR, ref lastPoleR);
+        }
+
+        void StampPole(Transform pole, Vector3 up, Vector3 forward, ref bool wasDown, ref Vector3 lastAt)
+        {
+            if (!pole || !pole.gameObject.activeInHierarchy)
+            {
+                wasDown = false;
+                return;
+            }
+            var tip = pole.TransformPoint(Vector3.up);
+            if (!SnowSurface.Raycast(tip + up * 0.6f, -up, out var hit, 1.2f))
+            {
+                wasDown = false;
+                return;
+            }
+            float clearance = Vector3.Dot(tip - hit.point, up);
+            bool planted = clearance <= 0.09f && clearance >= -0.15f;
+            // One punch per plant. A tip that only drags along must not leave a dotted line, so it
+            // has to be lifted clearly off the snow before it can punch again.
+            if (planted && !wasDown)
+            {
+                if ((hit.point - lastAt).sqrMagnitude >= 0.09f && !IndoorArea.At(hit.point))
+                    prints.Stamp(hit.point, forward, hit.normal, TrackGeometry.PoleMarkWidth, TrackGeometry.PoleMarkLength);
+                lastAt = hit.point;
+                wasDown = true;
+            }
+            else if (clearance > 0.18f) wasDown = false;
         }
 
         /// <summary>Leaves a depressed boot print and kicks a small tuft of snow on every step.</summary>
@@ -296,7 +388,12 @@ namespace Mountain
 
         void OnDestroy()
         {
-            if (animator) animator.FootPlanted -= StampFoot;
+            if (animator)
+            {
+                animator.FootPlanted -= StampFoot;
+                animator.SkiPlanted -= StampSki;
+            }
+            if (horseVisual) horseVisual.HoofLanded -= StampHoof;
             if (motor)
             {
                 motor.Landed -= Land;
@@ -308,6 +405,8 @@ namespace Mountain
             prints?.Destroy();
             trackL?.Destroy();
             trackR?.Destroy();
+            frontTrackL?.Destroy();
+            frontTrackR?.Destroy();
         }
 
         void LateUpdate()
@@ -349,14 +448,18 @@ namespace Mountain
             {
                 trackL.Clear();
                 trackR.Clear();
+                frontTrackL.Clear();
+                frontTrackR.Clear();
                 spray.Clear();
                 powderCloud.Clear();
                 chunks.Clear();
                 prints.Clear();
+                poleDownL = poleDownR = false;
             }
             lastPosition = transform.position;
             Pivot();
             Scrape();
+            StampPoles();
 
             float speed = motor.Body.linearVelocity.magnitude;
             bool onSnow = !motor.Carried || LiftLayout.OnSnowAllTheWay(motor.CarriedBy);
@@ -365,6 +468,8 @@ namespace Mountain
             {
                 trackL.Break();
                 trackR.Break();
+                frontTrackL.Break();
+                frontTrackR.Break();
                 return;
             }
 
@@ -373,39 +478,89 @@ namespace Mountain
                                    braking * Mathf.InverseLerp(0.5f, 6f, speed));
             if (motor.IsSliding && braking > 0.18f) BrakeFan(speed, braking);
             var up = motor.GroundNormal;
+            bool frontWheels = false;
             switch (motor.Kind)
             {
                 case MoveKind.Ski:
-                    trackL.Add(skiL.Contact, up, Mathf.Lerp(0.048f, 0.20f, skid), softSnow);
-                    trackR.Add(skiR.Contact, up, Mathf.Lerp(0.048f, 0.20f, skid), softSnow);
-                    EmitEdgeSpray(speed, braking, skiL.Tail, skiL.Contact, skiR.Tail, skiR.Contact);
+                    if (motor.Herringbone)
+                    {
+                        // Herringbone steps uphill on splayed skis: discrete V-marks come from SkiPlanted,
+                        // not continuous parallel sliding ribbons.
+                        trackL.Break();
+                        trackR.Break();
+                    }
+                    else
+                    {
+                        float halfW = Mathf.Lerp(0.048f, 0.20f, skid);
+                        if (skiL.Lift < SkiLiftThreshold) trackL.Add(skiL.Contact, up, halfW, softSnow);
+                        else trackL.Break();
+                        if (skiR.Lift < SkiLiftThreshold) trackR.Add(skiR.Contact, up, halfW, softSnow);
+                        else trackR.Break();
+                        EmitEdgeSpray(speed, braking, skiL.Tail, skiL.Contact, skiR.Tail, skiR.Contact);
+                    }
                     break;
                 case MoveKind.Snowboard:        // one board, one groove
                     trackL.Add(board.Contact, up, Mathf.Lerp(0.08f, 0.36f, skid), softSnow);
                     trackR.Break();
                     EmitEdgeSpray(speed, braking, board.Tail, board.Contact, board.Tail, board.Contact);
                     break;
-                case MoveKind.Sled:             // two thin runner grooves
+                case MoveKind.Sled:             // two thin runner grooves (+ braking heel trenches)
                     var side_ = Vector3.Cross(up, motor.visual.forward) * 0.26f;
                     trackL.Add(OnSnow(transform.position - side_), up, 0.04f, softSnow);
                     trackR.Add(OnSnow(transform.position + side_), up, 0.04f, softSnow);
+                    if (braking > 0.18f && animator && animator.bootL && animator.bootR)
+                    {
+                        frontTrackL.Add(OnSnow(animator.bootL.position), up, TrackGeometry.SledHeelHalfWidth, softSnow);
+                        frontTrackR.Add(OnSnow(animator.bootR.position), up, TrackGeometry.SledHeelHalfWidth, softSnow);
+                        frontWheels = true;
+                    }
                     EmitEdgeSpray(speed, braking, transform.position - side_, transform.position, transform.position + side_, transform.position);
                     break;
-                case MoveKind.Horse:            // depressed hoof cups
+                case MoveKind.Horse:            // depressed hoof cups (driven by HorseVisual.HoofLanded)
                     trackL.Break();
                     trackR.Break();
-                    Hooves(speed);
+                    if (!horseVisual) Hooves(speed);
                     break;
-                default:                        // two fat tyre/belt ruts
+                default:                        // ATV/car: four tyre ruts; snowmobile: wide centre belt + two front skis
                     var wheels = motor.Kind == MoveKind.Car ? car : motor.Kind == MoveKind.Snowmobile ? snowmobile : atv;
                     Vector3 left = OnSnow(wheels.RearContactLeft), right = OnSnow(wheels.RearContactRight);
                     bool sledding = motor.Kind == MoveKind.Snowmobile;
-                    float tyre = sledding ? 0.16f : motor.Kind == MoveKind.Car ? 0.17f : 0.13f;
                     float driveBrake = sledding ? Mathf.Max(braking, Mathf.InverseLerp(2f, 14f, speed) * 0.5f) : braking;
-                    trackL.Add(left, up, tyre, softSnow);
-                    trackR.Add(right, up, tyre, softSnow);
+                    if (sledding)
+                    {
+                        Vector3 belt = OnSnow((wheels.RearContactLeft + wheels.RearContactRight) * 0.5f);
+                        trackL.Add(belt, up, TrackGeometry.SnowmobileBeltHalfWidth, softSnow);
+                        trackR.Break();
+                        if (wheels && wheels.frontPivots != null && wheels.frontPivots.Length >= 2
+                            && wheels.frontPivots[0] && wheels.frontPivots[1])
+                        {
+                            frontTrackL.Add(OnSnow(wheels.frontPivots[0].position), up, TrackGeometry.SnowmobileSkiHalfWidth, softSnow);
+                            frontTrackR.Add(OnSnow(wheels.frontPivots[1].position), up, TrackGeometry.SnowmobileSkiHalfWidth, softSnow);
+                            frontWheels = true;
+                        }
+                    }
+                    else
+                    {
+                        float tyre = motor.Kind == MoveKind.Car ? 0.17f : 0.13f;
+                        trackL.Add(left, up, tyre, softSnow);
+                        trackR.Add(right, up, tyre, softSnow);
+                        if (wheels && wheels.frontPivots != null && wheels.frontPivots.Length >= 2
+                            && wheels.frontPivots[0] && wheels.frontPivots[1])
+                        {
+                            var wheelDown = wheels.transform.up * wheels.wheelRadius;
+                            float frontTyre = tyre * TrackGeometry.FrontWheelWidthScale;
+                            frontTrackL.Add(OnSnow(wheels.frontPivots[0].position - wheelDown), up, frontTyre, softSnow);
+                            frontTrackR.Add(OnSnow(wheels.frontPivots[1].position - wheelDown), up, frontTyre, softSnow);
+                            frontWheels = true;
+                        }
+                    }
                     EmitEdgeSpray(speed, driveBrake, left, left, right, right);
                     break;
+            }
+            if (!frontWheels)
+            {
+                frontTrackL.Break();
+                frontTrackR.Break();
             }
         }
 
@@ -421,13 +576,20 @@ namespace Mountain
             if (travel.sqrMagnitude < 1e-4f) return;
             travel.Normalize();
             var across = Vector3.Cross(up, travel);
-            var ski = motor.IsSkiing ? skiL : board;
-            var other = motor.IsSkiing ? skiR : board;
+            Vector3 contactA, contactB;
+            if (motor.IsSkiing) { contactA = skiL.Contact; contactB = skiR.Contact; }
+            else if (motor.Kind == MoveKind.Snowboard) { contactA = contactB = board.Contact; }
+            else
+            {
+                var runner = Vector3.Cross(up, motor.visual.forward) * 0.26f;
+                contactA = OnSnow(transform.position - runner);
+                contactB = OnSnow(transform.position + runner);
+            }
 
             for (int i = 0; i < count; i++)
             {
-                var shape = Random.value < 0.5f ? ski : other;
-                var from = shape.Contact + across * Random.Range(-0.72f, 0.72f) + travel * Random.Range(0.05f, 0.35f) + up * 0.04f;
+                var origin = Random.value < 0.5f ? contactA : contactB;
+                var from = origin + across * Random.Range(-0.72f, 0.72f) + travel * Random.Range(0.05f, 0.35f) + up * 0.04f;
                 var emit = new ParticleSystem.EmitParams
                 {
                     position = from,

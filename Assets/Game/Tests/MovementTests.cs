@@ -452,6 +452,68 @@ namespace Mountain.Tests
         }
 
         [Test]
+        public void DragLiftPassengersStandUprightOnTheirSkis()
+        {
+            var seated = RiderPoser.Compute(new PoseInput { Sit = 1f, Chair = true, Skiing = true });
+            Assert.Less(seated.HipL.y - seated.KneeL.y, 0.12f, "chairlift riders remain seated");
+
+            foreach (bool platter in new[] { false, true })
+            foreach (float uphill in new[] { 0f, 16f, 20f })
+            foreach (float dragSide in platter ? new[] { 0f } : new[] { -1f, 0f, 1f })
+            {
+                var p = RiderPoser.Compute(new PoseInput
+                {
+                    Skiing = true, Drag = 1f, Platter = platter, Uphill = uphill, DragSide = dragSide
+                });
+                string label = $"{(platter ? "platter" : "tbar")} uphill={uphill} side={dragSide}";
+                AssertBones(p.HipL, p.KneeL, p.FootL, RiderPoser.Thigh, RiderPoser.Shin);
+                AssertBones(p.HipR, p.KneeR, p.FootR, RiderPoser.Thigh, RiderPoser.Shin);
+                AssertBones(p.ShoulderL, p.ElbowL, p.HandL, RiderPoser.UpperArm, RiderPoser.ForeArm);
+                AssertBones(p.ShoulderR, p.ElbowR, p.HandR, RiderPoser.UpperArm, RiderPoser.ForeArm);
+                Assert.AreEqual(RiderPoser.AnkleHeight, p.FootL.y, 1e-4f, label + " left ski on snow");
+                Assert.AreEqual(RiderPoser.AnkleHeight, p.FootR.y, 1e-4f, label + " right ski on snow");
+                Assert.AreEqual(0f, p.SkiYawL, 1e-4f, label);
+                Assert.AreEqual(0f, p.SkiRollL, 1e-4f, label);
+
+                // In world space (undoing the uphill slope tilt of the skis), hips stay clearly above knees.
+                var slope = Quaternion.Euler(-uphill, 0f, 0f);
+                var hip = slope * p.Hip;
+                var chest = slope * p.Chest;
+                var hipL = slope * p.HipL;
+                var kneeL = slope * p.KneeL;
+                var hipR = slope * p.HipR;
+                var kneeR = slope * p.KneeR;
+                Assert.Greater(hipL.y - kneeL.y, 0.35f, label + " left hip clearly above knee");
+                Assert.Greater(hipR.y - kneeR.y, 0.35f, label + " right hip clearly above knee");
+                Assert.Greater(hip.y, seated.Hip.y + 0.35f, label + " standing far higher than seated");
+
+                float bendL = Vector3.Angle(p.KneeL - p.HipL, p.FootL - p.KneeL);
+                float bendR = Vector3.Angle(p.KneeR - p.HipR, p.FootR - p.KneeR);
+                Assert.Less(bendL, 42f, label + " small left knee bend");
+                Assert.Less(bendR, 42f, label + " small right knee bend");
+
+                var spine = chest - hip;
+                Assert.That(Vector3.Angle(Vector3.up, spine), Is.InRange(4f, 18f), label + " slight torso lean");
+                Assert.Greater(spine.z, 0f, label + " leaning slightly forward with the pull");
+            }
+
+            // Small bump bobbing keeps the rider standing and preserves bone lengths.
+            var bump = RiderPoser.Compute(new PoseInput { Skiing = true, Drag = 1f, Compress = 0.04f });
+            Assert.Greater(bump.HipL.y - bump.KneeL.y, 0.35f, "still standing over a bump");
+            Assert.Less(Vector3.Angle(bump.KneeL - bump.HipL, bump.FootL - bump.KneeL), 55f, "soft knee flex over a bump");
+            AssertBones(bump.HipL, bump.KneeL, bump.FootL, RiderPoser.Thigh, RiderPoser.Shin);
+
+            var tbar = RiderPoser.Compute(new PoseInput { Skiing = true, Drag = 1f });
+            var platterPose = RiderPoser.Compute(new PoseInput { Skiing = true, Drag = 1f, Platter = true });
+            Assert.Greater(platterPose.FootR.x - platterPose.FootL.x, tbar.FootR.x - tbar.FootL.x,
+                           "platter stance leaves room for the pole between the legs");
+            Assert.That(LiftLayout.DragBarHeight, Is.InRange(tbar.Hip.y - 0.22f, tbar.Hip.y - 0.08f),
+                        "hanger meets just behind and below the standing buttocks");
+            Assert.Greater(LiftLayout.DragTrail(LiftKind.Platter), 0.5f);
+            Assert.AreEqual(0f, LiftLayout.DragTrail(LiftKind.TBar));
+        }
+
+        [Test]
         public void OnAChairWithTheBarDownFeetRestOnTheRailAndHandsHoldTheBar()
         {
             foreach (bool skis in new[] { false, true })

@@ -25,15 +25,18 @@ namespace Mountain
         [System.NonSerialized] public bool puppetCarryOnBack;
         [System.NonSerialized] public Emote puppetProp;
 
-        const float StepRadiansPerMetre = 3.1f, LegCentre = 0.9f;
+        const float LegCentre = 0.9f;
 
         /// <summary>Raised when a walking foot lands (the boot that touched down).</summary>
         public event System.Action<Transform> FootPlanted;
+        /// <summary>Raised when a herringbone climbing ski steps onto the snow (the ski that planted).</summary>
+        public event System.Action<SkiShape> SkiPlanted;
 
         PoseInput pose;
         float breath;
         LegSpring legs;
         BodyDynamics dynamics;
+        PolePlanter planter;
         float retract;
         float idleClock;
         float airTime;
@@ -46,6 +49,10 @@ namespace Mountain
         HorseVisual horseVisual;
         RiderPose lastDrawn;            // the last pose on the feet, in the body's space
         bool hasDrawn, fallen;
+        RiderPose transitionFrom;
+        float transitionT = 1f, transitionDuration = 0.22f;
+        MoveKind lastKind = MoveKind.Walk;
+        bool lastChair, hasMode;
         HorseReins reins;
 
         /// <summary>The pose as last drawn on their feet (or seat), set in the world with the feet at a place.</summary>
@@ -76,15 +83,16 @@ namespace Mountain
 
             bool onFoot = motor.Kind == MoveKind.Walk && !crashed && !motor.Sitting
                           && ((grounded && !motor.Carried) || (motor.Boarding && !motor.Seated));
-            float walking = onFoot ? Mathf.InverseLerp(0.2f, 2f, speed) : 0f;
+            float walking = onFoot ? Mathf.InverseLerp(0.12f, 1.4f, speed) : 0f;
 
             pose.Skiing = skiing;
             pose.Board = motor.Kind == MoveKind.Snowboard;
             pose.Atv = motor.IsDriving;
             pose.Mounted = motor.Kind == MoveKind.Horse;
             pose.Sledging = motor.Kind == MoveKind.Sled;
-            // Hands go up to the toggles as soon as the wing starts to fill.
-            pose.Wing = motor.WingOpen && (!grounded || speed > 3.5f) ? 1f : 0f;
+            // Hands go up to the toggles smoothly as the wing fills.
+            pose.Wing = Blend(pose.Wing, motor.WingOpen && (!grounded || speed > 3.5f) ? 1f : 0f, 8f);
+            float wantedTuck = motor.Tuck;
             if (fallen && !crashed) Recover();
             if (pose.Mounted && horse)
             {
@@ -92,24 +100,22 @@ namespace Mountain
                 // Sitting to the gait: the seat follows the horse's back, and the rider
                 // leans forward as the pace rises.
                 pose.Bounce = horseVisual ? horseVisual.SeatBounce : 0f;
-                pose.Tuck = Mathf.InverseLerp(6f, 11f, speed) * 0.8f + (grounded ? 0f : 0.6f);
+                wantedTuck = Mathf.InverseLerp(6f, 11f, speed) * 0.8f + (grounded ? 0f : 0.6f);
             }
             // Turning on the spot takes small steps.
             if (motor.Kind == MoveKind.Walk && grounded && !crashed && !motor.Carried && !motor.Sitting)
                 walking = Mathf.Max(walking, Mathf.InverseLerp(15f, 90f, Mathf.Abs(motor.YawRate)) * 0.45f);
-            if (walking > 0.05f && speed < 0.6f)
-                pose.WalkPhase = Mathf.Repeat(pose.WalkPhase + Mathf.Abs(motor.YawRate) * 0.045f * dt, Mathf.PI * 2f);
             pose.Walk = Blend(pose.Walk, walking, 10f);
-            pose.Run = Blend(pose.Run, walking > 0f ? Mathf.InverseLerp(3.2f, 5.6f, speed) : 0f, 6f);
+            pose.Run = Blend(pose.Run, walking > 0f ? Mathf.InverseLerp(2.8f, 5.4f, speed) : 0f, 7f);
             // Breathing harder after hard going, slow and easy at rest.
             breath = Mathf.Repeat(breath + dt * Mathf.Lerp(1.5f, 4.2f, Mathf.InverseLerp(1f, 12f, speed)), Mathf.PI * 2f);
             pose.Breath = 0.0001f + breath;
-            // Lowering onto a seat takes a moment; getting off a lift is at once.
-            pose.Sit = motor.Seated ? Mathf.MoveTowards(pose.Sit, 1f, dt / 0.34f) : motor.Carried ? Mathf.MoveTowards(pose.Sit, 0f, dt / 0.3f) : 0f;
+            // Lowering onto a seat and standing back up both ease smoothly.
+            pose.Sit = motor.Seated ? Mathf.MoveTowards(pose.Sit, 1f, dt / 0.34f) : Mathf.MoveTowards(pose.Sit, 0f, dt / 0.28f);
             bool holding = motor.Emote != Emote.None;
             pose.Hold = Blend(pose.Hold, holding ? 1f : 0f, 8f);
             pose.Sip = holding ? EmoteInfo.Raise(motor.EmoteTime) : 0f;
-            pose.Rope = motor.Carried && motor.CarriedBy == LiftKind.RopeTow ? 1f : 0f;
+            pose.Rope = Blend(pose.Rope, motor.Carried && motor.CarriedBy == LiftKind.RopeTow ? 1f : 0f, 10f);
             pose.Chair = motor.Carried && motor.CarriedBy == LiftKind.Chair;
             pose.Bar = pose.Chair ? motor.BarAmount : 0f;
             bool racked = pose.Chair && pose.Sit > 0.5f;      // skis go into the chair's rack
@@ -145,7 +151,8 @@ namespace Mountain
                     legs.Hit(impact);
                     dynamics.Land(impact);
                 }
-                legs.Step(!grounded || motor.Carried ? (motor.Carried ? 1f : 0f) : support, dt);
+                bool onDrag = motor.Carried && LiftLayout.OnSnowAllTheWay(motor.CarriedBy);
+                legs.Step(!grounded || (motor.Carried && !onDrag) ? (motor.Carried ? 1f : 0f) : support, dt);
                 var frame = motor.visual ? motor.visual.rotation : Quaternion.Euler(0f, motor.Heading, 0f);
                 dynamics.Step(velocity, frame, dt, onFoot ? 1f : 0f, default, Mathf.Max(0f, stepped));
                 if (stepped > 1e-5f)
@@ -187,7 +194,7 @@ namespace Mountain
             pose.Air = Blend(pose.Air, !grounded && !crashed ? 1f : 0f, 8f);
             pose.Grab = Blend(pose.Grab, !grounded && motor.Grabbing ? 1f : 0f, 12f);
             pose.RailAcross = Blend(pose.RailAcross, motor.RailAcross, 14f);
-            pose.Tuck = Blend(pose.Tuck, motor.Tuck, 14f);
+            pose.Tuck = Blend(pose.Tuck, wantedTuck, 14f);
             pose.Edge = Blend(pose.Edge, motor.Edge, 12f);
 
             int planted = 0;        // -1 left, +1 right
@@ -195,14 +202,24 @@ namespace Mountain
             {
                 // A foot is in the air while its lift (cos for left, -cos for right) is positive.
                 float before = Mathf.Cos(pose.WalkPhase);
-                // Running takes longer strides, so the legs turn over less for each metre.
-                pose.WalkPhase = Mathf.Repeat(pose.WalkPhase + speed * Mathf.Lerp(StepRadiansPerMetre, 2.1f, pose.Run) * dt, Mathf.PI * 2f);
+                // Match foot stance speed to ground speed so boots never slide across the snow;
+                // turning on the spot steps in place.
+                float cycle = RiderPoser.WalkCycleDistance(pose.Walk, pose.Run);
+                float walkAdvance = speed * (Mathf.PI * 2f / cycle)
+                                    + (walking > 0.05f && speed < 0.6f ? Mathf.Abs(motor.YawRate) * 0.045f : 0f);
+                pose.WalkPhase = Mathf.Repeat(pose.WalkPhase + walkAdvance * dt, Mathf.PI * 2f);
                 float after = Mathf.Cos(pose.WalkPhase);
                 if (walking > 0.3f && before > 0f && after <= 0f) planted = -1;
                 else if (walking > 0.3f && before <= 0f && after > 0f) planted = 1;
             }
+            float prevPushPhase = pose.PushPhase;
             if (stroking) pose.PushPhase = Mathf.Repeat(motor.Stroker.PhaseAt(between), 1f);
             else if (pose.Push < 0.05f) pose.PushPhase = 0f;
+            int skiPlanted = TrackGeometry.HerringbonePlant(prevPushPhase, pose.PushPhase,
+                                                            skiing && grounded && !crashed && (pose.Herringbone > 0.3f || motor.Herringbone));
+            if (planted == 0 && pose.Board && grounded && !crashed
+                && TrackGeometry.SnowboardPushPlant(prevPushPhase, pose.PushPhase, pose.Push > 0.2f))
+                planted = 1;
 
             float wantedLean = sliding && grounded
                 ? SkiPhysics.LeanAngle(motor.Body.linearVelocity.magnitude, motor.YawRate, motor.ActiveSettings.maxLean)
@@ -221,7 +238,17 @@ namespace Mountain
             // switch riding, airborne balance/landing, and idle weight shifts/glances.
             pose.Speed = Blend(pose.Speed, sliding ? Mathf.InverseLerp(2f, 22f, speed) : 0f, 6f);
             pose.Turn = Blend(pose.Turn, Mathf.Clamp(motor.YawRate / 95f, -1f, 1f), 10f);
-            pose.Drag = Blend(pose.Drag, motor.Carried && (motor.CarriedBy == LiftKind.TBar || motor.CarriedBy == LiftKind.Platter) ? 1f : 0f, 10f);
+            bool onDragBar = motor.Carried && (motor.CarriedBy == LiftKind.TBar || motor.CarriedBy == LiftKind.Platter);
+            pose.Drag = Blend(pose.Drag, onDragBar ? 1f : 0f, 10f);
+            pose.Platter = motor.Carried && motor.CarriedBy == LiftKind.Platter;
+            pose.DragSide = 0f;
+            float uphillTarget = 0f;
+            if (onDragBar)
+            {
+                var flatFwd = Quaternion.Euler(0f, motor.Heading, 0f) * Vector3.forward;
+                uphillTarget = Mathf.Asin(Mathf.Clamp(-Vector3.Dot(motor.GroundNormal, flatFwd), 0f, 0.5f)) * Mathf.Rad2Deg;
+            }
+            pose.Uphill = Blend(pose.Uphill, uphillTarget, 10f);
             pose.Spin = Blend(pose.Spin, !grounded && !crashed ? Mathf.Clamp(motor.YawRate / 220f, -1f, 1f) : 0f, 10f);
             pose.Flip = Blend(pose.Flip, !grounded && !crashed ? Mathf.Clamp(motor.FlipRate / 260f, -1f, 1f) : 0f, 10f);
 
@@ -250,9 +277,12 @@ namespace Mountain
             }
             pose.Land = Blend(pose.Land, landTarget, 10f);
 
-            // No pole is stabbed into the snow in turns: from the camera behind it read as the
-            // pole diving in and out. The poles ride quietly with the hands.
-            pose.Plant = 0f;
+            bool canPlant = skiing && grounded && !crashed && !motor.Carried && !motor.Grinding
+                            && !motor.Pushing && !motor.Braking && !motor.Herringbone
+                            && pose.Tuck < 0.35f && Mathf.Abs(pose.BrakeTurn) < 0.05f && speed > 3.5f;
+            planter.Step(pose.Edge, canPlant, dt);
+            pose.Plant = planter.Plant;
+            pose.PlantSide = planter.Side;
 
             idleClock = Mathf.Repeat(idleClock + dt, RiderPoser.IdleWrap);
             pose.Idle = idleClock;
@@ -268,15 +298,16 @@ namespace Mountain
             body.localPosition = crashed ? Vector3.zero : pivot - flip * pivot;
             body.localRotation = flip;
 
-            // The drag lift's pole hangs upright behind, however the slope tips the rider:
+            // The drag lift's pole hangs behind a T-bar (or slants up between the legs on a platter):
             // find where it passes the hand.
             if (pose.Drag > 0.001f)
             {
                 var ahead = Quaternion.Euler(0f, motor.Heading, 0f);
-                var onPole = motor.transform.position + ahead * new Vector3(RiderPoser.DragGrip.x, RiderPoser.DragGrip.y,
-                                                                            -RiderPoser.DragPoleBehind);
+                var target = pose.Platter ? RiderPoser.PlatterGrip : RiderPoser.DragGrip;
+                var onPole = motor.transform.position + ahead * target;
                 pose.Grip = body.InverseTransformPoint(onPole);
             }
+            else pose.Grip = Vector3.zero;
 
             var snow = grounded && !crashed ? motor.GroundCollider : null;
             SetActive(atv.transform, motor.Kind == MoveKind.Atv);
@@ -289,12 +320,41 @@ namespace Mountain
             SetActive(head, !ownEyes);
             SetActive(neck, !ownEyes);
             SetActive(backpack, !ownEyes);
-            if (crashed) DrawFall();
-            // A vehicle or horse carries the rider over bumps, so only feet and boards follow the snow.
-            else Apply(RiderPoser.Compute(pose), motor.Kind, pose.Atv || pose.Sledging ? null : snow);
+            if (crashed)
+            {
+                transitionT = 1f;
+                lastKind = motor.Kind;
+                lastChair = pose.Chair;
+                hasMode = true;
+                DrawFall();
+            }
+            else
+            {
+                // Cross-fade smoothly across sport switches, mount/dismount, and chairlift transitions.
+                if (hasMode && hasDrawn && (motor.Kind != lastKind || pose.Chair != lastChair))
+                {
+                    transitionFrom = lastDrawn;
+                    transitionT = 0f;
+                    bool mountChange = motor.Kind is MoveKind.Horse or MoveKind.Sled or MoveKind.Atv or MoveKind.Car or MoveKind.Snowmobile
+                                       || lastKind is MoveKind.Horse or MoveKind.Sled or MoveKind.Atv or MoveKind.Car or MoveKind.Snowmobile;
+                    transitionDuration = mountChange ? 0.28f : 0.22f;
+                }
+                lastKind = motor.Kind;
+                lastChair = pose.Chair;
+                hasMode = true;
+                var computed = RiderPoser.Compute(pose);
+                if (transitionT < 1f)
+                {
+                    transitionT = Mathf.MoveTowards(transitionT, 1f, dt / transitionDuration);
+                    computed = RiderPoser.Between(transitionFrom, computed, Mathf.SmoothStep(0f, 1f, transitionT));
+                }
+                // A vehicle or horse carries the rider over bumps, so only feet and boards follow the snow.
+                Apply(computed, motor.Kind, pose.Atv || pose.Sledging ? null : snow);
+            }
 
-            // Announced after the pose is applied, so the boot is where it landed.
+            // Announced after the pose is applied, so boots and skis are where they landed.
             if (planted != 0) FootPlanted?.Invoke(planted < 0 ? bootL : bootR);
+            if (skiPlanted != 0) SkiPlanted?.Invoke(skiPlanted < 0 ? skiL : skiR);
         }
 
         static float Blend(float current, float target, float rate) =>
@@ -354,12 +414,16 @@ namespace Mountain
         void Recover()
         {
             fallen = false;
+            hasDrawn = false;
+            transitionT = 1f;
             if (horse) { horse.transform.localPosition = Vector3.zero; horse.transform.localRotation = Quaternion.identity; }
             if (sledge) { sledge.transform.localPosition = Vector3.zero; sledge.transform.localRotation = Quaternion.identity; }
             ShowReins(true);
             // Nothing from the tumble may jolt the walk that follows.
             dynamics = default;
             legs = default;
+            planter = default;
+            raisedL = raisedR = 0f;
             lastPhysics = -1f;
             wasGrounded = true;
         }
@@ -538,7 +602,33 @@ namespace Mountain
             SetActive(poleR, poles);
             if (carrying != MoveKind.Walk) Carry(carrying, p);
             if (!poles) return;
-            if (skiing && snow && !p.Free)
+            if (skiing && pose.Drag > 0.5f && !p.Free)
+            {
+                // On a drag lift both ski poles are held together in the free hand, pointing back.
+                bool rightFree = !pose.Platter && pose.DragSide > 0f;
+                var hand = rightFree ? p.HandR : p.HandL;
+                var tipA = rightFree ? p.PoleTipR : p.PoleTipL;
+                float outSide = rightFree ? 1f : -1f;
+                var handB = hand + new Vector3(outSide * 0.032f, -0.01f, 0.012f);
+                var tipB = RiderPoser.KeepPole(handB, tipA + new Vector3(outSide * 0.06f, 0.03f, 0.01f));
+                if (snow)
+                {
+                    if (rightFree)
+                    {
+                        tipA = OnSnow(hand, tipA, snow, ref raisedR);
+                        tipB = OnSnow(handB, tipB, snow, ref raisedL);
+                    }
+                    else
+                    {
+                        tipA = OnSnow(hand, tipA, snow, ref raisedL);
+                        tipB = OnSnow(handB, tipB, snow, ref raisedR);
+                    }
+                }
+                Bone(rightFree ? poleR : poleL, hand, tipA, 0.025f);
+                Bone(rightFree ? poleL : poleR, handB, tipB, 0.025f);
+                return;
+            }
+            if ((skiing || pose.Climb > 0.5f) && snow && !p.Free)
             {
                 p.PoleTipL = OnSnow(p.HandL, p.PoleTipL, snow, ref raisedL);
                 p.PoleTipR = OnSnow(p.HandR, p.PoleTipR, snow, ref raisedR);
@@ -548,15 +638,26 @@ namespace Mountain
         }
 
         /// <summary>
-        /// A pole's tip rests on the snow where it really is: a bump beside the skis lifts it.
-        /// The lift comes quickly and goes slowly, so tips do not jitter over rough snow.
+        /// A pole's tip rests on the snow where it really is: a bump beside the skis lifts it
+        /// immediately so it never pokes into the snow, and eases down smoothly once clear.
         /// </summary>
         Vector3 OnSnow(Vector3 hand, Vector3 tip, Collider snow, ref float raised)
         {
             float floor = SkiShape.GroundHeight(body, tip, snow) + RiderPoser.SnowLine;
             float wanted = Mathf.Max(0f, floor - tip.y);
-            raised = Mathf.Lerp(raised, wanted, 1f - Mathf.Exp(-(wanted > raised ? 25f : 7f) * Time.deltaTime));
-            return raised > 0.002f ? RiderPoser.KeepPole(hand, tip, tip.y + raised) : tip;
+            raised = wanted >= raised
+                ? wanted
+                : Mathf.Lerp(raised, wanted, 1f - Mathf.Exp(-8f * Time.deltaTime));
+            if (raised <= 0.002f) return tip;
+            var lifted = RiderPoser.KeepPole(hand, tip, tip.y + raised);
+            // Swinging the tip out moves it to a new spot on the slope; re-check once against uphill snow.
+            float floor2 = SkiShape.GroundHeight(body, lifted, snow) + RiderPoser.SnowLine;
+            if (lifted.y < floor2)
+            {
+                raised = Mathf.Max(raised, floor2 - tip.y);
+                lifted = RiderPoser.KeepPole(hand, lifted, floor2);
+            }
+            return lifted;
         }
         float raisedL, raisedR;
 

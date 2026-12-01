@@ -83,10 +83,15 @@ namespace Mountain
 
         /// <summary>On a rope tow you ski beside the rope, not under it: this far to its outer side, m.</summary>
         public const float RopeBeside = 0.38f;
+        /// <summary>Height above the snow where a drag lift's bar or platter meets the rider's hips, m.</summary>
+        public const float DragBarHeight = 0.86f;
 
         /// <summary>From a point of the rope to where the passenger goes, given the way of travel.</summary>
         public static Vector3 BesideRope(LiftKind kind, Vector3 heading) =>
             kind == LiftKind.RopeTow ? Vector3.Cross(Vector3.up, heading).normalized * RopeBeside : Vector3.zero;
+
+        /// <summary>How far behind a drag lift's cable grip the rider's feet slide (platter poles angle back), m.</summary>
+        public static float DragTrail(LiftKind kind) => kind == LiftKind.Platter ? 0.78f : 0f;
 
         public static float CableHeight(LiftKind kind) => kind == LiftKind.RopeTow ? 1.15f : TBarCableHeight;
 

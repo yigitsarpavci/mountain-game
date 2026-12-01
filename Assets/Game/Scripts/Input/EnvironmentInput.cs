@@ -5,7 +5,7 @@ namespace Mountain
     /// <summary>Keys that change the time of day and the weather.</summary>
     public static class EnvironmentInput
     {
-        public static bool NextTimePressed() => !MapView.IsOpen && !InteractionSystem.MenuOpen && Keyboard.current != null && Keyboard.current.tKey.wasPressedThisFrame;
-        public static bool NextWeatherPressed() => !MapView.IsOpen && !InteractionSystem.MenuOpen && Keyboard.current != null && Keyboard.current.gKey.wasPressedThisFrame;
+        public static bool NextTimePressed() => !MapView.IsOpen && !InteractionSystem.MenuOpen && !PrototypeHud.HelpOpen && Keyboard.current != null && Keyboard.current.tKey.wasPressedThisFrame;
+        public static bool NextWeatherPressed() => !MapView.IsOpen && !InteractionSystem.MenuOpen && !PrototypeHud.HelpOpen && Keyboard.current != null && Keyboard.current.gKey.wasPressedThisFrame;
     }
 }

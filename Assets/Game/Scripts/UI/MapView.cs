@@ -36,6 +36,10 @@ namespace Mountain
         CachedText<int> scaleBarText;
         CachedText<int> zoomPercentText;
 
+        // Cached measured label widths for the active catalog (computed once when styles are ready).
+        float[] landmarkTextWidths, liftTextWidths, pisteTextWidths;
+        MapCatalog measuredFor;
+
         // Cached GUI styles (created once).
         GUIStyle pillStyle, liftPillStyle, buttonStyle, smallButtonStyle;
         GUIStyle cardTitleStyle, cardSubStyle, cardLabelStyle, cardValueStyle, cardActionStyle;
@@ -62,7 +66,7 @@ namespace Mountain
 
         static readonly string[] LegendPisteNames =
         {
-            "Mavi — Kolay", "Kırmızı — Orta", "Siyah — Zor", "Turuncu — Park", "Bağlantı Yolu"
+            "Mavi - Kolay", "Kırmızı - Orta", "Siyah - Zor", "Turuncu - Park", "Bağlantı Yolu"
         };
         static readonly Grade[] LegendPisteGrades =
         {
@@ -91,9 +95,22 @@ namespace Mountain
             if (mapTexture) Destroy(mapTexture);
         }
 
+        /// <summary>
+        /// Decides whether Gamepad Start should toggle the map: always closes the map if open,
+        /// but never opens the map when another menu or help overlay is open or just closed by Start.
+        /// </summary>
+        public static bool ShouldStartToggleMap(bool mapOpen, bool menuOpen, bool helpOpen, bool closedOtherThisFrame) =>
+            mapOpen || (!menuOpen && !helpOpen && !closedOtherThisFrame);
+
         void Update()
         {
-            if (Gamepad.current != null && Gamepad.current.startButton.wasPressedThisFrame) Show(!IsOpen);
+            if (Gamepad.current != null && Gamepad.current.startButton.wasPressedThisFrame)
+            {
+                bool closedOther = InteractionSystem.ClosedByStartFrame == Time.frameCount
+                                || PrototypeHud.ClosedByStartFrame == Time.frameCount;
+                if (ShouldStartToggleMap(IsOpen, InteractionSystem.MenuOpen, PrototypeHud.HelpOpen, closedOther))
+                    Show(!IsOpen);
+            }
             var keys = Keyboard.current;
             if (keys == null) return;
             if (keys.mKey.wasPressedThisFrame) Show(!IsOpen);
@@ -103,6 +120,7 @@ namespace Mountain
         public void Show(bool open)
         {
             IsOpen = open;
+            if (open) PrototypeHud.CloseHelp();
             pointerDown = false;
             dragged = false;
             hovered = default;
@@ -243,6 +261,21 @@ namespace Mountain
             return style.CalcSize(measureContent).x;
         }
 
+        void EnsureMeasuredWidths()
+        {
+            if (measuredFor == catalog && landmarkTextWidths != null) return;
+            measuredFor = catalog;
+            landmarkTextWidths = new float[catalog.Landmarks.Length];
+            for (int i = 0; i < catalog.Landmarks.Length; i++)
+                landmarkTextWidths[i] = MeasureStyle(pillStyle, catalog.Landmarks[i].ShortLabel);
+            liftTextWidths = new float[catalog.Lifts.Length];
+            for (int l = 0; l < catalog.Lifts.Length; l++)
+                liftTextWidths[l] = MeasureStyle(liftPillStyle, catalog.Lifts[l].Name);
+            pisteTextWidths = new float[catalog.Pistes.Length];
+            for (int p = 0; p < catalog.Pistes.Length; p++)
+                pisteTextWidths[p] = MeasureStyle(pillStyle, catalog.Pistes[p].BadgeText);
+        }
+
         void OnGUI()
         {
             if (!IsOpen) return;
@@ -311,7 +344,7 @@ namespace Mountain
 
             // 6. Bottom hint footer.
             ui.Flat(new Rect(sheet.x + pad, footerRect.y, sheet.width - pad * 2f, 1f), DividerCol);
-            GUI.Label(footerRect, "Tıkla: ışınlan   •   Fare tekerleği: yakınlaştır   •   Sürükle: kaydır   •   M / Esc: kapat", footerStyle);
+            GUI.Label(footerRect, "Tıkla: ışınlan   |   Fare tekerleği: yakınlaştır   |   Sürükle: kaydır   |   M / Esc: kapat", footerStyle);
 
             // 7. Floating hover card (drawn last so it stays cleanly above everything).
             if (type == EventType.Repaint && !dragged && hovered.Valid)
@@ -385,7 +418,7 @@ namespace Mountain
 
             // Close button (top-right).
             var closeRect = new Rect(header.xMax - 126f, header.y + 11f, 112f, 38f);
-            if (DrawActionButton(closeRect, "✕ Kapat", mouse, CloseHoverBg))
+            if (DrawActionButton(closeRect, "X Kapat", mouse, CloseHoverBg))
             {
                 Show(false);
                 return true;
@@ -424,9 +457,11 @@ namespace Mountain
             GUI.EndGroup();
 
             // Draw overlays in clean unclipped design space (clipOffset == 0 so RotateMatrix is exact).
+            EnsureMeasuredWidths();
+            catalog.EnsureLayout(localView, aspect, viewport, hovered, landmarkTextWidths, liftTextWidths, pisteTextWidths);
             var baseMatrix = GUI.matrix;
             DrawLiftsOverlay(mapRect, localView, aspect, baseMatrix);
-            DrawPisteLabelsOverlay(mapRect, localView, aspect, baseMatrix);
+            DrawPisteLabelsOverlay(mapRect, baseMatrix);
             DrawLandmarksOverlay(mapRect, localView, aspect);
             DrawPlayerMarker(mapRect, localView, aspect, baseMatrix);
             DrawCompass(mapRect);
@@ -438,7 +473,7 @@ namespace Mountain
         void DrawLiftsOverlay(Rect mapRect, Rect localView, float aspect, Matrix4x4 baseMatrix)
         {
             var lifts = catalog.Lifts;
-            bool showDragNames = viewport.Zoom >= 1.45f;
+            var labels = catalog.LiftLabels;
 
             for (int l = 0; l < lifts.Length; l++)
             {
@@ -469,21 +504,16 @@ namespace Mountain
                     }
                 }
 
-                // Lift name along the cable line.
-                bool showName = isHovered || lift.Kind == LiftKind.Gondola
-                    || (lift.Kind == LiftKind.Chair && (viewport.Zoom >= 1.15f || lift.LengthMetres > 380f))
-                    || showDragNames;
-                if (!showName) continue;
+                // Lift name placed by the overlap-free layout solver.
+                var placed = labels[l];
+                if (!placed.Visible) continue;
 
-                var midLocal = viewport.UvToLocal(lift.MidUv, localView, aspect);
-                float textW = MeasureStyle(liftPillStyle, lift.Name);
+                float textW = liftTextWidths[l];
                 float iconS = 13f;
-                float pillW = textW + iconS + 14f;
-                float pillH = 19f;
-                if (!IsInside(midLocal, localView, pillW * 0.45f, 18f)) continue;
-
-                var mid = mapRect.position + midLocal;
-                GUI.matrix = MapViewport.RotateMatrix(baseMatrix, mid, lift.AngleDeg);
+                float pillW = placed.Width;
+                float pillH = placed.Height;
+                var mid = mapRect.position + placed.Center;
+                GUI.matrix = MapViewport.RotateMatrix(baseMatrix, mid, placed.AngleDeg);
                 var pill = new Rect(mid.x - pillW * 0.5f, mid.y - pillH * 0.5f, pillW, pillH);
                 ui.Panel(new Rect(pill.x - 1f, pill.y - 1f, pill.width + 2f, pill.height + 2f),
                          isHovered ? UiKit.Accent : new Color(0.08f, 0.12f, 0.18f, 0.45f));
@@ -495,27 +525,25 @@ namespace Mountain
             }
         }
 
-        void DrawPisteLabelsOverlay(Rect mapRect, Rect localView, float aspect, Matrix4x4 baseMatrix)
+        void DrawPisteLabelsOverlay(Rect mapRect, Matrix4x4 baseMatrix)
         {
             var pistes = catalog.Pistes;
-            bool showRoads = viewport.Zoom >= 1.55f;
+            var labels = catalog.PisteLabels;
 
             for (int p = 0; p < pistes.Length; p++)
             {
+                var placed = labels[p];
+                if (!placed.Visible) continue;
+
                 var piste = pistes[p];
                 bool isHovered = hovered.Kind == MapHoverKind.Piste && hovered.Index == p;
-                if (piste.Grade == Grade.Road && !showRoads && !isHovered) continue;
-
-                var localPos = viewport.UvToLocal(piste.LabelUv, localView, aspect);
-                string text = piste.BadgeText;
-                float textW = MeasureStyle(pillStyle, text);
+                float textW = pisteTextWidths[p];
                 float dotS = 10f;
-                float pillW = textW + dotS + 16f;
-                float pillH = 21f;
-                if (!IsInside(localPos, localView, pillW * 0.45f, 18f)) continue;
+                float pillW = placed.Width;
+                float pillH = placed.Height;
 
-                var pos = mapRect.position + localPos;
-                GUI.matrix = MapViewport.RotateMatrix(baseMatrix, pos, piste.LabelAngleDeg);
+                var pos = mapRect.position + placed.Center;
+                GUI.matrix = MapViewport.RotateMatrix(baseMatrix, pos, placed.AngleDeg);
                 var pill = new Rect(pos.x - pillW * 0.5f, pos.y - pillH * 0.5f, pillW, pillH);
                 var gradeCol = MapData.RunColour(piste.Grade);
                 ui.Panel(new Rect(pill.x - 1f, pill.y - 1f, pill.width + 2f, pill.height + 2f),
@@ -526,7 +554,7 @@ namespace Mountain
                 DrawTinted(new Rect(dotRect.x - 1f, dotRect.y - 1f, dotS + 2f, dotS + 2f), MapIcons.Circle, Color.white);
                 DrawTinted(dotRect, MapIcons.Circle, gradeCol);
 
-                GUI.Label(new Rect(pill.x + dotS + 10f, pill.y, textW + 4f, pillH), text, pillStyle);
+                GUI.Label(new Rect(pill.x + dotS + 10f, pill.y, textW + 4f, pillH), piste.BadgeText, pillStyle);
                 GUI.matrix = baseMatrix;
             }
         }
@@ -534,7 +562,7 @@ namespace Mountain
         void DrawLandmarksOverlay(Rect mapRect, Rect localView, float aspect)
         {
             var landmarks = catalog.Landmarks;
-            bool showSubLabels = viewport.Zoom >= 1.65f;
+            var labels = catalog.LandmarkLabels;
 
             for (int i = 0; i < landmarks.Length; i++)
             {
@@ -550,15 +578,14 @@ namespace Mountain
                 var rim = isHovered ? UiKit.Accent : Color.white;
                 DrawCircleIcon(pos, size, accent, rim, MapIcons.ForLandmark(lm.Kind), Color.white);
 
-                bool showLabel = major || isHovered || showSubLabels;
-                if (!showLabel) continue;
+                var placed = labels[i];
+                if (!placed.Visible) continue;
 
-                float textW = MeasureStyle(pillStyle, lm.ShortLabel);
-                float pillW = textW + 14f;
-                float pillH = 20f;
-                float px = Mathf.Clamp(pos.x - pillW * 0.5f, mapRect.x + 4f, mapRect.xMax - pillW - 4f);
-                float py = Mathf.Clamp(pos.y + size * 0.5f + 3f, mapRect.y + 4f, mapRect.yMax - pillH - 4f);
-                var pill = new Rect(px, py, pillW, pillH);
+                float textW = landmarkTextWidths[i];
+                float pillW = placed.Width;
+                float pillH = placed.Height;
+                var center = mapRect.position + placed.Center;
+                var pill = new Rect(center.x - pillW * 0.5f, center.y - pillH * 0.5f, pillW, pillH);
                 ui.Panel(new Rect(pill.x - 1f, pill.y - 1f, pill.width + 2f, pill.height + 2f),
                          isHovered ? UiKit.Accent : new Color(1f, 1f, 1f, 0.35f));
                 ui.Panel(pill, isHovered ? PillHoverBg : PillBg);

@@ -79,5 +79,74 @@ namespace Mountain
             float tilt = (-wall * 0.92f + lip * 0.42f) * Mathf.Clamp(depth, 0f, 2f);
             return (groundNormal.normalized + outwardAxis.normalized * tilt).normalized;
         }
+
+        /// <summary>
+        /// Herringbone uphill ski stamp dimensions and forward shift along the ski (m).
+        /// Short enough that left/right splayed marks stay on their own sides of the centre line
+        /// and form a clean fishbone rather than an overlapping X lattice.
+        /// </summary>
+        public const float HerringboneWidth = 0.52f;
+        public const float HerringboneLength = 2.15f;
+        public const float HerringboneForwardOffset = 0.08f;
+
+        /// <summary>Width multiplier for steered front vehicle wheel ruts relative to rear tyres.</summary>
+        public const float FrontWheelWidthScale = 0.88f;
+
+        /// <summary>Snowmobile wide centre belt and twin front ski groove half-widths (m).</summary>
+        public const float SnowmobileBeltHalfWidth = 0.25f;
+        public const float SnowmobileSkiHalfWidth = 0.075f;
+
+        /// <summary>Sled braking heel trench half-width (m) and small round pole-tip punch scales.</summary>
+        public const float SledHeelHalfWidth = 0.075f;
+        public const float PoleMarkWidth = 0.55f;
+        public const float PoleMarkLength = 0.30f;
+
+        /// <summary>
+        /// World-space centre for a herringbone ski stamp, shifted slightly along the ski
+        /// projected onto the snow so the splayed mark stays on its own side of the centre line.
+        /// </summary>
+        public static Vector3 HerringboneStampPoint(Vector3 contact, Vector3 skiForward, Vector3 groundNormal)
+        {
+            var along = Vector3.ProjectOnPlane(skiForward, groundNormal);
+            if (along.sqrMagnitude < 1e-6f) return contact;
+            return contact + along.normalized * HerringboneForwardOffset;
+        }
+
+        /// <summary>
+        /// Detects when an alternating herringbone ski step plants on the snow (-1 left, +1 right, 0 none).
+        /// Matches RiderPoser: sin(2*pi*phase) > 0 lifts the left ski, &lt; 0 lifts the right ski.
+        /// </summary>
+        public static int HerringbonePlant(float prevPhase, float nextPhase, bool active)
+        {
+            if (!active) return 0;
+            const float tau = Mathf.PI * 2f;
+            float before = Mathf.Sin(prevPhase * tau);
+            float after = Mathf.Sin(nextPhase * tau);
+            if (before > 0f && after <= 0f) return -1;
+            if (before < 0f && after >= 0f) return 1;
+            return 0;
+        }
+
+        /// <summary>
+        /// Detects when the snowboarder's unstrapped back boot touches down on the snow to kick.
+        /// Matches RiderPoser.Boarding: sin(2*pi*phase) &gt; 0 is the planted kick phase.
+        /// </summary>
+        public static bool SnowboardPushPlant(float prevPhase, float nextPhase, bool active)
+        {
+            if (!active) return false;
+            const float tau = Mathf.PI * 2f;
+            return Mathf.Sin(prevPhase * tau) <= 0f && Mathf.Sin(nextPhase * tau) > 0f;
+        }
+
+        /// <summary>
+        /// Step index and foot side (-1 left, +1 right) for a walk cycle in turns (0..1 = 2*pi rad).
+        /// Left plants at 0.25 (cos crosses 0 going down), right plants at 0.75 (cos crosses 0 going up).
+        /// </summary>
+        public static int WalkStepIndex(float walkedCycles, out int footSide)
+        {
+            int index = Mathf.FloorToInt((walkedCycles + 0.25f) * 2f);
+            footSide = (index & 1) != 0 ? -1 : 1;
+            return index;
+        }
     }
 }

@@ -54,6 +54,7 @@ namespace Mountain
             Palette = Mathf.Clamp(palette, 0, Palettes.Length - 1);
             PlayerPrefs.SetInt(OwnedKey, PlayerPrefs.GetInt(OwnedKey, 0) | (1 << Palette));
             PlayerPrefs.SetInt(PaletteKey, Palette);
+            PlayerPrefs.Save();
             Wear(Current);
         }
 
@@ -79,7 +80,7 @@ namespace Mountain
 
         void Update()
         {
-            if (MapView.IsOpen || InteractionSystem.MenuOpen) return;
+            if (MapView.IsOpen || InteractionSystem.MenuOpen || PrototypeHud.HelpOpen) return;
             if (Keyboard.current == null || !Keyboard.current.kKey.wasPressedThisFrame) return;
             Choose(Current + 1);
         }
@@ -89,6 +90,7 @@ namespace Mountain
         {
             Wear(index);
             PlayerPrefs.SetInt(Key, Current);
+            PlayerPrefs.Save();
         }
 
         public void Wear(int index)

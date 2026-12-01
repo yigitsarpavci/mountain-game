@@ -281,5 +281,60 @@ namespace Mountain.Tests
             Assert.Greater(redPisteLike, 5, "red pistes should be visibly painted");
             Assert.Greater(bluePisteLike, 5, "blue pistes should be visibly painted");
         }
+
+        [Test]
+        public void OverviewIconsAndLabelsDoNotOverlap()
+        {
+            var catalog = MapCatalog.Build();
+            var view = new Rect(0f, 0f, 1280f, 840f);
+            float aspect = MapData.Aspect;
+            var vp = MapViewport.CreateDefault();
+            catalog.EnsureLayout(view, aspect, vp);
+
+            var boxes = new System.Collections.Generic.List<(string name, MapObb obb)>();
+
+            for (int i = 0; i < catalog.Landmarks.Length; i++)
+            {
+                var lm = catalog.Landmarks[i];
+                var pos = catalog.LandmarkLocalPosition(i, view, aspect, vp);
+                bool major = lm.Kind is MapLandmarkKind.Summit or MapLandmarkKind.Village or MapLandmarkKind.HeliDrop;
+                float size = major ? 26f : 22f;
+                boxes.Add(($"LandmarkIcon:{lm.Name}", new MapObb(pos, size, size, 0f)));
+            }
+
+            for (int l = 0; l < catalog.Lifts.Length; l++)
+            {
+                var bot = vp.UvToLocal(catalog.Lifts[l].BottomUv, view, aspect);
+                boxes.Add(($"LiftIcon:{catalog.Lifts[l].Name}", new MapObb(bot, 19f, 19f, 0f)));
+            }
+
+            for (int i = 0; i < catalog.LandmarkLabels.Length; i++)
+            {
+                var p = catalog.LandmarkLabels[i];
+                if (p.Visible)
+                    boxes.Add(($"LandmarkLabel:{catalog.Landmarks[i].ShortLabel}", new MapObb(p.Center, p.Width, p.Height, p.AngleDeg)));
+            }
+
+            for (int l = 0; l < catalog.LiftLabels.Length; l++)
+            {
+                var p = catalog.LiftLabels[l];
+                if (p.Visible)
+                    boxes.Add(($"LiftLabel:{catalog.Lifts[l].Name}", new MapObb(p.Center, p.Width, p.Height, p.AngleDeg)));
+            }
+
+            for (int i = 0; i < catalog.PisteLabels.Length; i++)
+            {
+                var p = catalog.PisteLabels[i];
+                if (p.Visible)
+                    boxes.Add(($"PisteLabel:{catalog.Pistes[i].Name}", new MapObb(p.Center, p.Width, p.Height, p.AngleDeg)));
+            }
+
+            for (int a = 0; a < boxes.Count; a++)
+            for (int b = a + 1; b < boxes.Count; b++)
+            {
+                Assert.IsFalse(MapObb.Overlaps(boxes[a].obb, boxes[b].obb),
+                               $"{id} map elements overlap: {boxes[a].name} and {boxes[b].name}");
+            }
+        }
     }
 }

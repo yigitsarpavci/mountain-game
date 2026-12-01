@@ -23,10 +23,17 @@ namespace Mountain
 
         public InteractionSystem village;
 
+        public static bool HelpOpen { get; private set; }
+        /// <summary>Frame in which Gamepad Start closed the help card, so Start does not also open the map.</summary>
+        public static int ClosedByStartFrame { get; private set; } = -1;
+
+        static PrototypeHud active;
+
         readonly UiKit ui = new();
         bool help;
         float speedShown;
         CachedText<(int altitude, string map, string mode)> detailText;
+        CachedText<string> placeName;
         CachedText<int> sky, score, coins, speed, trickPoints;
         string shownPrompt;
         List<Choice> choices;
@@ -35,8 +42,34 @@ namespace Mountain
         float airFor;
         bool inVillage;
 
+        void SetHelp(bool open)
+        {
+            help = open;
+            HelpOpen = open;
+        }
+
+        /// <summary>Closes the help overlay if it is open, so another full-screen view (e.g. map) does not leave it behind.</summary>
+        public static void CloseHelp()
+        {
+            if (active) active.SetHelp(false);
+            else HelpOpen = false;
+        }
+
+        /// <summary>Help closes automatically if the map or a village menu opens over it.</summary>
+        public static bool ShouldCloseHelp(bool helpOpen, bool mapOpen, bool menuOpen) =>
+            helpOpen && (mapOpen || menuOpen);
+
         // Nothing here uses automatic layout, which would cost an extra pass and garbage every frame.
         void Awake() => useGUILayout = false;
+
+        void OnEnable() => active = this;
+
+        void OnDisable()
+        {
+            if (active == this) active = null;
+            SetHelp(false);
+            ClosedByStartFrame = -1;
+        }
 
         void Update()
         {
@@ -45,15 +78,27 @@ namespace Mountain
                 speedShown = Mathf.Lerp(speedShown, rider.SpeedKmh, 1f - Mathf.Exp(-12f * Time.deltaTime));
                 ReadHintState();
             }
+            if (ShouldCloseHelp(help, MapView.IsOpen, InteractionSystem.MenuOpen))
+            {
+                SetHelp(false);
+                return;
+            }
+            var pad = Gamepad.current;
+            if (help && pad != null && pad.startButton.wasPressedThisFrame)
+            {
+                ClosedByStartFrame = Time.frameCount;
+                SetHelp(false);
+                return;
+            }
             var keys = Keyboard.current;
             if (keys == null) return;
             if (help)
             {
-                if (keys.hKey.wasPressedThisFrame || keys.escapeKey.wasPressedThisFrame) help = false;
+                if (keys.hKey.wasPressedThisFrame || keys.escapeKey.wasPressedThisFrame) SetHelp(false);
             }
             else if (!MapView.IsOpen && !InteractionSystem.MenuOpen && keys.hKey.wasPressedThisFrame)
             {
-                help = true;
+                SetHelp(true);
             }
         }
 
@@ -127,9 +172,18 @@ namespace Mountain
             inVillage = village;
             bool start = map.Id == MapId.Zirve && new Vector2(position.x, position.z).magnitude < 40f;
             bool onRun = !village && !start && piste >= 0 && onPiste > 0.5f;
-            string place = village ? "Çarşı" : start ? "Zirve" : onRun ? MountainShape.Pistes[piste].Name : "Pist dışı";
+            string place;
+            if (village) place = "Çarşı";
+            else if (start) place = "Zirve";
+            else if (onRun)
+            {
+                string raw = MountainShape.Pistes[piste].Name;
+                if (placeName.Stale(raw)) placeName.Text = raw.Replace('–', '-');
+                place = placeName.Text;
+            }
+            else place = "Pist dışı";
             var shown = (Mathf.RoundToInt(map.Altitude(position.y)), map.Name, rider.ModeName);
-            if (detailText.Stale(shown)) detailText.Text = $"{shown.Item1} m  •  {shown.Item2}  •  {shown.Item3}";
+            if (detailText.Stale(shown)) detailText.Text = $"{shown.Item1} m  |  {shown.Item2}  |  {shown.Item3}";
             string detail = detailText.Text;
 
             float width = Mathf.Max(360f, Mathf.Max(ui.Measure(place, 30, true), ui.Measure(detail, 20)) + 72f);
@@ -150,7 +204,7 @@ namespace Mountain
             if (environment)
             {
                 if (sky.Stale((int)environment.time * 100 + (int)environment.weather))
-                    sky.Text = $"{SkyState.Name(environment.time)}  •  {SkyState.Name(environment.weather)}";
+                    sky.Text = $"{SkyState.Name(environment.time)}  |  {SkyState.Name(environment.weather)}";
                 ui.Label(new Rect(x + 20, 30, 280, 36), sky.Text, 22, Color.white);
             }
             ui.Flat(new Rect(x + 20, 72, 280, 1.5f), new Color(1f, 1f, 1f, 0.16f));
@@ -366,7 +420,7 @@ namespace Mountain
             var closeRect = new Rect(card.center.x - 150f, card.yMax - 60f, 300f, 44f);
             ui.Panel(closeRect, closeRect.Contains(Event.current.mousePosition) ? UiKit.Accent : UiKit.Card);
             ui.Label(closeRect, "Kapat  (H / Esc)", 21, Color.white, TextAnchor.MiddleCenter, true);
-            if (GUI.Button(closeRect, GUIContent.none, GUIStyle.none)) help = false;
+            if (GUI.Button(closeRect, GUIContent.none, GUIStyle.none)) SetHelp(false);
             GUI.matrix = previous;
         }
 

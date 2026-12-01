@@ -33,22 +33,13 @@ namespace Mountain.EditorTools
             }
         }
 
-        /// <summary>The snow park needs finer snow than the rest: the halfpipe's walls are only a few metres.</summary>
+        /// <summary>The halfpipe and kickers need finer snow (1 m cells) than the 4 m mountain grid.</summary>
         static bool IsFine(int cx, int cz)
         {
             if (cx < 0 || cz < 0 || cx >= ChunksX || cz >= ChunksZ) return false;
             var map = MountainShape.Map;
             var chunk = new Rect(map.MinX + cx * ChunkSizeX, map.MinZ + cz * ChunkSizeZ, ChunkSizeX, ChunkSizeZ);
-            int park = map.ParkPiste;
-            if (park < 0) return false;
-            for (float r = MountainShape.PipeStart; r <= MountainShape.PipeEnd; r += 6f)
-            {
-                var at = MountainShape.Pistes[park].PointAt(r);
-                var d = MountainShape.Pistes[park].DirectionAt(r);
-                var across = new Vector2(d.y, -d.x) * MountainShape.PipeOuter;
-                if (chunk.Contains(at) || chunk.Contains(at + across) || chunk.Contains(at - across)) return true;
-            }
-            return false;
+            return MountainShape.NeedsFineSnow(chunk);
         }
 
         /// <summary>Grid squares along a chunk: fine in the park, coarse beyond the boundary.</summary>

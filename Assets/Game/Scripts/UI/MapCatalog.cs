@@ -73,6 +73,61 @@ namespace Mountain
         public float OverviewSpreadPx;
     }
 
+    /// <summary>2D oriented bounding box in viewport-local GUI coordinates for overlap-free label placement.</summary>
+    public readonly struct MapObb
+    {
+        public readonly Vector2 Center;
+        public readonly float HalfW, HalfH;
+        public readonly float Cos, Sin;
+
+        public MapObb(Vector2 center, float width, float height, float angleDeg)
+        {
+            Center = center;
+            HalfW = width * 0.5f;
+            HalfH = height * 0.5f;
+            float rad = angleDeg * Mathf.Deg2Rad;
+            Cos = Mathf.Cos(rad);
+            Sin = Mathf.Sin(rad);
+        }
+
+        public Vector2 HalfExtentsAabb => new(
+            Mathf.Abs(Cos) * HalfW + Mathf.Abs(Sin) * HalfH,
+            Mathf.Abs(Sin) * HalfW + Mathf.Abs(Cos) * HalfH);
+
+        public static bool Overlaps(in MapObb a, in MapObb b)
+        {
+            var d = b.Center - a.Center;
+            var ea = a.HalfExtentsAabb;
+            var eb = b.HalfExtentsAabb;
+            if (Mathf.Abs(d.x) >= ea.x + eb.x || Mathf.Abs(d.y) >= ea.y + eb.y) return false;
+            if (Separated(d, a.Cos, a.Sin, a, b)) return false;
+            if (Separated(d, -a.Sin, a.Cos, a, b)) return false;
+            if (Separated(d, b.Cos, b.Sin, a, b)) return false;
+            if (Separated(d, -b.Sin, b.Cos, a, b)) return false;
+            return true;
+        }
+
+        static bool Separated(Vector2 d, float ax, float ay, in MapObb a, in MapObb b)
+        {
+            float dist = Mathf.Abs(d.x * ax + d.y * ay);
+            float ra = a.HalfW * Mathf.Abs(a.Cos * ax + a.Sin * ay)
+                     + a.HalfH * Mathf.Abs(-a.Sin * ax + a.Cos * ay);
+            float rb = b.HalfW * Mathf.Abs(b.Cos * ax + b.Sin * ay)
+                     + b.HalfH * Mathf.Abs(-b.Sin * ax + b.Cos * ay);
+            return dist >= ra + rb;
+        }
+    }
+
+    /// <summary>Resolved viewport-local placement for a map label pill.</summary>
+    public struct MapLabelPlacement
+    {
+        public bool Visible;
+        public Vector2 Center;
+        public float Width;
+        public float Height;
+        public float AngleDeg;
+    }
+
     /// <summary>Value-type hover result so hover queries allocate zero garbage per frame.</summary>
     public readonly struct MapHover
     {
@@ -159,13 +214,26 @@ namespace Mountain
         /// <summary>World-space tower positions per lift, reused by MapData so LiftLayout.Cable runs once.</summary>
         public Vector2[][] LiftTowerWorldPoints { get; private set; }
 
+        /// <summary>Cached non-overlapping screen-local label placements for the current viewport.</summary>
+        public MapLabelPlacement[] LandmarkLabels { get; private set; }
+        public MapLabelPlacement[] LiftLabels { get; private set; }
+        public MapLabelPlacement[] PisteLabels { get; private set; }
+
+        int[] pisteOrder;
+        readonly List<MapObb> occupied = new(96);
+        bool layoutValid;
+        float layoutZoom, layoutViewW, layoutViewH;
+        Vector2 layoutCenter;
+        MapHoverKind layoutHoverKind;
+        int layoutHoverIndex;
+
         public static string GradeDisplayName(Grade grade) => grade switch
         {
-            Grade.Blue => "Mavi Pist • Kolay",
-            Grade.Red => "Kırmızı Pist • Orta",
-            Grade.Black => "Siyah Pist • Zor",
-            Grade.Park => "Snow Park • Atlayış ve Raylar",
-            _ => "Bağlantı Yolu • Kolay"
+            Grade.Blue => "Mavi Pist | Kolay",
+            Grade.Red => "Kırmızı Pist | Orta",
+            Grade.Black => "Siyah Pist | Zor",
+            Grade.Park => "Snow Park | Atlayış ve Raylar",
+            _ => "Bağlantı Yolu | Kolay"
         };
 
         public static string GradeShortName(Grade grade) => grade switch
@@ -207,8 +275,8 @@ namespace Mountain
             {
                 Id = map.Id,
                 MapName = map.Name,
-                HeaderTitle = $"{map.Name.ToUpper(Turkish)}  •  PİST HARİTASI",
-                SwitchButtonText = map.Id == MapId.Zirve ? "Bansko Haritasına Geç ►" : "Zirve Dağı'na Geç ►",
+                HeaderTitle = $"{map.Name.ToUpper(Turkish)}  |  PİST HARİTASI",
+                SwitchButtonText = map.Id == MapId.Zirve ? "Bansko Haritasına Geç >" : "Zirve Dağı'na Geç >",
                 SwitchSceneName = map.Id == MapId.Zirve ? "Bansko" : "Zirve"
             };
 
@@ -237,8 +305,8 @@ namespace Mountain
                     Kind = MapLandmarkKind.Summit,
                     StationIndex = 0,
                     Name = map.SpawnName,
-                    ShortLabel = $"1 {map.SpawnName}",
-                    Subtitle = "Başlangıç • Zirve İstasyonu",
+                    ShortLabel = map.SpawnName,
+                    Subtitle = "Başlangıç | Zirve İstasyonu",
                     Altitude = spawnAlt,
                     Metric1Label = "Rakım",
                     Metric1Value = FormatMetres(spawnAlt),
@@ -256,22 +324,25 @@ namespace Mountain
             float villageAlt = map.Altitude(MountainShape.VillageHeight);
             RecordAlt(villageAlt);
             var villageUv = MapData.ToMap(new Vector3(map.Village.x, MountainShape.VillageHeight, map.Village.y));
-            string villageLabel = spawnIsVillage ? $"1 {map.SpawnName}" : "Çarşı";
+            string villageLabel = spawnIsVillage ? map.SpawnName : "Çarşı";
             landmarks.Add(new MapLandmarkInfo
             {
                 Kind = MapLandmarkKind.Village,
                 StationIndex = spawnIsVillage ? 0 : villageStation,
                 Name = spawnIsVillage ? map.SpawnName : "Çarşı",
                 ShortLabel = villageLabel,
-                Subtitle = "Köy Merkezi • Dükkânlar ve Bar",
+                Subtitle = "Köy Merkezi | Dükkânlar ve Bar",
                 Altitude = villageAlt,
                 Metric1Label = "Rakım",
                 Metric1Value = FormatMetres(villageAlt),
                 Metric2Label = "Hizmet",
-                Metric2Value = "Mağaza • Bar • Büfe",
+                Metric2Value = "Mağaza | Bar | Büfe",
                 AltitudeText = $"Rakım: {FormatMetres(villageAlt)}",
                 ActionHint = "Işınlanmak için tıkla",
-                Uv = villageUv
+                Uv = villageUv,
+                // On Bansko the gondola bottom sits just south of the village; nudge the village icon slightly north in overview.
+                OverviewSpreadDir = spawnIsVillage ? new Vector2(0f, -1f) : Vector2.zero,
+                OverviewSpreadPx = spawnIsVillage ? 8f : 0f
             });
             placedLabelUvs.Add(villageUv);
 
@@ -287,7 +358,7 @@ namespace Mountain
                 StationIndex = villageStation,
                 Name = "Şanslı Ayı Kumarhanesi",
                 ShortLabel = "Kumarhane",
-                Subtitle = "Slot • Rulet • Blackjack • Poker",
+                Subtitle = "Slot | Rulet | Blackjack | Poker",
                 Altitude = villageAlt,
                 Metric1Label = "Rakım",
                 Metric1Value = FormatMetres(villageAlt),
@@ -296,8 +367,8 @@ namespace Mountain
                 AltitudeText = $"Rakım: {FormatMetres(villageAlt)}",
                 ActionHint = "Çarşıya ışınlanmak için tıkla",
                 Uv = casinoUv,
-                OverviewSpreadDir = new Vector2(casinoSpread.x, -casinoSpread.y),
-                OverviewSpreadPx = 28f
+                OverviewSpreadDir = spawnIsVillage ? new Vector2(0.92f, 0.39f) : new Vector2(casinoSpread.x, -casinoSpread.y),
+                OverviewSpreadPx = spawnIsVillage ? 32f : 28f
             });
 
             // Cafe (Kar Kafe)
@@ -312,7 +383,7 @@ namespace Mountain
                 StationIndex = villageStation,
                 Name = "Kar Kafe",
                 ShortLabel = "Kar Kafe",
-                Subtitle = "Sıcak Çikolata • Salep • Banitsa",
+                Subtitle = "Sıcak Çikolata | Salep | Banitsa",
                 Altitude = villageAlt,
                 Metric1Label = "Rakım",
                 Metric1Value = FormatMetres(villageAlt),
@@ -321,8 +392,8 @@ namespace Mountain
                 AltitudeText = $"Rakım: {FormatMetres(villageAlt)}",
                 ActionHint = "Çarşıya ışınlanmak için tıkla",
                 Uv = cafeUv,
-                OverviewSpreadDir = new Vector2(cafeSpread.x, -cafeSpread.y),
-                OverviewSpreadPx = 28f
+                OverviewSpreadDir = spawnIsVillage ? new Vector2(-0.96f, 0.28f) : new Vector2(cafeSpread.x, -cafeSpread.y),
+                OverviewSpreadPx = spawnIsVillage ? 32f : 28f
             });
 
             // Helipad & HeliDrop
@@ -350,8 +421,8 @@ namespace Mountain
                     AltitudeText = $"Rakım: {FormatMetres(padAlt)}",
                     ActionHint = "Çarşıya ışınlanmak için tıkla",
                     Uv = padUv,
-                    OverviewSpreadDir = new Vector2(padSpread.x, -padSpread.y),
-                    OverviewSpreadPx = 14f
+                    OverviewSpreadDir = spawnIsVillage ? new Vector2(0.95f, -0.30f) : new Vector2(padSpread.x, -padSpread.y),
+                    OverviewSpreadPx = spawnIsVillage ? 22f : 14f
                 });
 
                 var dropWorld = MountainShape.OnSnow(map.HeliDrop);
@@ -366,14 +437,14 @@ namespace Mountain
                     StationIndex = -1,
                     Name = "Heli-Ski İniş (Toz Kar)",
                     ShortLabel = "Heli-Ski İniş",
-                    Subtitle = "Pist Dışı Zirve • Derin Toz Kar",
+                    Subtitle = "Pist Dışı Zirve | Derin Toz Kar",
                     Altitude = dropAlt,
                     DropMetres = heliDropDiff,
                     Metric1Label = "Rakım",
                     Metric1Value = FormatMetres(dropAlt),
                     Metric2Label = "İrtifa Farkı",
                     Metric2Value = FormatMetres(heliDropDiff),
-                    AltitudeText = $"{FormatMetres(dropAlt)} → {FormatMetres(outletAlt)}",
+                    AltitudeText = $"{FormatMetres(dropAlt)} -> {FormatMetres(outletAlt)}",
                     ActionHint = "Çarşıdaki helikopterle ulaşılır",
                     Uv = dropUv
                 });
@@ -423,10 +494,10 @@ namespace Mountain
                     LiftIndex = l,
                     StationIndex = stationIndex,
                     Name = def.Name,
-                    BadgeText = stationIndex < 9 ? $"{stationIndex + 1} {def.Name}" : def.Name,
+                    BadgeText = def.Name,
                     Kind = def.Kind,
                     KindLabel = kindName,
-                    SubtitleText = $"{kindName}  •  {towersUv.Count} direk",
+                    SubtitleText = $"{kindName}  |  {towersUv.Count} direk",
                     TowerCount = towersUv.Count,
                     LengthMetres = length,
                     BottomAltitude = botAlt,
@@ -434,7 +505,7 @@ namespace Mountain
                     RiseMetres = rise,
                     LengthText = FormatMetres(length),
                     RiseText = $"+{FormatMetres(rise)}",
-                    AltitudeText = $"{FormatMetres(botAlt)} → {FormatMetres(topAlt)}",
+                    AltitudeText = $"{FormatMetres(botAlt)} -> {FormatMetres(topAlt)}",
                     BottomUv = bottomUv,
                     TopUv = topUv,
                     MidUv = midUv,
@@ -513,13 +584,14 @@ namespace Mountain
 
                 var labelDir = piste.DirectionAt(labelDist);
                 var teleportUv = MapData.ToMap(Stations.Get(stationIndex).position);
-                string badge = stationIndex < 9 ? $"{stationIndex + 1} {piste.Name}" : piste.Name;
+                string displayName = piste.Name.Replace('–', '-');
+                string badge = displayName;
 
                 pistes[p] = new MapPisteInfo
                 {
                     PisteIndex = p,
                     StationIndex = stationIndex,
-                    Name = piste.Name,
+                    Name = displayName,
                     BadgeText = badge,
                     Grade = piste.Grade,
                     GradeLabel = GradeDisplayName(piste.Grade),
@@ -529,7 +601,7 @@ namespace Mountain
                     DropMetres = drop,
                     LengthText = FormatMetres(piste.Length),
                     DropText = FormatMetres(drop),
-                    AltitudeText = $"{FormatMetres(topAlt)} → {FormatMetres(botAlt)}",
+                    AltitudeText = $"{FormatMetres(topAlt)} -> {FormatMetres(botAlt)}",
                     TeleportUv = teleportUv,
                     LabelUv = labelUv,
                     LabelAngleDeg = ReadableLabelAngle(labelDir),
@@ -551,10 +623,343 @@ namespace Mountain
 
             catalog.MinAltitude = Mathf.RoundToInt(minAlt);
             catalog.MaxAltitude = Mathf.RoundToInt(maxAlt);
-            catalog.ElevationRangeText = $"{FormatMetres(catalog.MinAltitude)} – {FormatMetres(catalog.MaxAltitude)}";
-            catalog.PisteSummaryText = $"{pistes.Length} pist  •  {lifts.Length} lift";
+            catalog.ElevationRangeText = $"{FormatMetres(catalog.MinAltitude)} - {FormatMetres(catalog.MaxAltitude)}";
+            catalog.PisteSummaryText = $"{pistes.Length} pist  |  {lifts.Length} lift";
+            catalog.LandmarkLabels = new MapLabelPlacement[catalog.Landmarks.Length];
+            catalog.LiftLabels = new MapLabelPlacement[lifts.Length];
+            catalog.PisteLabels = new MapLabelPlacement[pistes.Length];
+            catalog.pisteOrder = new int[pistes.Length];
+            for (int i = 0; i < pistes.Length; i++) catalog.pisteOrder[i] = i;
+            System.Array.Sort(catalog.pisteOrder, (a, b) => pistes[a].LengthMetres.CompareTo(pistes[b].LengthMetres));
             return catalog;
         }
+
+        public static float EstimateTextWidth(string text, float fontSize) =>
+            string.IsNullOrEmpty(text) ? 0f : text.Length * fontSize * 0.62f;
+
+        static readonly float[] LiftFracs = { 0.50f, 0.38f, 0.62f, 0.28f, 0.72f, 0.20f, 0.80f };
+        static readonly float[] PisteFracs = { 0.50f, 0.40f, 0.60f, 0.30f, 0.70f, 0.20f, 0.80f, 0.12f, 0.88f };
+        static readonly float[] PerpOffsets = { 0f, 18f, -18f, 34f, -34f, 50f, -50f, 68f, -68f };
+
+        /// <summary>
+        /// Computes non-overlapping viewport-local placements for all visible landmark, lift, and piste labels.
+        /// Cached per viewport/hover state and uses pre-allocated buffers for zero GC per frame.
+        /// </summary>
+        public void EnsureLayout(Rect localView, float mapAspect, MapViewport view, MapHover hovered = default,
+                                 float[] landmarkTextWidths = null, float[] liftTextWidths = null, float[] pisteTextWidths = null)
+        {
+            if (layoutValid
+                && Mathf.Approximately(layoutZoom, view.Zoom)
+                && Mathf.Approximately(layoutCenter.x, view.CenterUv.x)
+                && Mathf.Approximately(layoutCenter.y, view.CenterUv.y)
+                && Mathf.Approximately(layoutViewW, localView.width)
+                && Mathf.Approximately(layoutViewH, localView.height)
+                && layoutHoverKind == hovered.Kind
+                && layoutHoverIndex == hovered.Index)
+            {
+                return;
+            }
+
+            layoutValid = true;
+            layoutZoom = view.Zoom;
+            layoutCenter = view.CenterUv;
+            layoutViewW = localView.width;
+            layoutViewH = localView.height;
+            layoutHoverKind = hovered.Kind;
+            layoutHoverIndex = hovered.Index;
+
+            occupied.Clear();
+
+            // 1. Reserve fixed map chrome (compass, scale bar, zoom buttons).
+            occupied.Add(new MapObb(new Vector2(41f, 45f), 62f, 70f, 0f));
+            occupied.Add(new MapObb(new Vector2(114f, localView.height - 32f), 208f, 44f, 0f));
+            occupied.Add(new MapObb(new Vector2(localView.width - 104f, localView.height - 32f), 192f, 44f, 0f));
+
+            // 2. Reserve all visible landmark icons.
+            for (int i = 0; i < Landmarks.Length; i++)
+            {
+                var lm = Landmarks[i];
+                var pos = LandmarkLocalPosition(i, localView, mapAspect, view);
+                if (!InsideRect(pos, localView, 16f, 16f)) continue;
+                bool isHov = hovered.Kind == MapHoverKind.Landmark && hovered.Index == i;
+                bool major = lm.Kind is MapLandmarkKind.Summit or MapLandmarkKind.Village or MapLandmarkKind.HeliDrop;
+                float size = isHov ? 30f : major ? 26f : 22f;
+                occupied.Add(new MapObb(pos, size + 4f, size + 4f, 0f));
+            }
+
+            // 3. Reserve all visible lift bottom station icons.
+            for (int l = 0; l < Lifts.Length; l++)
+            {
+                var bot = view.UvToLocal(Lifts[l].BottomUv, localView, mapAspect);
+                if (!InsideRect(bot, localView, 14f, 14f)) continue;
+                bool isHov = hovered.Kind == MapHoverKind.Lift && hovered.Index == l;
+                float badge = isHov ? 24f : 19f;
+                occupied.Add(new MapObb(bot, badge + 4f, badge + 4f, 0f));
+            }
+
+            // 4. Place visible landmark labels around their icons without overlapping icons or chrome.
+            bool showSubLabels = view.Zoom >= 1.65f;
+            for (int i = 0; i < Landmarks.Length; i++)
+            {
+                var lm = Landmarks[i];
+                bool isHov = hovered.Kind == MapHoverKind.Landmark && hovered.Index == i;
+                bool major = lm.Kind is MapLandmarkKind.Summit or MapLandmarkKind.Village or MapLandmarkKind.HeliDrop;
+                var pos = LandmarkLocalPosition(i, localView, mapAspect, view);
+                if (!(major || isHov || showSubLabels) || !InsideRect(pos, localView, 16f, 16f))
+                {
+                    LandmarkLabels[i] = default;
+                    continue;
+                }
+
+                float size = isHov ? 30f : major ? 26f : 22f;
+                float textW = landmarkTextWidths != null ? landmarkTextWidths[i] : EstimateTextWidth(lm.ShortLabel, 13f);
+                float pillW = textW + 14f;
+                float pillH = 20f;
+                float halfW = pillW * 0.5f;
+                float halfH = pillH * 0.5f;
+                float gapY = size * 0.5f + 4f + halfH;
+                float gapX = size * 0.5f + 5f + halfW;
+
+                Vector2 bestCenter = ClampToView(new Vector2(pos.x, pos.y + gapY), halfW, halfH, localView);
+                bool foundFree = false;
+                float bestPenalty = float.MaxValue;
+
+                for (int c = 0; c < 8; c++)
+                {
+                    Vector2 cand = c switch
+                    {
+                        0 => new Vector2(pos.x, pos.y + gapY),
+                        1 => new Vector2(pos.x, pos.y - gapY),
+                        2 => new Vector2(pos.x + gapX, pos.y),
+                        3 => new Vector2(pos.x - gapX, pos.y),
+                        4 => new Vector2(pos.x + gapX * 0.85f, pos.y - gapY * 0.85f),
+                        5 => new Vector2(pos.x - gapX * 0.85f, pos.y - gapY * 0.85f),
+                        6 => new Vector2(pos.x + gapX * 0.85f, pos.y + gapY * 0.85f),
+                        _ => new Vector2(pos.x - gapX * 0.85f, pos.y + gapY * 0.85f)
+                    };
+                    cand = ClampToView(cand, halfW, halfH, localView);
+                    var obb = new MapObb(cand, pillW + 2f, pillH + 2f, 0f);
+                    if (!AnyOverlap(obb))
+                    {
+                        bestCenter = cand;
+                        foundFree = true;
+                        break;
+                    }
+                    int hits = CountOverlaps(obb);
+                    float pen = hits * 1000f + c;
+                    if (pen < bestPenalty)
+                    {
+                        bestPenalty = pen;
+                        bestCenter = cand;
+                    }
+                }
+
+                LandmarkLabels[i] = new MapLabelPlacement
+                {
+                    Visible = true,
+                    Center = bestCenter,
+                    Width = pillW,
+                    Height = pillH,
+                    AngleDeg = 0f
+                };
+                if (foundFree || bestPenalty < 2000f)
+                    occupied.Add(new MapObb(bestCenter, pillW + 2f, pillH + 2f, 0f));
+            }
+
+            // 5. Place visible lift labels along their cable with perpendicular nudge if needed.
+            bool showDragNames = view.Zoom >= 1.45f;
+            for (int l = 0; l < Lifts.Length; l++)
+            {
+                var lift = Lifts[l];
+                bool isHov = hovered.Kind == MapHoverKind.Lift && hovered.Index == l;
+                bool showName = isHov || lift.Kind == LiftKind.Gondola
+                    || (lift.Kind == LiftKind.Chair && (view.Zoom >= 1.15f || lift.LengthMetres > 380f))
+                    || showDragNames;
+                if (!showName)
+                {
+                    LiftLabels[l] = default;
+                    continue;
+                }
+
+                float textW = liftTextWidths != null ? liftTextWidths[l] : EstimateTextWidth(lift.Name, 12f);
+                float pillW = textW + 13f + 14f;
+                float pillH = 19f;
+                var bot = view.UvToLocal(lift.BottomUv, localView, mapAspect);
+                var top = view.UvToLocal(lift.TopUv, localView, mapAspect);
+                var seg = top - bot;
+                var perp = seg.sqrMagnitude > 1e-4f ? new Vector2(-seg.y, seg.x).normalized : Vector2.up;
+
+                if (TryPlaceAlongLine(bot, top, perp, lift.AngleDeg, pillW, pillH, localView, LiftFracs, out var placed))
+                {
+                    LiftLabels[l] = placed;
+                    occupied.Add(new MapObb(placed.Center, placed.Width + 2f, placed.Height + 2f, placed.AngleDeg));
+                }
+                else
+                {
+                    LiftLabels[l] = default;
+                }
+            }
+
+            // 6. Place visible piste labels (shortest runs first so short pistes claim space before long ones slide).
+            bool showRoads = view.Zoom >= 1.55f;
+            for (int idx = 0; idx < pisteOrder.Length; idx++)
+            {
+                int p = pisteOrder[idx];
+                var piste = Pistes[p];
+                bool isHov = hovered.Kind == MapHoverKind.Piste && hovered.Index == p;
+                if (piste.Grade == Grade.Road && !showRoads && !isHov)
+                {
+                    PisteLabels[p] = default;
+                    continue;
+                }
+
+                float textW = pisteTextWidths != null ? pisteTextWidths[p] : EstimateTextWidth(piste.BadgeText, 13f);
+                float pillW = textW + 10f + 16f;
+                float pillH = 21f;
+
+                if (TryPlaceAlongPiste(piste, pillW, pillH, localView, mapAspect, view, out var placed))
+                {
+                    PisteLabels[p] = placed;
+                    occupied.Add(new MapObb(placed.Center, placed.Width + 2f, placed.Height + 2f, placed.AngleDeg));
+                }
+                else
+                {
+                    PisteLabels[p] = default;
+                }
+            }
+        }
+
+        bool TryPlaceAlongLine(Vector2 a, Vector2 b, Vector2 perp, float angleDeg, float pillW, float pillH,
+                               Rect localView, float[] fracs, out MapLabelPlacement result)
+        {
+            bool anyInside = false;
+            float bestScore = float.MaxValue;
+            result = default;
+
+            for (int pass = 0; pass < 2; pass++)
+            {
+                float angle = pass == 0 ? angleDeg : 0f;
+                float flatPenalty = pass == 0 ? 0f : 22f;
+                for (int fi = 0; fi < fracs.Length; fi++)
+                {
+                    float t = fracs[fi];
+                    var anchor = Vector2.Lerp(a, b, t);
+                    for (int oi = 0; oi < PerpOffsets.Length; oi++)
+                    {
+                        float off = PerpOffsets[oi];
+                        var cand = anchor + perp * off;
+                        var obb = new MapObb(cand, pillW + 2f, pillH + 2f, angle);
+                        var ext = obb.HalfExtentsAabb;
+                        if (cand.x - ext.x < 4f || cand.x + ext.x > localView.width - 4f
+                            || cand.y - ext.y < 4f || cand.y + ext.y > localView.height - 4f)
+                            continue;
+                        anyInside = true;
+                        int hits = CountOverlaps(obb);
+                        float score = hits * 10000f + Mathf.Abs(t - 0.5f) * 35f + Mathf.Abs(off) * 1.2f + flatPenalty;
+                        if (score < bestScore)
+                        {
+                            bestScore = score;
+                            result = new MapLabelPlacement
+                            {
+                                Visible = true,
+                                Center = cand,
+                                Width = pillW,
+                                Height = pillH,
+                                AngleDeg = angle
+                            };
+                        }
+                    }
+                }
+                if (bestScore < 10000f) return true;
+            }
+            return anyInside;
+        }
+
+        bool TryPlaceAlongPiste(MapPisteInfo piste, float pillW, float pillH,
+                                Rect localView, float mapAspect, MapViewport view, out MapLabelPlacement result)
+        {
+            bool anyInside = false;
+            float bestScore = float.MaxValue;
+            result = default;
+            var pts = piste.UvPoints;
+            if (pts == null || pts.Length < 2) return false;
+
+            for (int pass = 0; pass < 2; pass++)
+            {
+                float flatPenalty = pass == 0 ? 0f : 20f;
+                for (int fi = 0; fi < PisteFracs.Length; fi++)
+                {
+                    float t = PisteFracs[fi];
+                    float f = t * (pts.Length - 1);
+                    int i0 = Mathf.Clamp((int)f, 0, pts.Length - 2);
+                    var p0 = view.UvToLocal(pts[i0], localView, mapAspect);
+                    var p1 = view.UvToLocal(pts[i0 + 1], localView, mapAspect);
+                    var anchor = Vector2.Lerp(p0, p1, f - i0);
+                    var dir = p1 - p0;
+                    float localAngle = 0f;
+                    Vector2 perp = Vector2.up;
+                    if (dir.sqrMagnitude > 1e-4f)
+                    {
+                        float a = Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg;
+                        if (a > 90f) a -= 180f;
+                        else if (a < -90f) a += 180f;
+                        localAngle = Mathf.Clamp(a, -52f, 52f);
+                        perp = new Vector2(-dir.y, dir.x).normalized;
+                    }
+                    float angle = pass == 0 ? localAngle : 0f;
+
+                    for (int oi = 0; oi < PerpOffsets.Length; oi++)
+                    {
+                        float off = PerpOffsets[oi];
+                        var cand = anchor + perp * off;
+                        var obb = new MapObb(cand, pillW + 2f, pillH + 2f, angle);
+                        var ext = obb.HalfExtentsAabb;
+                        if (cand.x - ext.x < 4f || cand.x + ext.x > localView.width - 4f
+                            || cand.y - ext.y < 4f || cand.y + ext.y > localView.height - 4f)
+                            continue;
+                        anyInside = true;
+                        int hits = CountOverlaps(obb);
+                        float score = hits * 10000f + Mathf.Abs(t - 0.5f) * 30f + Mathf.Abs(off) * 1.15f + flatPenalty;
+                        if (score < bestScore)
+                        {
+                            bestScore = score;
+                            result = new MapLabelPlacement
+                            {
+                                Visible = true,
+                                Center = cand,
+                                Width = pillW,
+                                Height = pillH,
+                                AngleDeg = angle
+                            };
+                        }
+                    }
+                }
+                if (bestScore < 10000f) return true;
+            }
+            return anyInside;
+        }
+
+        bool AnyOverlap(in MapObb obb)
+        {
+            for (int i = 0; i < occupied.Count; i++)
+                if (MapObb.Overlaps(obb, occupied[i])) return true;
+            return false;
+        }
+
+        int CountOverlaps(in MapObb obb)
+        {
+            int count = 0;
+            for (int i = 0; i < occupied.Count; i++)
+                if (MapObb.Overlaps(obb, occupied[i])) count++;
+            return count;
+        }
+
+        static bool InsideRect(Vector2 p, Rect r, float padX, float padY) =>
+            p.x >= padX && p.x <= r.width - padX && p.y >= padY && p.y <= r.height - padY;
+
+        static Vector2 ClampToView(Vector2 center, float halfW, float halfH, Rect r) => new(
+            Mathf.Clamp(center.x, 4f + halfW, Mathf.Max(4f + halfW, r.width - 4f - halfW)),
+            Mathf.Clamp(center.y, 4f + halfH, Mathf.Max(4f + halfH, r.height - 4f - halfH)));
 
         public static string FormatMetres(float metres) =>
             $"{Mathf.RoundToInt(metres).ToString("N0", Turkish)} m";
@@ -570,7 +975,7 @@ namespace Mountain
             var p = view.UvToLocal(lm.Uv, viewport, mapAspect);
             if (lm.OverviewSpreadPx > 0f)
             {
-                float spreadWeight = 1f - Mathf.SmoothStep(1.25f, 2.35f, view.Zoom);
+                float spreadWeight = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(1.25f, 2.35f, view.Zoom));
                 p += lm.OverviewSpreadDir * (lm.OverviewSpreadPx * spreadWeight);
             }
             return p;
@@ -625,6 +1030,11 @@ namespace Mountain
                 float dMid = Vector2.Distance(localMouse, mid);
                 float dLine = DistancePointToSegment(localMouse, bot, top) + 5f;
                 float d = Mathf.Min(dBot, Mathf.Min(dMid + 2f, dLine));
+                if (layoutValid && LiftLabels[l].Visible)
+                {
+                    float dLbl = Vector2.Distance(localMouse, LiftLabels[l].Center) * 0.78f;
+                    if (dLbl < d) d = dLbl;
+                }
                 if (d < bestLiftDist)
                 {
                     bestLiftDist = d;
@@ -640,6 +1050,11 @@ namespace Mountain
                 var piste = Pistes[p];
                 var labelPos = view.UvToLocal(piste.LabelUv, viewport, mapAspect);
                 float d = Vector2.Distance(localMouse, labelPos) * 0.78f;
+                if (layoutValid && PisteLabels[p].Visible)
+                {
+                    float dLbl = Vector2.Distance(localMouse, PisteLabels[p].Center) * 0.75f;
+                    if (dLbl < d) d = dLbl;
+                }
                 var pts = piste.UvPoints;
                 Vector2 prev = view.UvToLocal(pts[0], viewport, mapAspect);
                 for (int i = 1; i < pts.Length; i++)
