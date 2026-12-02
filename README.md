@@ -4,7 +4,7 @@
 [![Unity](https://img.shields.io/badge/Engine-Unity%206%20(URP)-000000?logo=unity&logoColor=white)](#build--run)
 [![EditMode Tests](https://img.shields.io/badge/Tests-481%20EditMode-brightgreen)](#tests--builds)
 
-An open-world alpine sports game built in **Unity 6 (URP)** with **C#** and custom **HLSL** shaders. Ski or snowboard down two full mountains (30 pistes and link trails served by 20 lifts of five types), drop into off-piste heli-ski bowls, and unwind in a base village with a lodge lounge and mini-games. Maps, models, textures and audio are all generated from code. A single-player game for computers: macOS, with the same project building for other desktop systems.
+An open-world alpine sports game built in **Unity 6 (URP)** with **C#** and custom **HLSL** shaders. Ski or snowboard down two full mountains (30 pistes and link trails served by 20 lifts of five types), drop into off-piste heli-ski bowls, and unwind in a base village with a lodge lounge and mini-games. Maps, models, textures and audio are all generated from code. A single-player desktop game: it runs on macOS, and the same project builds for other desktop systems.
 
 ## Play
 
@@ -132,7 +132,7 @@ Left stick steer, `RT`/`LT` throttle/brake, `LB` sprint/flip/lift boost, `RB` gr
 | `Assets/Game/Scripts/Npc` | Autonomous NPC skiers, pedestrians, and lift riders |
 | `Assets/Game/Scripts/Effects`, `UI`, `Input`, `Cam` | Tracks, procedural audio, IMGUI HUD/map, input, camera |
 | `Assets/Game/Editor` | Procedural scene builders and build pipelines |
-| `Assets/Game/Shaders` | Custom HLSL/URP shaders (`Snow`, `MountainSky`, `LampGlow`, `SignText`) |
+| `Assets/Game/Shaders` | Custom HLSL/URP shaders (`Snow`, `SnowTrack`, `SnowParticle`, `MountainSky`, `DistantPeaks`, `LampGlow`, `SignText`) |
 | `Assets/Game/Tests` | EditMode unit tests |
 | `Tools/PlayTests` | Automated Unity PlayMode script runners |
 
