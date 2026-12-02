@@ -156,7 +156,6 @@ Left stick steer, `RT`/`LT` throttle/brake, `LB` sprint/flip/lift boost, `RB` gr
 
 ---
 
+## License
 
-## License & Security
-
-Released under the [MIT License](LICENSE). For vulnerability reporting, see [SECURITY.md](SECURITY.md).
+[MIT](LICENSE) · Yiğit Sarp Avcı · [GitHub](https://github.com/yigitsarpavci) · [LinkedIn](https://www.linkedin.com/in/yigitsarpavci)
