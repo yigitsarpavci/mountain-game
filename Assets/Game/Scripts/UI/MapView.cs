@@ -102,9 +102,34 @@ namespace Mountain
         public static bool ShouldStartToggleMap(bool mapOpen, bool menuOpen, bool helpOpen, bool closedOtherThisFrame) =>
             mapOpen || (!menuOpen && !helpOpen && !closedOtherThisFrame);
 
+        Vector2 padCursor = new(-1f, -1f);
+        bool padClick, padSwitch;
+
+        /// <summary>Moves the pad cursor (design units) and notes A and Y for this frame's drawing.</summary>
+        void StepPad(Gamepad pad)
+        {
+            if (padCursor.x < 0f) padCursor = new Vector2(ui.Width * 0.5f, ui.Height * 0.5f);
+            var move = pad.leftStick.ReadValue();
+            if (move.sqrMagnitude > 0.02f)
+                padCursor += new Vector2(move.x, -move.y) * Mathf.Lerp(380f, 1100f, move.magnitude) * Time.unscaledDeltaTime;
+            padCursor = new Vector2(Mathf.Clamp(padCursor.x, 0f, ui.Width), Mathf.Clamp(padCursor.y, 0f, ui.Height));
+            padClick = pad.buttonSouth.wasPressedThisFrame;
+            padSwitch = pad.buttonNorth.wasPressedThisFrame;
+        }
+
+        bool PadClicked(Rect rect)
+        {
+            if (!padClick || Event.current.type != EventType.Repaint || !rect.Contains(padCursor)) return false;
+            padClick = false;
+            return true;
+        }
+
         void Update()
         {
-            if (Gamepad.current != null && Gamepad.current.startButton.wasPressedThisFrame)
+            if (GameMenu.IsOpen || GameMenu.ClosedFrame == Time.frameCount) return;
+            // On a pad the map is reached from the pause menu (Start); Start or B closes it.
+            if (IsOpen && Gamepad.current != null && Gamepad.current.buttonEast.wasPressedThisFrame) { Show(false); return; }
+            if (IsOpen && Gamepad.current != null && Gamepad.current.startButton.wasPressedThisFrame)
             {
                 bool closedOther = InteractionSystem.ClosedByStartFrame == Time.frameCount
                                 || PrototypeHud.ClosedByStartFrame == Time.frameCount;
@@ -113,8 +138,20 @@ namespace Mountain
             }
             var keys = Keyboard.current;
             if (keys == null) return;
-            if (keys.mKey.wasPressedThisFrame) Show(!IsOpen);
+            if (keys.mKey.wasPressedThisFrame && (IsOpen || !InteractionSystem.MenuOpen)) Show(!IsOpen);
             else if (IsOpen && keys.escapeKey.wasPressedThisFrame) Show(false);
+        }
+
+        public static void OpenIfClosed()
+        {
+            var map = FindAnyObjectByType<MapView>();
+            if (map && !IsOpen) map.Show(true);
+        }
+
+        public static void CloseIfOpen()
+        {
+            var map = FindAnyObjectByType<MapView>();
+            if (map && IsOpen) map.Show(false);
         }
 
         public void Show(bool open)
@@ -278,7 +315,7 @@ namespace Mountain
 
         void OnGUI()
         {
-            if (!IsOpen) return;
+            if (GameMenu.IsOpen || !IsOpen) return;
             var e = Event.current;
             var type = e.type;
             if (type != EventType.Repaint && type != EventType.MouseDown && type != EventType.MouseUp
@@ -291,7 +328,11 @@ namespace Mountain
             GUI.depth = -10;
             ui.Begin(MinDesignWidth);
 
-            var mouse = e.mousePosition;
+            // On a pad a cursor stands in for the mouse: the left stick moves it, A clicks.
+            PadNav.ReadDevice();
+            bool onPad = PadNav.UsingPad && Gamepad.current != null;
+            if (onPad && type == EventType.Repaint) StepPad(Gamepad.current);
+            var mouse = onPad ? padCursor : e.mousePosition;
             float margin = 24f;
             var sheet = new Rect(margin, margin, ui.Width - margin * 2f, ui.Height - margin * 2f);
             float headerH = 60f;
@@ -316,6 +357,27 @@ namespace Mountain
 
             // Handle mouse wheel zoom and drag-to-pan / click-to-teleport on the map viewport.
             if (HandleMapInput(e, mouse, mapRect, localView, zoomGroupRect, aspect)) return;
+            if (onPad && type == EventType.Repaint)
+            {
+                // Right stick pans, the triggers zoom about the middle; A on a lift station takes you there.
+                var gamepad = Gamepad.current;
+                var pan = gamepad.rightStick.ReadValue();
+                if (pan.sqrMagnitude > 0.04f) viewport.PanBy(new Vector2(-pan.x, pan.y) * 700f * Time.unscaledDeltaTime, localView, aspect);
+                float zoom = gamepad.rightTrigger.ReadValue() - gamepad.leftTrigger.ReadValue();
+                if (Mathf.Abs(zoom) > 0.1f)
+                    viewport.ZoomAround(Mathf.Pow(2f, zoom * 1.6f * Time.unscaledDeltaTime), localView.center, localView, aspect);
+                if (padClick && mapRect.Contains(mouse) && !zoomGroupRect.Contains(mouse))
+                {
+                    padClick = false;
+                    var picked = catalog.FindHover(mouse - mapRect.position, localView, aspect, viewport);
+                    if (picked.Valid && picked.CanTeleport && rider)
+                    {
+                        rider.TravelTo(picked.StationIndex);
+                        Show(false);
+                        return;
+                    }
+                }
+            }
 
             if (type == EventType.Repaint)
             {
@@ -344,7 +406,15 @@ namespace Mountain
 
             // 6. Bottom hint footer.
             ui.Flat(new Rect(sheet.x + pad, footerRect.y, sheet.width - pad * 2f, 1f), DividerCol);
-            GUI.Label(footerRect, "Tıkla: ışınlan   |   Fare tekerleği: yakınlaştır   |   Sürükle: kaydır   |   M / Esc: kapat", footerStyle);
+            GUI.Label(footerRect, onPad
+                ? "Sol çubuk: imleç   |   A: ışınlan   |   Sağ çubuk: kaydır   |   LT / RT: yakınlaştır   |   Y: dağ değiştir   |   B: kapat"
+                : "Tıkla: ışınlan   |   Fare tekerleği: yakınlaştır   |   Sürükle: kaydır   |   M / Esc: kapat", footerStyle);
+            if (onPad && type == EventType.Repaint)
+            {
+                ui.Panel(new Rect(padCursor.x - 9f, padCursor.y - 9f, 18f, 18f), UiKit.Accent);
+                ui.Panel(new Rect(padCursor.x - 4f, padCursor.y - 4f, 8f, 8f), DarkInk);
+                padClick = false;       // a press that hit nothing is spent
+            }
 
             // 7. Floating hover card (drawn last so it stays cleanly above everything).
             if (type == EventType.Repaint && !dragged && hovered.Valid)
@@ -417,21 +487,24 @@ namespace Mountain
             ui.Label(new Rect(header.x + 36f + elevW, header.y + 34f, 260f, 22f), catalog.PisteSummaryText, 14, UiKit.Accent, TextAnchor.MiddleLeft, true);
 
             // Close button (top-right).
-            var closeRect = new Rect(header.xMax - 126f, header.y + 11f, 112f, 38f);
-            if (DrawActionButton(closeRect, "X Kapat", mouse, CloseHoverBg))
+            var closeRect = new Rect(header.xMax - 186f, header.y + 11f, 172f, 38f);
+            if (DrawActionButton(closeRect, PadNav.UsingPad ? "Kapat (B)" : "Kapat (M / Esc)", mouse, CloseHoverBg))
             {
                 Show(false);
                 return true;
             }
 
             // Switch mountain button (left of close button).
-            float switchW = Mathf.Max(228f, MeasureStyle(buttonStyle, catalog.SwitchButtonText) + 32f);
-            var switchRect = new Rect(closeRect.x - switchW - 12f, header.y + 11f, switchW, 38f);
-            if (DrawActionButton(switchRect, catalog.SwitchButtonText, mouse, UiKit.Accent, darkOnHover: true))
+            if (Application.CanStreamedLevelBeLoaded(catalog.SwitchSceneName))
             {
-                IsOpen = false;
-                SceneManager.LoadScene(catalog.SwitchSceneName);
-                return true;
+                float switchW = Mathf.Max(228f, MeasureStyle(buttonStyle, catalog.SwitchButtonText) + 32f);
+                var switchRect = new Rect(closeRect.x - switchW - 12f, header.y + 11f, switchW, 38f);
+                if (DrawActionButton(switchRect, catalog.SwitchButtonText, mouse, UiKit.Accent, darkOnHover: true) || padSwitch)
+                {
+                    Show(false);
+                    SceneManager.LoadScene(catalog.SwitchSceneName);
+                    return true;
+                }
             }
             return false;
         }
@@ -443,7 +516,7 @@ namespace Mountain
             buttonStyle.normal.textColor = over && darkOnHover ? DarkInk : Color.white;
             GUI.Label(rect, text, buttonStyle);
             buttonStyle.normal.textColor = Color.white;
-            return GUI.Button(rect, GUIContent.none, GUIStyle.none);
+            return GUI.Button(rect, GUIContent.none, GUIStyle.none) || PadClicked(rect);
         }
 
         void DrawMapCanvas(Rect mapRect, Rect localView, float aspect)
@@ -665,7 +738,7 @@ namespace Mountain
             ui.Panel(btnLocate, overLocate ? UiKit.Accent : ControlBg);
             GUI.DrawTexture(new Rect(btnLocate.center.x - 11f, btnLocate.center.y - 11f, 22f, 22f),
                             MapIcons.PlayerArrow, ScaleMode.StretchToFill, true);
-            if (GUI.Button(btnLocate, GUIContent.none, GUIStyle.none) && rider)
+            if ((GUI.Button(btnLocate, GUIContent.none, GUIStyle.none) || PadClicked(btnLocate)) && rider)
                 viewport.FocusOn(MapData.ToMap(rider.transform.position), 2.1f, localView, aspect);
         }
 
@@ -676,7 +749,7 @@ namespace Mountain
             smallButtonStyle.normal.textColor = over ? DarkInk : Color.white;
             GUI.Label(rect, label, smallButtonStyle);
             smallButtonStyle.normal.textColor = Color.white;
-            return GUI.Button(rect, GUIContent.none, GUIStyle.none);
+            return GUI.Button(rect, GUIContent.none, GUIStyle.none) || PadClicked(rect);
         }
 
         void DrawLegend(Rect panel)

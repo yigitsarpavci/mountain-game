@@ -5,7 +5,7 @@ namespace Mountain
     public class WalkMode : ILocomotionMode
     {
         // In ski boots, on snow: a brisk walk and a heavy run.
-        const float WalkSpeed = 2.1f, RunSpeed = 4.5f, TurnRate = 105f, TurnEase = 340f, Accel = 7.5f, JumpSpeed = 2.4f;
+        const float WalkSpeed = 1.5f, RunSpeed = 4.5f, TurnRate = 105f, TurnEase = 340f, Accel = 7.5f, JumpSpeed = 2.4f;
         const float ClimbSpeed = 1.15f, ClimbHurrySpeed = 1.65f;
         public const float ClimbStartAngle = 17f, ClimbStopAngle = 13f;
 
@@ -33,7 +33,8 @@ namespace Mountain
             var body = motor.Body;
             var normal = motor.GroundNormal;
             var forward = motor.ForwardOn(normal);
-            float uphill = input.Throttle > 0f ? Mathf.Asin(Mathf.Clamp(forward.y, -1f, 1f)) * Mathf.Rad2Deg : 0f;
+            float uphill = input.Throttle != 0f
+                ? Mathf.Asin(Mathf.Clamp(forward.y * Mathf.Sign(input.Throttle), -1f, 1f)) * Mathf.Rad2Deg : 0f;
             motor.Climbing = ShouldClimb(motor.Climbing, uphill);
             float pace = motor.Climbing ? (input.Sprint ? ClimbHurrySpeed : ClimbSpeed)
                                         : (input.Sprint ? RunSpeed : WalkSpeed);

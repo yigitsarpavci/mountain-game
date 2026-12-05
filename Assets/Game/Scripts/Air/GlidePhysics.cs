@@ -14,20 +14,57 @@ namespace Mountain
         /// <summary>The forward speed and sinking speed the wing settles toward.</summary>
         public static (float forward, float sink) Trim(float control) =>
             // A speed wing comes down steeply: it must be able to meet a slope that itself
-            // drops one metre in three. Diving trades height for speed; flaring slows but still sinks.
-            control >= 0f ? (Mathf.Lerp(14.5f, 22f, control), Mathf.Lerp(4.8f, 11.5f, control))
-                          : (Mathf.Lerp(14.5f, 8.2f, -control), Mathf.Lerp(4.8f, 2.5f, -control));
+            // drops one metre in three. Diving (the speed bar, W) trades height for speed, about 67 km/h
+            // and 8-9 m/s down at full bar; flaring slows but still sinks.
+            control >= 0f ? (Mathf.Lerp(14.5f, 18.5f, control), Mathf.Lerp(3.9f, 8.6f, control))
+                          : (Mathf.Lerp(14.5f, 8.2f, -control), Mathf.Lerp(3.9f, 2.4f, -control));
+
+        public const float MostBank = 50f;      // deg
+        const float LineLength = 2.9f;          // harness to wing, m: sets how fast the rider swings under it
+
+        /// <summary>
+        /// A banked wing turns at the rate a coordinated turn gives: g·tan(bank)/speed, in deg/s.
+        /// Slow it turns tightly, fast it needs more bank for the same turn.
+        /// </summary>
+        public static float TurnRateFor(float bankDegrees, float speed) =>
+            Mathf.Rad2Deg * Physics.gravity.magnitude * Mathf.Tan(Mathf.Clamp(bankDegrees, -70f, 70f) * Mathf.Deg2Rad) / Mathf.Max(speed, 6f);
+
+        /// <summary>
+        /// The rider hangs from the wing like a pendulum. Rolling into a turn, the wing goes
+        /// first and the rider swings out after it, overshooting a little; when the wing speeds
+        /// up the rider is left behind and swings forward under it again, and the other way
+        /// when it slows. Integrates both swings one step.
+        /// </summary>
+        public static void Swing(ref float bank, ref float bankRate, float wantedBank,
+                                 ref float pitch, ref float pitchRate, float alongAcceleration, float dt)
+        {
+            float omega = Mathf.Sqrt(Physics.gravity.magnitude / LineLength);
+            // Roll: the wing banks under the pilot's weight shift and toggle, quickly and with
+            // a little overshoot, so it answers the hands at once and then settles.
+            float rollOmega = omega * 1.7f;
+            bankRate += (rollOmega * rollOmega * (wantedBank - bank) - 2f * 0.62f * rollOmega * bankRate) * dt;
+            bank += bankRate * dt;
+            // Pitch: a speeding wing leaves the rider behind (feet back, negative), a slowing one
+            // lets the feet swing ahead; the swing dies away over a few periods.
+            float rest = -Mathf.Atan2(alongAcceleration, Physics.gravity.magnitude) * Mathf.Rad2Deg;
+            pitchRate += (omega * omega * (rest - pitch) - 2f * 0.3f * omega * pitchRate) * dt;
+            pitch = Mathf.Clamp(pitch + pitchRate * dt, -35f, 35f);
+        }
 
         /// <param name="control">+1 dive .. -1 flare.</param>
-        public static Vector3 Step(Vector3 velocity, Vector3 heading, float control, float dt)
+        public static Vector3 Step(Vector3 velocity, Vector3 heading, float control, float dt, float bankDegrees = 0f)
         {
             control = Mathf.Clamp(control, -1f, 1f);
             var (forward, sink) = Trim(control);
+            // Banked, the wing must carry more than the weight: it sinks faster and speeds up (a spiral).
+            float load = 1f / Mathf.Max(0.4f, Mathf.Cos(Mathf.Clamp(bankDegrees, -70f, 70f) * Mathf.Deg2Rad));
+            sink *= load;
+            forward *= Mathf.Sqrt(load);
             var flat = new Vector3(velocity.x, 0f, velocity.z);
             var nose = new Vector3(heading.x, 0f, heading.z).normalized;
             // In a turn the wing swings the flight round, bleeding a little speed.
             float along = flat.magnitude;
-            if (along > 0.5f) flat = Vector3.RotateTowards(flat, nose * along, TurnRate * 1.4f * Mathf.Deg2Rad * dt, 0f);
+            if (along > 0.5f) flat = Vector3.RotateTowards(flat, nose * along, Mathf.Max(TurnRate * 1.4f, Mathf.Abs(TurnRateFor(bankDegrees, along)) * 1.2f) * Mathf.Deg2Rad * dt, 0f);
             // Diving trades altitude for speed; flaring brakes; no jet thrust from zero.
             float accel = control > 0f ? Mathf.Lerp(2.2f, 5.5f, control) : control < 0f ? 4.5f : 1.6f;
             if (along < 1f && control <= 0f) accel = 0.5f;

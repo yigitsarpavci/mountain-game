@@ -9,7 +9,6 @@ namespace Mountain
         readonly UiKit ui = new();
         InteractionSystem system;
         RiderLook look;
-        GUIStyle button;
 
         static readonly (string name, int price)[] Cafe = { ("Sıcak çikolata", 40), ("Salep", 35), ("Çay", 15), ("Banitsa", 30), ("Elmalı turta", 45) };
         static readonly (string name, int price)[] Food = { ("Sosisli", 35), ("Banitsa", 30), ("Sıcak mısır", 20), ("Gözleme", 40) };
@@ -40,29 +39,32 @@ namespace Mountain
             system = GetComponent<InteractionSystem>();
         }
 
-        void Start() => look = system.rider.GetComponent<RiderLook>();
+        void Start() => look = system.rider ? system.rider.GetComponent<RiderLook>() : null;
+
+        readonly PadNav nav = new();
 
         bool Button(Rect rect, string text, bool enabled = true)
         {
-            button ??= new GUIStyle { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, fontSize = 23 };
-            bool over = rect.Contains(Event.current.mousePosition);
-            ui.Panel(rect, !enabled ? new Color(0.3f, 0.32f, 0.38f, 0.7f) : over ? UiKit.Accent : new Color(0.18f, 0.24f, 0.36f, 0.96f));
-            button.normal.textColor = enabled && over ? new Color(0.1f, 0.05f, 0f) : Color.white;
-            GUI.Label(rect, text, button);
-            return enabled && GUI.Button(rect, GUIContent.none, GUIStyle.none);
+            bool padPressed = nav.Next(rect, enabled, out bool focused);
+            bool over = (!PadNav.UsingPad && rect.Contains(Event.current.mousePosition)) || focused;
+            ui.ButtonFace(rect, text, 22, enabled, over);
+            return enabled && (GUI.Button(rect, GUIContent.none, GUIStyle.none) || padPressed);
         }
 
         void OnGUI()
         {
+            if (GameMenu.IsOpen) return;
             if (system.Open is InteractionSystem.Screen_.None or InteractionSystem.Screen_.Casino || MapView.IsOpen) return;
             if (!UiKit.Wanted(Event.current.type)) return;
             GUI.depth = -5;
+            nav.Begin();
             ui.Begin(900f);
             var card = new Rect(ui.Width * 0.5f - 430f, 190f, 860f, 640f);
-            ui.Panel(card, new Color(0.03f, 0.05f, 0.1f, 0.93f));
+            ui.Sheet(card, new Color(0.045f, 0.062f, 0.095f, 0.95f));
+            ui.Panel(new Rect(card.x + 40f, card.y + 70f, 56f, 4f), UiKit.Accent);
             ui.Label(new Rect(card.x + 40, card.y + 18, 500, 48), Title(), 34, Color.white, TextAnchor.MiddleLeft, true);
             int coins = Wallet.Coins;
-            if (money.Stale(coins)) money.Text = $"{coins:N0} kar parası";
+            if (money.Stale(coins)) money.Text = $"{UiKit.FormatNumber(coins)} kar parası";
             ui.Label(new Rect(card.xMax - 400, card.y + 18, 360, 48), money.Text, 27, UiKit.Accent, TextAnchor.MiddleRight, true);
             var body = new Rect(card.x + 40, card.y + 90, card.width - 80, card.height - 170);
 
@@ -112,7 +114,7 @@ namespace Mountain
             for (int i = 0; i < outfitLabels.Length; i++)
             {
                 var palette = RiderLook.Palettes[i];
-                outfitLabels[i] = "      " + (look.Palette == i ? $"{palette.name}  (üzerinde)"
+                outfitLabels[i] = "      " + (look.Palette == i ? $"{palette.name}  (giyili)"
                                             : look.Owns(i) ? palette.name : $"{palette.name}  -  {palette.price}");
             }
             return outfitLabels;
@@ -120,7 +122,8 @@ namespace Mountain
 
         void Shop(Rect body)
         {
-            ui.Label(new Rect(body.x, body.y, body.width, 36), "Takım değiştir  (bir kez alınan hep senin)", 23, UiKit.Soft);
+            if (!look) return;
+            ui.Label(new Rect(body.x, body.y, body.width, 36), "Takım değiştir  (satın alınan takım kalıcıdır)", 23, UiKit.Soft);
             var labels = OutfitLabels();
             for (int i = 0; i < RiderLook.Palettes.Length; i++)
             {
@@ -129,7 +132,7 @@ namespace Mountain
                 bool owned = look.Owns(i), worn = look.Palette == i;
                 if (Button(rect, labels[i], !worn))
                 {
-                    if (!owned && !Wallet.Spend(palette.price)) system.Say("Yeterli kar paran yok.");
+                    if (!owned && !Wallet.Spend(palette.price)) system.Say("Kar paranız yetersiz.");
                     else look.Dress(i);
                 }
                 ui.Panel(new Rect(rect.x + 18, rect.y + 18, 40, 40), i == 0 ? new Color(0.8f, 0.8f, 0.85f) : palette.jacket);

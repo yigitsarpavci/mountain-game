@@ -31,6 +31,7 @@ namespace Mountain
             var alongGround = Vector3.ProjectOnPlane(velocity, normal);
 
             float rolling = Vector3.Dot(alongGround, motor.ForwardOn(normal));
+            motor.Braking = input.Throttle < -0.1f && rolling > 0.5f;
             motor.YawRate = VehiclePhysics.TurnRate(v, rolling, motor.Edge);
             motor.Heading += motor.YawRate * dt;
 

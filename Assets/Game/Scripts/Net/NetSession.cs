@@ -1,0 +1,343 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Unity.Collections;
+using Unity.Netcode;
+using Unity.Netcode.Transports.UTP;
+using Unity.Services.Authentication;
+using Unity.Services.Core;
+using Unity.Services.Multiplayer;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace Mountain
+{
+    /// <summary>
+    /// Playing with friends: one player hosts from their own computer and gets a short invite
+    /// code; friends type the code in and join. Unity Relay carries the traffic, so nobody opens
+    /// ports or installs anything besides the game.
+    ///
+    /// Nothing is spawned over the network: each player sends their own state (map, place,
+    /// heading, sport, pose) about 20 times a second, the host passes it on to everyone, and
+    /// each game draws the others as local puppets. Physics stays on each player's own machine.
+    /// </summary>
+    public class NetSession : MonoBehaviour
+    {
+        public const int MaxPlayers = 16;
+        const string StateMessage = "mtn.state", LeftMessage = "mtn.left";
+        const float SendEvery = 0.05f;
+
+        public enum Phase { Offline, Starting, Hosting, Joined, Failed }
+
+        static NetSession instance;
+        public static NetSession Instance
+        {
+            get
+            {
+                if (instance) return instance;
+                var go = new GameObject("Net Session");
+                DontDestroyOnLoad(go);
+                return instance = go.AddComponent<NetSession>();
+            }
+        }
+
+        public static bool Online => instance && (instance.phase == Phase.Hosting || instance.phase == Phase.Joined);
+        public Phase State => phase;
+        public string Code { get; private set; } = "";
+        public string Status { get; private set; } = "";
+        public int Players => remotes.Count + 1;
+
+        Phase phase = Phase.Offline;
+        ISession session;
+        NetworkManager manager;
+        bool handlersOn;
+        float sendDue;
+        readonly Dictionary<ulong, RemoteRider> remotes = new();
+
+        /// <summary>This player's number in the game being played together (0 the host), or -1 alone.</summary>
+        public static int Slot => Online && instance.manager && instance.manager.IsListening ? (int)instance.manager.LocalClientId : -1;
+        public static int Count => Online ? instance.Players : 1;
+
+        /// <summary>Whether another player sits or stands within reach of a place here.</summary>
+        public static bool SomeoneAt(Vector3 place, float reach)
+        {
+            if (!instance) return false;
+            foreach (var other in instance.remotes.Values)
+                if (other.Figure && (other.Figure.transform.position - place).sqrMagnitude < reach * reach) return true;
+            return false;
+        }
+
+        /// <summary>The other players as drawn here.</summary>
+        public IReadOnlyDictionary<ulong, RemoteRider> Others => remotes;
+
+        /// <summary>Who is where, for logs and tests.</summary>
+        public string Describe()
+        {
+            var text = new System.Text.StringBuilder();
+            var own = FindRider();
+            if (own) text.Append($"me={own.transform.position:F1}");
+            foreach (var pair in remotes) text.Append($" | player {pair.Key + 1}: {pair.Value.Describe()}");
+            return text.ToString();
+        }
+
+        // ---------- starting and stopping ----------
+
+        public async void Host()
+        {
+            if (phase == Phase.Starting) return;
+            await Begin(GameSettings.T("Oyun kuruluyor…", "Setting up the game…"), async () =>
+            {
+                var options = new SessionOptions { MaxPlayers = MaxPlayers, IsPrivate = true }.WithRelayNetwork();
+                session = await MultiplayerService.Instance.CreateSessionAsync(options);
+                Code = session.Code;
+                phase = Phase.Hosting;
+                Status = GameSettings.T("Davet kodunu arkadaşlarınızla paylaşın", "Give your friends this code");
+            });
+        }
+
+        public async void Join(string code)
+        {
+            code = (code ?? "").Trim().ToUpperInvariant();
+            if (phase == Phase.Starting || code.Length < 4) { Status = GameSettings.T("Davet kodunu girin", "Type the code"); return; }
+            await Begin(GameSettings.T("Bağlanılıyor…", "Connecting…"), async () =>
+            {
+                session = await MultiplayerService.Instance.JoinSessionByCodeAsync(code);
+                Code = session.Code;
+                phase = Phase.Joined;
+                Status = GameSettings.T("Bağlantı kuruldu", "Connected");
+            });
+        }
+
+        async Task Begin(string status, Func<Task> start)
+        {
+            phase = Phase.Starting;
+            Status = status;
+            Application.runInBackground = true;     // others must keep seeing you when you switch windows
+            try
+            {
+                EnsureManager();
+                await SignIn();
+                await start();
+            }
+            catch (Exception e)
+            {
+                phase = Phase.Failed;
+                Status = Explain(e);
+                Debug.LogWarning("Online: " + e);
+                await StopSession();
+            }
+        }
+
+        public async void Leave()
+        {
+            await StopSession();
+            phase = Phase.Offline;
+            Code = "";
+            Status = GameSettings.T("Çevrimdışı", "Offline");
+        }
+
+        async Task StopSession()
+        {
+            handlersOn = false;
+            foreach (var remote in remotes.Values) remote.Destroy();
+            remotes.Clear();
+            try { if (session != null) await session.LeaveAsync(); } catch (Exception e) { Debug.LogWarning("Online leave: " + e.Message); }
+            session = null;
+            if (manager && manager.IsListening) manager.Shutdown();
+        }
+
+        void OnApplicationQuit()
+        {
+            if (manager && manager.IsListening) manager.Shutdown();
+        }
+
+        static string Explain(Exception e)
+        {
+            // Services wrap the real reason in inner exceptions: read them all.
+            var all = new System.Text.StringBuilder();
+            void Walk(Exception x)
+            {
+                if (x == null) return;
+                all.Append(x.Message).Append(' ');
+                if (x is AggregateException many) foreach (var inner in many.InnerExceptions) Walk(inner);
+                else Walk(x.InnerException);
+            }
+            Walk(e);
+            string text = all.ToString();
+            Debug.LogWarning("Online reason: " + text);
+            if (text.Contains("project", StringComparison.OrdinalIgnoreCase) && text.Contains("id", StringComparison.OrdinalIgnoreCase))
+                return GameSettings.T("Oyun Unity Cloud'a bağlı değil (proje kimliği yok)", "The game is not linked to Unity Cloud (no project id)");
+            if (e is SessionException) return GameSettings.T("Oturum bulunamadı ya da dolu: kodu kontrol edin", "Session not found or full: check the code");
+            return GameSettings.T("Bağlanamadı: ", "Could not connect: ") + (e.InnerException ?? e).Message;
+        }
+
+        static async Task SignIn()
+        {
+            if (UnityServices.State != ServicesInitializationState.Initialized)
+            {
+                // Each running copy signs in as its own anonymous player, so two copies on one
+                // computer (for testing) are two different people.
+                var options = new InitializationOptions();
+                options.SetProfile("p" + UnityEngine.Random.Range(0, int.MaxValue).ToString("x"));
+                await UnityServices.InitializeAsync(options);
+            }
+            if (!AuthenticationService.Instance.IsSignedIn) await AuthenticationService.Instance.SignInAnonymouslyAsync();
+        }
+
+        /// <summary>The network manager the session drives, made once and kept across maps.</summary>
+        void EnsureManager()
+        {
+            if (manager) return;
+            if (NetworkManager.Singleton) { manager = NetworkManager.Singleton; return; }
+            var go = new GameObject("Network Manager");
+            go.SetActive(false);
+            DontDestroyOnLoad(go);
+            var transport = go.AddComponent<UnityTransport>();
+            manager = go.AddComponent<NetworkManager>();
+            manager.NetworkConfig = new NetworkConfig
+            {
+                NetworkTransport = transport,
+                EnableSceneManagement = false,      // each player is on whichever map they chose
+                ConnectionApproval = false,
+                TickRate = 30
+            };
+            go.SetActive(true);
+            manager.OnClientDisconnectCallback += OnDisconnected;
+        }
+
+        void OnDisconnected(ulong client)
+        {
+            // While shutting down (leaving, or quitting) the messaging system is already gone.
+            if (!manager || manager.ShutdownInProgress || manager.CustomMessagingManager == null) return;
+            if (manager.IsServer)
+            {
+                Drop(client);
+                // Tell everyone else this one has gone.
+                using var writer = new FastBufferWriter(16, Allocator.Temp);
+                writer.WriteValueSafe(client);
+                manager.CustomMessagingManager.SendNamedMessageToAll(LeftMessage, writer, NetworkDelivery.Reliable);
+            }
+            else if (client == manager.LocalClientId || client == NetworkManager.ServerClientId)
+            {
+                // Lost the host.
+                Leave();
+                Status = GameSettings.T("Oyun kapandı ya da bağlantı koptu", "The game closed or the connection dropped");
+            }
+        }
+
+        // ---------- every frame ----------
+
+        void Update()
+        {
+            LiftLine.SharedTime = manager && manager.IsListening && Online ? manager.ServerTime.Time : -1d;
+            if (!manager || !manager.IsListening) return;
+            if (!handlersOn && manager.CustomMessagingManager != null)
+            {
+                manager.CustomMessagingManager.RegisterNamedMessageHandler(StateMessage, OnState);
+                manager.CustomMessagingManager.RegisterNamedMessageHandler(LeftMessage, OnLeft);
+                handlersOn = true;
+            }
+            if (!handlersOn) return;
+
+            sendDue -= Time.unscaledDeltaTime;
+            if (sendDue <= 0f)
+            {
+                sendDue = SendEvery;
+                SendOwn();
+            }
+
+            float now = Time.unscaledTime;
+            List<ulong> stale = null;
+            foreach (var pair in remotes)
+            {
+                pair.Value.Tick(Mathf.Min(Time.unscaledDeltaTime, 0.1f), SceneManager.GetActiveScene().name);     // others move on behind our menus
+                if (now - pair.Value.HeardAt > 6f) (stale ??= new List<ulong>()).Add(pair.Key);
+            }
+            if (stale != null) foreach (var id in stale) Drop(id);
+            StepAside();
+        }
+
+        bool steppedAside;
+
+        /// <summary>Everyone starts at the same spot: whoever joined moves one step along, once.</summary>
+        void StepAside()
+        {
+            if (!Online) { steppedAside = false; return; }
+            if (steppedAside || remotes.Count == 0) return;
+            var own = FindRider();
+            if (!own || Slot <= 0) return;
+            steppedAside = true;
+            if (own.Carried || own.Crashed || own.Sitting || !SomeoneAt(own.transform.position, 1.2f)) return;
+            var at = own.transform.position + own.transform.right * Party.Beside();
+            at.y = Mathf.Max(MountainShape.Height(at.x, at.z), own.transform.position.y) + 0.1f;
+            own.PlaceAt(at, own.Heading);
+        }
+
+        void SendOwn()
+        {
+            var rider = FindRider();
+            if (!rider) return;
+            var state = RiderState.From(rider, SceneManager.GetActiveScene().name);
+            using var writer = new FastBufferWriter(RiderState.MaxBytes, Allocator.Temp);
+            writer.WriteValueSafe(manager.LocalClientId);
+            state.Write(writer);
+            if (manager.IsServer)
+                manager.CustomMessagingManager.SendNamedMessageToAll(StateMessage, writer, NetworkDelivery.UnreliableSequenced);
+            else
+                manager.CustomMessagingManager.SendNamedMessage(StateMessage, NetworkManager.ServerClientId, writer, NetworkDelivery.UnreliableSequenced);
+        }
+
+        RiderMotor rider;
+        RiderMotor FindRider()
+        {
+            if (!rider) rider = FindAnyObjectByType<RiderMotor>();
+            return rider;
+        }
+
+        void OnState(ulong sender, FastBufferReader reader)
+        {
+            reader.ReadValueSafe(out ulong who);
+            if (manager.IsServer)
+            {
+                // "Send to all" from the host comes back to the host too: never draw yourself.
+                if (sender == manager.LocalClientId) return;
+                who = sender;      // the host trusts the connection, not what the packet says
+                // Pass it on to everyone else, with who it is from.
+                using var writer = new FastBufferWriter(RiderState.MaxBytes, Allocator.Temp);
+                var state = RiderState.Read(reader);
+                writer.WriteValueSafe(who);
+                state.Write(writer);
+                foreach (var client in manager.ConnectedClientsIds)
+                    if (client != sender && client != manager.LocalClientId)
+                        manager.CustomMessagingManager.SendNamedMessage(StateMessage, client, writer, NetworkDelivery.UnreliableSequenced);
+                Heard(who, state);
+                return;
+            }
+            if (who == manager.LocalClientId) return;
+            Heard(who, RiderState.Read(reader));
+        }
+
+        void OnLeft(ulong sender, FastBufferReader reader)
+        {
+            reader.ReadValueSafe(out ulong who);
+            Drop(who);
+        }
+
+        void Heard(ulong who, in RiderState state)
+        {
+            if (!remotes.TryGetValue(who, out var remote))
+            {
+                remote = new RemoteRider(who);
+                remotes[who] = remote;
+            }
+            remote.Take(state);
+        }
+
+        void Drop(ulong who)
+        {
+            if (!remotes.TryGetValue(who, out var remote)) return;
+            remote.Destroy();
+            remotes.Remove(who);
+        }
+    }
+}

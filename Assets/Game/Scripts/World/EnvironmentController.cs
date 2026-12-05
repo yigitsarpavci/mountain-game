@@ -25,7 +25,7 @@ namespace Mountain
 
         ParticleSystem snowfall, sparkles;
         float sparklePending;
-        Material sky;
+        Material sky, originalSky, flakeSheet;
         float pending;
 
         void Start()
@@ -33,14 +33,70 @@ namespace Mountain
             Current = SkyState.Compose(time, weather);
             snowfall = ParticleFactory.Create("Snowfall", transform, flakeMaterial, 6000, 0f,
                                               ParticleSystemSimulationSpace.World);
+            ShapeFlakes();
             sparkles = ParticleFactory.Create("Ice Sparkles", transform, flakeMaterial, 220, 0f,
                                               ParticleSystemSimulationSpace.World);
             // Work on a copy, so playing never changes the saved sky material.
-            if (RenderSettings.skybox) RenderSettings.skybox = sky = new Material(RenderSettings.skybox);
+            if (RenderSettings.skybox)
+            {
+                originalSky = RenderSettings.skybox;
+                RenderSettings.skybox = sky = new Material(originalSky);
+            }
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
             gameObject.AddComponent<FlagFlutter>();
             FireFlicker.LightAll();
             Apply();
+        }
+
+        /// <summary>
+        /// Real flake shapes instead of dots: a sheet of grains, dendrites, plates and wet clumps,
+        /// each flake fluttering and turning as it falls, so close ones read as single crystals.
+        /// </summary>
+        void ShapeFlakes()
+        {
+            if (!flakeMaterial) return;
+            flakeSheet = new Material(flakeMaterial) { name = "FlakeSheetRuntime" };
+            flakeSheet.SetTexture(Shader.PropertyToID("_BaseMap"), SnowSpriteTexture.FlakeAtlas);
+            snowfall.GetComponent<ParticleSystemRenderer>().sharedMaterial = flakeSheet;
+
+            var sheet = snowfall.textureSheetAnimation;
+            sheet.enabled = true;
+            sheet.mode = ParticleSystemAnimationMode.Grid;
+            sheet.numTilesX = 2;
+            sheet.numTilesY = 2;
+            sheet.animation = ParticleSystemAnimationType.WholeSheet;
+            sheet.frameOverTime = new ParticleSystem.MinMaxCurve(0f);
+            // Mostly grains and clumps (what you see in a real snowfall), some crystals.
+            sheet.startFrame = new ParticleSystem.MinMaxCurve(0f, 3.999f);
+            sheet.cycleCount = 1;
+
+            var spin = snowfall.rotationOverLifetime;
+            spin.enabled = true;
+            spin.z = new ParticleSystem.MinMaxCurve(-1.6f, 1.6f);
+
+            var flutter = snowfall.noise;
+            flutter.enabled = true;
+            flutter.strength = 0.45f;
+            flutter.frequency = 0.7f;
+            flutter.scrollSpeed = 0.4f;
+            flutter.damping = true;
+            flutter.quality = ParticleSystemNoiseQuality.Medium;
+
+            // Soft fade in and out so flakes never pop at the edge of the cloud.
+            var fade = snowfall.colorOverLifetime;
+            var gradient = new Gradient();
+            gradient.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                             new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.12f),
+                                     new GradientAlphaKey(0.9f, 0.75f), new GradientAlphaKey(0f, 1f) });
+            fade.color = gradient;
+        }
+
+        void OnDestroy()
+        {
+            if (flakeSheet) Destroy(flakeSheet);
+            if (!sky) return;
+            if (RenderSettings.skybox == sky) RenderSettings.skybox = originalSky;
+            Destroy(sky);
         }
 
         void Update()
@@ -57,7 +113,10 @@ namespace Mountain
             var s = Current;
             sun.color = s.Sun;
             sun.intensity = s.SunIntensity;
-            sun.shadowStrength = s.ShadowStrength;
+            // Moonlight casts only a faint shadow, nothing like the sun's.
+            sun.shadowStrength = s.ShadowStrength * Mathf.Lerp(1f, 0.18f, s.Night);
+            // Beams of sunlight need a sun and a clear sky.
+            SunShaftsFeature.Strength = Mathf.InverseLerp(0.45f, 1f, s.ShadowStrength) * (1f - s.Night);
             sun.transform.rotation = Quaternion.Euler(s.SunElevation, s.SunAzimuth, 0f);
             // Light from above is bluer and stronger than light bounced off the ground.
             RenderSettings.ambientSkyColor = s.Ambient * 1.12f;
@@ -109,8 +168,8 @@ namespace Mountain
             if (clear <= 0f) return;
             var eye = view.transform;
             float towardSun = Mathf.Clamp01(Vector3.Dot(eye.forward, -sun.transform.forward) * 0.5f + 0.5f);
-            sparklePending += (14f + 70f * towardSun * towardSun) * clear * Time.deltaTime;
-            for (; sparklePending >= 1f; sparklePending -= 1f)
+            int count = SnowSprayPhysics.ConsumePending(ref sparklePending, (14f + 70f * towardSun * towardSun) * clear, Time.deltaTime, 24);
+            for (int i = 0; i < count; i++)
             {
                 var at = eye.position + eye.forward * Random.Range(3f, 15f)
                          + eye.right * Random.Range(-7f, 7f) + Vector3.up * Random.Range(-2f, 4f)
@@ -142,12 +201,12 @@ namespace Mountain
             Sparkle();
             // Snow comes in waves: thick for a while, then thinning out.
             float squall = 0.55f + 0.9f * Mathf.PerlinNoise(Time.time * 0.11f, 21.3f);
-            pending += Current.SnowPerSecond * squall * Time.deltaTime;
+            int count = SnowSprayPhysics.ConsumePending(ref pending, Current.SnowPerSecond * squall, Time.deltaTime, 180);
             var eye = view.transform;
             // Spawn ahead of where the camera is heading, so fast riding stays inside the snowfall.
             var centre = eye.position + eye.forward * 11f + rider.Body.linearVelocity * 0.8f;
 
-            for (; pending >= 1f; pending -= 1f)
+            for (int i = 0; i < count; i++)
             {
                 var at = centre + new Vector3(Random.Range(-17f, 17f), Random.Range(-4f, 11f), Random.Range(-17f, 17f));
                 snowfall.Emit(new ParticleSystem.EmitParams
@@ -155,7 +214,9 @@ namespace Mountain
                     position = at,
                     velocity = rider.Wind * Random.Range(0.7f, 1.2f)
                                + new Vector3(Random.Range(-0.5f, 0.5f), Random.Range(-2.6f, -1.2f), Random.Range(-0.5f, 0.5f)),
-                    startSize = Random.Range(0.035f, 0.085f),
+                    // A few big wet clumps among many small grains.
+                    startSize = Random.value < 0.12f ? Random.Range(0.09f, 0.15f) : Random.Range(0.035f, 0.08f),
+                    rotation = Random.Range(0f, 360f),
                     startLifetime = Random.Range(2.2f, 3.4f),
                     startColor = Color.Lerp(Color.white, new Color(0.45f, 0.52f, 0.7f), Current.Night)
                 }, 1);

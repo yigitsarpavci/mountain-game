@@ -244,11 +244,6 @@ namespace Mountain.Tests
                     Check(a, "ControlHints.Help.Action");
                 }
             }
-            foreach (var (k, a) in ControlHints.Current(new HintState { Kind = MoveKind.Horse, Grounded = true }))
-            {
-                Check(k, "ControlHints.Horse.Key");
-                Check(a, "ControlHints.Horse.Action");
-            }
         }
 
         [Test]

@@ -45,6 +45,7 @@ Shader "Mountain/SnowTrack"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
             TEXTURE2D(_PisteLight); SAMPLER(sampler_PisteLight);
+            TEXTURE2D(_SnowGrainMap); SAMPLER(sampler_SnowGrainMap);   // the loose snow, from SnowTextures
 
             CBUFFER_START(UnityPerMaterial)
                 half4 _BaseColor;
@@ -118,6 +119,14 @@ Shader "Mountain/SnowTrack"
                 float edgeJitter = (Noise2(i.positionWS.xz * 7.5) - 0.5) * 0.11 * smoothstep(0.35, 0.90, rRaw);
                 float r = saturate(rRaw + edgeJitter);
 
+                // The same grains the snow around is made of, so a track is cut into them.
+                float2 uvGrain = float2(i.positionWS.x * 0.7071 - i.positionWS.z * 0.7071,
+                                        i.positionWS.x * 0.7071 + i.positionWS.z * 0.7071) / 1.25;
+                half4 grains = SAMPLE_TEXTURE2D(_SnowGrainMap, sampler_SnowGrainMap, uvGrain);
+                half grainFade = saturate((half)(1.1 - distanceToEye / 60.0));
+                // Along the rims it breaks up into crumbs.
+                r = saturate(r + (grains.r - 0.45) * 0.42 * smoothstep(0.45, 0.85, rRaw) * grainFade);
+
                 float depth = saturate(i.tangentWS.w) * (float)_GrooveDepth;
                 half alpha = (half)(1.0 - smoothstep(0.74, 0.99, r)) * saturate((half)(depth * 1.45)) * distFade;
                 if (alpha < 0.01h) discard;
@@ -134,18 +143,22 @@ Shader "Mountain/SnowTrack"
                 // create sunlit/shadowed groove banks; outer raised berm tilts outward (+outwardWS).
                 float wall = sin(saturate((r - 0.14) / 0.56) * 3.14159265);
                 float lip = sin(saturate((r - 0.64) / 0.30) * 3.14159265);
-                float tilt = (-wall * 0.92 + lip * 0.42) * depth;
-                float3 grooveN = normalize(N + outwardWS * tilt);
+                float tilt = (-wall * 0.80 + lip * 0.34) * depth;
+                float2 slope = (grains.gb - 0.5) * 2.0;
+                float2 slopeWS = float2(slope.x * 0.7071 + slope.y * 0.7071, -slope.x * 0.7071 + slope.y * 0.7071);
+                // Packed smooth on the floor of the groove, loose on the walls and the rim.
+                float loose = (0.30 + 0.55 * saturate((r - 0.2) / 0.5)) * grainFade;
+                float3 grooveN = normalize(N + outwardWS * tilt - float3(slopeWS.x, 0.0, slopeWS.y) * loose);
 
                 half cavity = (half)(1.0 - smoothstep(0.12, 0.68, r));
                 half lipMask = (half)lip;
                 half nightMask = 1.0h - saturate((half)_MountainNight);
-                half grain = (half)(Noise2(i.positionWS.xz * 18.0) - 0.5) * 0.045h;
+                half grain = (grains.a - 0.5h) * 0.075h * grainFade - saturate((0.46h - grains.r) * 2.4h) * 0.07h * grainFade;
 
                 half depthH = saturate((half)depth);
                 half ao = lerp(1.0h, 0.52h, cavity * depthH);
                 half3 albedo = _BaseColor.rgb * lerp(1.0h, 0.76h, cavity * depthH)
-                             * (1.0h + lipMask * 0.045h * depthH + grain);
+                             * (1.0h + lipMask * 0.012h * depthH + grain);
                 albedo = saturate(albedo);
 
                 InputData data = (InputData)0;

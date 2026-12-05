@@ -15,6 +15,9 @@ namespace Mountain
         Vector3[] hoists;           // where each cloth is held to its pole, in the pole's space
         Camera view;
 
+        /// <summary>The cloths flying, for whoever wants to hear them.</summary>
+        public System.Collections.Generic.IReadOnlyList<Transform> Cloths => cloths;
+
         void Start()
         {
             var found = new List<Transform>();

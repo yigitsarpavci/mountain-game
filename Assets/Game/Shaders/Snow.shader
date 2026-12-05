@@ -6,12 +6,12 @@ Shader "Mountain/Snow"
     Properties
     {
         _BaseMap ("Detail", 2D) = "white" {}
-        _SnowMap ("Packed Detail (H, dHx, dHz, Grain)", 2D) = "gray" {}
         _BaseColor ("Colour", Color) = (0.96, 0.975, 1, 1)
         _ShadowTint ("Shadow tint", Color) = (0.76, 0.86, 1, 1)
         _Smoothness ("Smoothness", Range(0, 1)) = 0.24
         _Relief ("Relief", Range(0, 4)) = 1.0
         _Corduroy ("Corduroy", Range(0, 2)) = 1.0
+        _Grain ("Grain", Range(0, 2)) = 1.0
         _Glitter ("Glitter", Range(0, 4)) = 1.35
         [NoScaleOffset] _PisteLight ("Floodlight map", 2D) = "black" {}
         _PisteLightArea ("Map half size (m)", Float) = 768
@@ -40,7 +40,9 @@ Shader "Mountain/Snow"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
             TEXTURE2D(_BaseMap);    SAMPLER(sampler_BaseMap);
-            TEXTURE2D(_SnowMap);    SAMPLER(sampler_SnowMap);
+            // Drawn by SnowTextures when the game starts, shared by every snow material.
+            TEXTURE2D(_SnowDriftMap); SAMPLER(sampler_SnowDriftMap);
+            TEXTURE2D(_SnowGrainMap); SAMPLER(sampler_SnowGrainMap);
             TEXTURE2D(_PisteLight); SAMPLER(sampler_PisteLight);
 
             CBUFFER_START(UnityPerMaterial)
@@ -50,6 +52,7 @@ Shader "Mountain/Snow"
                 half _Smoothness;
                 half _Relief;
                 half _Corduroy;
+                half _Grain;
                 half _Glitter;
                 float _PisteLightArea;
                 half4 _LampColor;
@@ -137,7 +140,7 @@ Shader "Mountain/Snow"
                 // Multi-scale packed snow detail (R: height, G/B: analytical dH/dx, dH/dz, A: fine grain).
                 // Scale 1: macro wind drifts & snow pillows (~58 m), readable near and far.
                 float2 uvMacro = float2(wp.x * 0.866 - wp.y * 0.5, wp.x * 0.5 + wp.y * 0.866) * 0.0172;
-                half4 macroS = SAMPLE_TEXTURE2D(_SnowMap, sampler_SnowMap, uvMacro);
+                half4 macroS = SAMPLE_TEXTURE2D(_SnowDriftMap, sampler_SnowDriftMap, uvMacro);
                 half2 dMacro = (macroS.gb - 0.5h) * 2.0h;
                 half2 gradMacroWS = half2(dMacro.x * 0.866h + dMacro.y * 0.5h,
                                           -dMacro.x * 0.5h + dMacro.y * 0.866h);
@@ -145,33 +148,55 @@ Shader "Mountain/Snow"
                 // Scale 2: mid wind-packed ripples / sastrugi (~9 m), softly stretched across wind.
                 float2 uvMid = float2(wp.x * 0.94 + wp.y * 0.34,
                                       (-wp.x * 0.34 + wp.y * 0.94) * 1.65) * 0.115;
-                half4 midS = SAMPLE_TEXTURE2D(_SnowMap, sampler_SnowMap, uvMid);
+                half4 midS = SAMPLE_TEXTURE2D(_SnowDriftMap, sampler_SnowDriftMap, uvMid);
                 half2 dMid = (midS.gb - 0.5h) * 2.0h;
                 half2 gradMidWS = half2(dMid.x * 0.94h - dMid.y * 0.561h,
                                         dMid.x * 0.34h + dMid.y * 1.551h);
 
-                // Scale 3: close crystalline grain (~1.2 m); skipped on WebGL 2 / mobile to stay at 3 taps total.
+                // Scale 3: loose snow, grain by grain. One tile of 1.25 m (granules of a centimetre
+                // or two, a few clods of five); on the desktop a second, wider one breaks up the
+                // repeat, and the grains are given depth and cast small shadows of their own.
+                Light sunNow = GetMainLight();
+                half grainFade = saturate((half)(1.15 - distanceToEye / 70.0));
+                float2 uvGrain = float2(wp.x * 0.7071 - wp.y * 0.7071, wp.x * 0.7071 + wp.y * 0.7071) / 1.25;
+                float2 grainDx = ddx(uvGrain), grainDy = ddy(uvGrain);
+                half grainShadow = 0.0h;
                 #if !defined(SHADER_API_GLES3) && !defined(SHADER_API_MOBILE)
-                    half fineFade = saturate((half)(1.0 - distanceToEye / 38.0));
-                    float2 uvFine = float2(wp.x * 0.7071 - wp.y * 0.7071, wp.x * 0.7071 + wp.y * 0.7071) * 0.82;
-                    half4 fineS = SAMPLE_TEXTURE2D(_SnowMap, sampler_SnowMap, uvFine);
-                    half2 dFine = (fineS.gb - 0.5h) * 2.0h;
-                    half2 gradFineWS = half2(dFine.x * 0.7071h + dFine.y * 0.7071h,
-                                             -dFine.x * 0.7071h + dFine.y * 0.7071h);
-                    half microGrain = fineS.a - 0.5h;
+                    // Depth: the pattern shifts against the view, as lumps do.
+                    half deep = SAMPLE_TEXTURE2D_GRAD(_SnowGrainMap, sampler_SnowGrainMap, uvGrain, grainDx, grainDy).r;
+                    float2 viewFlat = float2(viewDir.x * 0.7071 - viewDir.z * 0.7071, viewDir.x * 0.7071 + viewDir.z * 0.7071);
+                    uvGrain += viewFlat / max(viewDir.y, 0.35) * ((deep - 0.5h) * 0.022 / 1.25) * grainFade;
+                    half4 fineS = SAMPLE_TEXTURE2D_GRAD(_SnowGrainMap, sampler_SnowGrainMap, uvGrain, grainDx, grainDy);
+                    float2 sunFlat = float2(sunNow.direction.x * 0.7071 - sunNow.direction.z * 0.7071,
+                                            sunNow.direction.x * 0.7071 + sunNow.direction.z * 0.7071);
+                    sunFlat /= max(length(sunFlat), 1e-3);
+                    half toward = SAMPLE_TEXTURE2D_GRAD(_SnowGrainMap, sampler_SnowGrainMap, uvGrain + sunFlat * (0.016 / 1.25), grainDx, grainDy).r;
+                    grainShadow = saturate((toward - fineS.r - 0.035h) * 4.2h) * grainFade;
+
+                    float2 uvClod = float2(wp.x * 0.9397 + wp.y * 0.3420, -wp.x * 0.3420 + wp.y * 0.9397) / 4.3;
+                    half4 clodS = SAMPLE_TEXTURE2D(_SnowGrainMap, sampler_SnowGrainMap, uvClod);
+                    half2 dClod = (clodS.gb - 0.5h) * 2.0h;
+                    half2 gradClodWS = half2(dClod.x * 0.9397h - dClod.y * 0.3420h, dClod.x * 0.3420h + dClod.y * 0.9397h);
                 #else
-                    half fineFade = 0.0h;
-                    half2 gradFineWS = half2(0.0h, 0.0h);
-                    half microGrain = (midS.a - 0.5h) * saturate((half)(1.0 - distanceToEye / 26.0));
+                    half4 fineS = SAMPLE_TEXTURE2D(_SnowGrainMap, sampler_SnowGrainMap, uvGrain);
+                    half4 clodS = fineS;
+                    half2 gradClodWS = half2(0.0h, 0.0h);
                 #endif
+                half2 dFine = (fineS.gb - 0.5h) * 2.0h;
+                half2 gradFineWS = half2(dFine.x * 0.7071h + dFine.y * 0.7071h,
+                                         -dFine.x * 0.7071h + dFine.y * 0.7071h);
+                // Rolled snow is finer and flatter than what the wind and skiers leave beside it.
+                half grainWeight = _Grain * grainFade * (0.66h + 0.34h * offPiste);
+                half microGrain = (fineS.a - 0.5h) * _Grain * grainFade;
+                half hollow = saturate((0.46h - fineS.r) * 2.4h) * grainWeight;
+                half clodH = (clodS.r - 0.42h) * saturate((half)(1.0 - distanceToEye / 120.0)) * _Grain * offPiste;
 
                 half macroFade = saturate((half)(1.0 - distanceToEye / 760.0)) * (0.36h + 0.64h * offPiste);
                 half midFade = saturate((half)(1.0 - distanceToEye / 145.0)) * (0.26h + 0.74h * offPiste);
-                half fineWeight = fineFade * (0.42h + 0.58h * offPiste);
-
-                half2 totalGrad = gradMacroWS * (0.30h * macroFade)
-                                + gradMidWS * (0.48h * midFade)
-                                + gradFineWS * (0.28h * fineWeight);
+                half2 totalGrad = gradMacroWS * (0.40h * macroFade)
+                                + gradMidWS * (0.62h * midFade)
+                                + gradFineWS * (0.80h * grainWeight)
+                                + gradClodWS * (0.42h * saturate((half)(1.0 - distanceToEye / 95.0)) * _Grain * (0.15h + 0.85h * offPiste));
                 float3 detailSlope = float3(-totalGrad.x, 0.0, -totalGrad.y) * (float)(_Relief * 0.62h);
                 float3 normal = normalize(baseN + detailSlope - baseN * dot(baseN, detailSlope));
 
@@ -182,11 +207,12 @@ Shader "Mountain/Snow"
                 half cordDist = saturate((half)(1.0 - distanceToEye / 62.0));
                 if (cordMask * cordDist > 0.002h)
                 {
-                    float ridge = i.groom.x * (6.2831853 / 0.18);
+                    float ridge = i.groom.x * (6.2831853 / 0.14);
                     float ridgeFw = max(fwidth(ridge), 1e-4);
                     half aa = saturate((half)(1.45 - ridgeFw * 0.65));
                     half catPass = 0.82h + 0.18h * saturate((half)(abs(sin(i.groom.x * (3.14159265 / 4.2))) * 6.0));
-                    half cordW = cordMask * cordDist * aa * catPass;
+                    half broken = saturate(0.35h + midS.r * 0.9h + (clodS.r - 0.5h) * 0.8h);
+                    half cordW = cordMask * cordDist * aa * catPass * broken * (1.0h - hollow * 0.5h);
 
                     float3 px = ddx(i.positionWS);
                     float3 py = ddy(i.positionWS);
@@ -197,7 +223,8 @@ Shader "Mountain/Snow"
                     float acrossLen = length(acrossRaw);
                     float3 acrossWS = acrossLen > 1e-5 ? acrossRaw / acrossLen : float3(1.0, 0.0, 0.0);
 
-                    normal = normalize(normal + acrossWS * (cos(ridge) * 0.24 * (float)cordW));
+                    ridge += (fineS.r - 0.5) * 1.6;              // ragged edges, crumbs spilt over them
+                    normal = normalize(normal + acrossWS * (cos(ridge) * 0.20 * (float)cordW));
                     cordAO = 1.0h - (0.5h - 0.5h * (half)sin(ridge)) * 0.055h * cordW;
                 }
 
@@ -207,21 +234,25 @@ Shader "Mountain/Snow"
                 half midH = midS.r - 0.5h;
                 half nearFade = saturate((half)(1.0 - distanceToEye / 95.0));
                 half shadeVar = macroH * 0.055h + midH * (0.045h * nearFade * (0.35h + 0.65h * offPiste))
-                              + microGrain * (0.032h * nearFade);
+                              + microGrain * 0.075h + clodH * 0.07h;
 
                 half3 warmCool = lerp(half3(0.975h, 0.99h, 1.02h), half3(1.015h, 1.005h, 0.99h),
                                       saturate(0.5h + macroH * 1.4h + midH * 0.6h));
                 half3 albedo = _BaseColor.rgb * warmCool * (1.0h + shadeVar);
                 albedo = lerp(albedo, _BaseColor.rgb * 1.015h, groomed * 0.35h);
+                // Between the grains the light is blue; so is the little shade each one throws.
+                albedo *= lerp(half3(1.0h, 1.0h, 1.0h), half3(0.865h, 0.905h, 0.97h), hollow * 0.75h);
+                albedo *= lerp(half3(1.0h, 1.0h, 1.0h), half3(0.80h, 0.865h, 0.96h),
+                               grainShadow * _Grain * nightMask * saturate((half)sunNow.direction.y * 4.0h));
                 albedo = saturate(albedo);
 
-                half cavityAO = saturate(1.0h + (midH * 0.09h * offPiste + microGrain * 0.04h) * nearFade) * cordAO;
+                half cavityAO = saturate(1.0h + midH * 0.09h * offPiste * nearFade - hollow * 0.22h) * cordAO;
 
                 // Wind-scoured steep faces & packed groomed runs catch slightly crisper sheen;
                 // off-piste powder reads softer and more velvety.
                 half windScour = smoothstep(0.88h, 0.66h, (half)baseN.y) * offPiste;
                 half smoothness = saturate(_Smoothness + groomed * 0.08h - offPiste * 0.06h
-                                           + windScour * 0.07h + microGrain * 0.05h * nearFade);
+                                           + windScour * 0.07h + microGrain * 0.12h);
 
                 InputData data = (InputData)0;
                 data.positionWS = i.positionWS;
@@ -260,7 +291,7 @@ Shader "Mountain/Snow"
                 #endif
 
                 // HLSL has no ?: between two structs.
-                Light sun = GetMainLight();
+                Light sun = sunNow;
                 if (distanceToEye < shadowDetailDist) sun = GetMainLight(data.shadowCoord);
                 half rawNdotL = (half)dot(normal, sun.direction);
                 half sunVis = sun.shadowAttenuation * sun.distanceAttenuation * nightMask;

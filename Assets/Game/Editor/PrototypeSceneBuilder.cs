@@ -20,6 +20,7 @@ namespace Mountain.EditorTools
         [MenuItem("Mountain/Build All Maps")]
         public static void BuildAll()
         {
+            SkinDresser.Forget();
             Build(MapId.Bansko);
             Build(MapId.Zirve);         // left open: it is the map the game starts on
         }
@@ -90,6 +91,7 @@ namespace Mountain.EditorTools
             effects.snowmobile = animator.snowmobile.GetComponent<AtvVisual>();
             effects.trackMaterial = track;
             effects.sprayMaterial = flake;
+            effects.chunkMaterial = MakeClodMaterial();
             rider.gameObject.AddComponent<RiderAudio>().motor = rider;
             BuildCamera(rider, flake);
             MakePolesBendable(rider, "Flags", "Piste Markers");
@@ -139,7 +141,8 @@ namespace Mountain.EditorTools
             wing.first = MakeMaterial("WingA", new Color(0.95f, 0.35f, 0.05f), 0.25f);
             wing.second = MakeMaterial("WingB", new Color(0.05f, 0.3f, 0.62f), 0.25f);
             wing.line = dark;
-            BuildHeli(rider, flake);
+            BuildOnlineFigure(casinoFloor.crowd.template, wing, jacket, dark);
+            BuildHeli(rider, flake, casinoFloor.crowd);
             SummitBuilder.Build(Folder, MakeMaterial, MakeGlass, MakePlanks(), casinoFloor.crowd);
 
             // Mounted last, so woods and boulders keep clear of everything built above.
@@ -345,6 +348,30 @@ namespace Mountain.EditorTools
             return material;
         }
 
+        /// <summary>Opaque lit particle material for 3D snow clods (kept as an asset so builds include the shader).</summary>
+        static Material MakeClodMaterial()
+        {
+            string path = $"{Folder}/SnowClod.mat";
+            var material = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (!material)
+            {
+                material = new Material(Shader.Find("Universal Render Pipeline/Particles/Simple Lit"));
+                AssetDatabase.CreateAsset(material, path);
+            }
+            material.SetColor("_BaseColor", new Color(0.93f, 0.95f, 1f));
+            material.SetFloat("_Surface", 0f);
+            material.SetFloat("_ZWrite", 1f);
+            material.SetFloat("_Smoothness", 0.18f);
+            material.SetColor("_SpecColor", new Color(0.25f, 0.25f, 0.25f));
+            material.EnableKeyword("_SPECULAR_COLOR");
+            material.DisableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            material.SetOverrideTag("RenderType", "Opaque");
+            material.renderQueue = (int)RenderQueue.Geometry;
+            material.enableInstancing = true;
+            EditorUtility.SetDirty(material);
+            return material;
+        }
+
         static void BuildEnvironment(RiderMotor rider, Light sun, Material flake)
         {
             var lamp = new GameObject("Headlamp").AddComponent<Light>();
@@ -426,13 +453,19 @@ namespace Mountain.EditorTools
             CharacterBuilder.Build(Folder, rider, motor, body, MakeMaterial);
             var animator = rider.GetComponent<RiderAnimator>();
 
+            BuildMounts(animator, motor, visual, jacket, dark);
+        }
+
+        /// <summary>The horse, sledge and vehicles, hidden until ridden. No motor: another player's figure.</summary>
+        static void BuildMounts(RiderAnimator animator, RiderMotor motor, Transform visual, Material jacket, Material dark)
+        {
             // The ATV sits on the visual root, not on the body, so tricks never flip it.
             animator.atv = BuildAtv(motor, visual, jacket, dark);
             animator.car = BuildCar(motor, visual,
                                     MakeMaterial("CarPaint", new Color(0.1f, 0.38f, 0.62f), 0.5f), dark);
             animator.sledge = BuildSledge(visual, MakeMaterial("StationWood", new Color(0.42f, 0.26f, 0.13f), 0.1f),
                                           MakeMaterial("RailSteel", new Color(0.72f, 0.76f, 0.8f), 0.82f));
-            animator.horse = BuildHorse(motor, visual, MakeMaterial("HorseCoat", new Color(0.3f, 0.15f, 0.06f), 0.2f),
+            animator.horse = BuildHorse(animator, motor, visual, MakeMaterial("HorseCoat", new Color(0.3f, 0.15f, 0.06f), 0.2f),
                                         MakeMaterial("HorseMane", new Color(0.07f, 0.045f, 0.03f), 0.15f),
                                         MakeMaterial("Dark", new Color(0.06f, 0.065f, 0.08f), 0.4f),
                                         MakeMaterial("Saddle", new Color(0.45f, 0.07f, 0.06f), 0.2f));
@@ -597,7 +630,7 @@ namespace Mountain.EditorTools
         }
 
         /// <summary>A horse: continuous skins that HorseVisual reshapes, with hooves, tack and a face.</summary>
-        static GameObject BuildHorse(RiderMotor motor, Transform parent, Material coat, Material mane, Material hoof, Material tack)
+        static GameObject BuildHorse(RiderAnimator riderAnimator, RiderMotor motor, Transform parent, Material coat, Material mane, Material hoof, Material tack)
         {
             var root = new GameObject("Horse").transform;
             root.SetParent(parent, false);
@@ -653,7 +686,7 @@ namespace Mountain.EditorTools
 
             var reins = root.gameObject.AddComponent<HorseReins>();
             reins.horse = visual;
-            reins.rider = motor.GetComponent<RiderAnimator>();
+            reins.rider = riderAnimator;
             reins.leather = tack;
 
             var saddle = new GameObject("Saddle").transform;
@@ -672,12 +705,43 @@ namespace Mountain.EditorTools
             return root.gameObject;
         }
 
-        static void BuildHeli(RiderMotor rider, Material flakes)
+        /// <summary>The pattern for other players online: a live-posed person who also owns every
+        /// mount and a wing, all hidden until their owner uses them.</summary>
+        static void BuildOnlineFigure(Puppet person, WingVisual wing, Material jacket, Material dark)
+        {
+            var copy = Object.Instantiate(person);
+            copy.name = "Online Figure";
+            BuildMounts(copy.animator, null, copy.transform, jacket, dark);
+            var theirs = copy.gameObject.AddComponent<WingVisual>();
+            theirs.first = wing.first;
+            theirs.second = wing.second;
+            theirs.line = wing.line;
+            copy.gameObject.SetActive(false);
+            new GameObject("Online Figures").AddComponent<OnlineFigures>().template = copy;
+        }
+
+        static void BuildHeli(RiderMotor rider, Material flakes, NpcCrowd crowd)
         {
             var heli = HeliBuilder.Build(Folder, rider, MakeMaterial, MakeGlass);
             heli.snowMaterial = flakes;
             // The craft is drawn as three pieces: the hull and its two rotors.
             StaticMerger.Fuse("Heli Hull", heli.craft.Find("Hull"));
+            // The pilot: one of the crowd, sitting, in the same body and clothes as everyone else.
+            if (crowd && crowd.wardrobes != null && crowd.wardrobes.Length > 0)
+            {
+                var clothes = crowd.wardrobes[Mathf.Min(crowd.wardrobes.Length - 1, 16)];
+                if (clothes.sit != null && clothes.sit.mesh)
+                {
+                    var pilot = new GameObject("Pilot");
+                    pilot.transform.SetParent(heli.craft, false);
+                    // Hips on the seat (its top 0.6 up), feet on the cabin floor behind the nose's curve.
+                    pilot.transform.localPosition = new Vector3(0.36f, 0.6f - RiderPoser.SeatHeight, 1.02f);
+                    pilot.AddComponent<MeshFilter>().sharedMesh = clothes.sit.mesh;
+                    var drawn = pilot.AddComponent<MeshRenderer>();
+                    drawn.sharedMaterials = clothes.sit.materials;
+                    drawn.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                }
+            }
             StaticMerger.Fuse("Heli Main Rotor", heli.mainRotor);
             StaticMerger.Fuse("Heli Tail Rotor", heli.tailRotor);
             rider.GetComponent<InteractionSystem>().heli = heli;
@@ -706,7 +770,7 @@ namespace Mountain.EditorTools
             board.localRotation = Quaternion.Euler(0f, 90f, 0f);
             Add(board, PrimitiveType.Cube, MakePlanks(), new Vector3(0f, 2f, 0f), new Vector3(4.4f, 1.1f, 0.1f));
             Add(board, PrimitiveType.Cube, MakeMaterial("SignPost", new Color(0.24f, 0.17f, 0.1f), 0.1f), new Vector3(0f, 0.9f, 0.1f), new Vector3(0.14f, 2f, 0.14f));
-            SignBuilder.Text(board, "HELİ-SKİ\nF: bin", new Vector3(0f, 2f, -0.07f), 0f, 0.36f);
+            SignBuilder.Text(board, "HELİ-SKİ\nBiniş: F", new Vector3(0f, 2f, -0.07f), 0f, 0.36f);
 
             var use = new GameObject("Use Helicopter").AddComponent<Interactable>();
             use.transform.position = pad + new Vector3(2.4f, -0.3f, 0f);

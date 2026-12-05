@@ -56,6 +56,7 @@ namespace Mountain
 
         void LateUpdate()
         {
+            if (!motor) return;
             var emote = motor.Emote;
             bool smoking = emote == Emote.Cigarette;
             float sip = smoking ? EmoteInfo.Raise(motor.EmoteTime) : 0f;
@@ -70,12 +71,14 @@ namespace Mountain
             if (!animator || animator.props == null) return;
 
             var wind = motor.Wind * 0.06f;
-            if (smoking && sip < 0.5f)
+            int propIndex = (int)emote - 1;
+            if (smoking && sip < 0.5f && propIndex >= 0 && propIndex < animator.props.Length && animator.props[propIndex])
             {
-                var tip = animator.props[(int)emote - 1].TransformPoint(new Vector3(0f, 0f, 0.088f));
+                var tip = animator.props[propIndex].TransformPoint(new Vector3(0f, 0f, 0.088f));
                 // The thread thickens and thins, and sways as it climbs.
                 float curl = Mathf.PerlinNoise(Time.time * 0.8f, 2.4f);
-                for (due += Time.deltaTime * (22f + 24f * curl); due >= 1f; due -= 1f)
+                int count = SnowSprayPhysics.ConsumePending(ref due, 22f + 24f * curl, Time.deltaTime, 12);
+                for (int i = 0; i < count; i++)
                     thread.Emit(new ParticleSystem.EmitParams
                     {
                         position = tip + Random.insideUnitSphere * 0.003f,
@@ -91,10 +94,12 @@ namespace Mountain
             breath -= Time.deltaTime;
             if (breath > 1.25f) return;
             var head = animator.head;
+            if (!head) return;
             var mouth = head.TransformPoint(new Vector3(0f, -0.35f, 0.62f));
             var out_ = (head.forward + head.right * aside + Vector3.down * 0.12f).normalized;
             // Strong at first, tailing off as the lungs empty.
-            for (puffDue += Time.deltaTime * 60f * deep * Mathf.Clamp01(breath); puffDue >= 1f; puffDue -= 1f)
+            int puffs = SnowSprayPhysics.ConsumePending(ref puffDue, 60f * deep * Mathf.Clamp01(breath), Time.deltaTime, 16);
+            for (int i = 0; i < puffs; i++)
                 cloud.Emit(new ParticleSystem.EmitParams
                 {
                     position = mouth + Random.insideUnitSphere * 0.012f,

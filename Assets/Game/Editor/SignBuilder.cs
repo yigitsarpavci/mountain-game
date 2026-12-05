@@ -204,7 +204,7 @@ namespace Mountain.EditorTools
         {
             int park = MountainShape.Map.ParkPiste;
             if (park < 0) return;
-            foreach (var (distance, text) in new[] { (174f, "RAY PARKI\nA/D çevir • Space atla"), (288f, "HALFPIPE\nDuvardan duvara") })
+            foreach (var (distance, text) in new[] { (174f, "RAY PARKI\nDönüş: A / D  •  Atlama: Boşluk"), (288f, "HALFPIPE\nDuvardan duvara") })
             {
                 var along = MountainShape.PisteDirection(park, distance);
                 var at = MountainShape.Pistes[park].PointAt(distance) + new Vector2(along.z, -along.x) * 22f;
@@ -228,7 +228,7 @@ namespace Mountain.EditorTools
                 var top = new Vector3(topSpot.x, 0f, topSpot.y);
                 taken.Add(new Vector2(bottom.x, bottom.z));
                 Standing(parent, new Vector2(bottom.x, bottom.z), -down,
-                         $"{def.Name.ToUpper(Turkish)}\n{LiftLayout.KindName(def.Kind)} • F ile bin", neutral, 6.4f, 1.8f, 0.52f);
+                         $"{def.Name.ToUpper(Turkish)}\n{LiftLayout.KindName(def.Kind)} • Biniş: F", neutral, 6.4f, 1.8f, 0.52f);
                 Standing(parent, new Vector2(top.x, top.z), down,
                          def.Kind == LiftKind.Gondola ? $"{def.Name}\nVadiye iniş" : $"{def.Name}\nSon durak", neutral, 5.4f, 1.6f, 0.48f);
             }

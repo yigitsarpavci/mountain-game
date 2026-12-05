@@ -19,6 +19,7 @@ namespace Mountain
         [Header("People: where they stand or sit, in this order")]
         public Transform[] standing;                // croupier, blackjack dealer, cashier, bartender
         public Transform[] seated;                  // three poker players, then others
+        public Transform[] idlers;                  // customers standing about: watching, chatting, queueing
         public Transform waiterHome, aisle;
 
         static readonly int[] Values = { 500, 100, 25, 5, 1 };
@@ -32,8 +33,13 @@ namespace Mountain
 
         readonly List<Move> moves = new();
         readonly List<(Transform thing, float at)> doomed = new();
-        Puppet[] staff, guests;
+        Puppet[] staff, guests, loungers;
         float[] dealingAt;
+
+        // ----- sounds: a few sources that take turns, and the murmur of the room -----
+        const int Voices = 8;
+        AudioSource[] voices, murmur;
+        int nextVoice;
 
         // ----- the waiter -----
         public enum Errand { Waiting, Bringing, Serving, Returning }
@@ -48,6 +54,7 @@ namespace Mountain
 
         void Start()
         {
+            MakeSounds();
             if (!crowd || !crowd.template) return;
             staff = new Puppet[standing.Length];
             for (int i = 0; i < standing.Length; i++)
@@ -59,11 +66,17 @@ namespace Mountain
             guests = new Puppet[seated.Length];
             for (int i = 0; i < seated.Length; i++)
             {
-                guests[i] = crowd.MakePuppet(seated[i], i * 2 + 3);
+                guests[i] = crowd.MakePuppet(seated[i], i * 3 + 3);
                 guests[i].Pose(new PoseInput { Sit = 1f }, MoveKind.Walk, 0f);
             }
             dealingAt = new float[standing.Length];
             for (int i = 0; i < dealingAt.Length; i++) dealingAt[i] = -100f;
+            loungers = new Puppet[idlers != null ? idlers.Length : 0];
+            for (int i = 0; i < loungers.Length; i++)
+            {
+                loungers[i] = crowd.MakePuppet(idlers[i], i * 5 + 2);
+                loungers[i].Pose(default, MoveKind.Walk, 0f);
+            }
             waiter = crowd.MakePuppet(waiterHome, 1);
             waiter.Pose(default, MoveKind.Walk, 0f);
             if (trayTemplate)
@@ -72,6 +85,62 @@ namespace Mountain
                 tray.localPosition = new Vector3(0.27f, 1.2f, 0.34f);
                 tray.gameObject.SetActive(false);
             }
+        }
+
+        void MakeSounds()
+        {
+            voices = new AudioSource[Voices];
+            for (int i = 0; i < Voices; i++)
+            {
+                voices[i] = new GameObject("Casino Sound").AddComponent<AudioSource>();
+                voices[i].transform.SetParent(transform, false);
+                voices[i].playOnAwake = false;
+                voices[i].spatialBlend = 0.85f;
+                voices[i].minDistance = 2.5f;
+                voices[i].maxDistance = 22f;
+                voices[i].rolloffMode = AudioRolloffMode.Linear;
+            }
+            var bed = new GameObject("Casino Murmur").AddComponent<AudioSource>();
+            bed.transform.SetParent(transform, false);
+            bed.loop = true;
+            bed.playOnAwake = false;
+            bed.spatialBlend = 0f;
+            bed.volume = 0f;
+            murmur = new[] { bed };
+        }
+
+        /// <summary>Plays a casino sound where it happens. It is heard from near, and fades with distance.</summary>
+        public void Sound(CasinoSounds.Kind kind, Vector3 at, float volume = 1f, float delay = 0f)
+        {
+            if (voices == null) return;
+            // The next source that is free, or else the one that has been playing longest.
+            AudioSource source = null;
+            for (int i = 0; i < Voices && !source; i++)
+            {
+                var candidate = voices[(nextVoice + i) % Voices];
+                if (!candidate.isPlaying) source = candidate;
+            }
+            source ??= voices[nextVoice];
+            nextVoice = (nextVoice + 1) % Voices;
+            source.transform.position = at;
+            source.clip = CasinoSounds.Clip(kind);
+            source.volume = Mathf.Clamp01(volume) * GameSettings.Effects;
+            source.pitch = Random.Range(0.95f, 1.05f);
+            if (delay > 0f) source.PlayDelayed(delay);
+            else source.Play();
+        }
+
+        /// <summary>The murmur is up in the room, quieter at the door, and gone outside.</summary>
+        void Hum(bool inside, bool atDoor)
+        {
+            var bed = murmur != null ? murmur[0] : null;
+            if (!bed) return;
+            float wanted = (inside ? 0.3f : atDoor ? 0.1f : 0f) * GameSettings.Effects;
+            if (!bed.clip && wanted > 0f) bed.clip = CasinoSounds.Murmur;          // made on first need
+            if (!bed.clip) return;
+            bed.volume = Mathf.MoveTowards(bed.volume, wanted, Time.deltaTime * 0.25f);
+            if (bed.volume > 0.001f && !bed.isPlaying) bed.Play();
+            else if (bed.volume <= 0.001f && wanted <= 0f && bed.isPlaying) bed.Pause();
         }
 
         /// <summary>A member of staff makes a dealing movement.</summary>
@@ -145,6 +214,7 @@ namespace Mountain
         /// <summary>Winnings tumble out and come to rest, then are gathered up.</summary>
         public void SpillChips(Vector3 at, int amount)
         {
+            Sound(CasinoSounds.Kind.Chips, at, 0.9f);
             var chips = ChipsFor(Mathf.Min(amount, 3000), 14);
             for (int i = 0; i < chips.Count; i++)
             {
@@ -306,6 +376,29 @@ namespace Mountain
             return pose;
         }
 
+        /// <summary>A customer standing about: shifting, looking round, sipping a drink, now and then making a point.</summary>
+        static PoseInput IdlerPose(int who, float now, out bool drinking)
+        {
+            int seed = 110 + who;
+            var pose = new PoseInput
+            {
+                Edge = (Mathf.PerlinNoise(now * 0.2f, who * 6.1f) - 0.5f) * 0.6f,
+                Look = (Mathf.PerlinNoise(who * 4.3f, now * 0.15f) - 0.5f) * 56f
+            };
+            float t = Rhythm.Since(now, seed, 9f, 4.6f, out int index);
+            float choice = Rhythm.Hash(index, seed + 1);
+            drinking = t >= 0f && t < 3.6f && choice < 0.4f;
+            if (t < 0f || t > 4.6f) return pose;
+            if (drinking) { pose.Hold = 1f; pose.Sip = EmoteInfo.Raise(t); }
+            else if (choice < 0.75f && t < 2.8f)
+            {
+                // Talking, with a hand to help.
+                pose.Hold = 0.6f;
+                pose.Sip = 0.18f + 0.2f * Mathf.PerlinNoise(t * 3f, seed);
+            }
+            return pose;
+        }
+
         Camera cachedCam;
 
         void Update()
@@ -330,9 +423,10 @@ namespace Mountain
             }
 
             // The people are only worth moving while someone is inside (or right at the door of) the casino.
-            if (staff == null) return;
             if (!cachedCam) cachedCam = Camera.main;
             bool seen = cachedCam && room && room.Contains(cachedCam.transform.position, 4f);
+            Hum(seen && room.Contains(cachedCam.transform.position), seen);
+            if (staff == null) return;
             float dt = Time.deltaTime;
             // A waiter on an errand carries on unwatched, or the order would hang until you came back.
             if (seen || Waiter != Errand.Waiting) WalkWaiter(dt);
@@ -348,6 +442,12 @@ namespace Mountain
                 var pose = GuestPose(i, now, out bool drinking);
                 guests[i].Hold(MoveKind.Walk, false, drinking && i % 2 == 0 ? Emote.Beer : Emote.None);
                 guests[i].Pose(pose, MoveKind.Walk, dt, 6f);
+            }
+            for (int i = 0; i < loungers.Length; i++)
+            {
+                var pose = IdlerPose(i, now, out bool drinking);
+                loungers[i].Hold(MoveKind.Walk, false, drinking ? Emote.Beer : Emote.None);
+                loungers[i].Pose(pose, MoveKind.Walk, dt, 6f);
             }
         }
     }

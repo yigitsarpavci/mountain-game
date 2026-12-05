@@ -13,7 +13,7 @@ namespace Mountain
             { 0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23, 10, 5, 24, 16, 33, 1, 20, 14, 31, 9, 22, 18, 29, 7, 28, 12, 35, 3, 26 };
 
         public Transform wheel, ball;           // the ball is a child of the wheel's parent
-        public Transform[] betSpots;            // on the cloth, one for each CasinoGames.Bet
+        public Transform[] betSpots;            // on the cloth, one for each place: see RouletteBet.Spot
         public TextMesh display;
 
         float began = -100f, wheelAngle, ballAngle, fromBall;
@@ -26,7 +26,7 @@ namespace Mountain
         /// <summary>The angle, on the wheel, of a number's pocket (degrees).</summary>
         public static float PocketAngle(int value) => System.Array.IndexOf(Order, value) * 360f / Order.Length;
 
-        public void Spin(int result, int payout, CasinoGames.Bet bet, int amount)
+        public void Spin(int result, int payout, RouletteBet bet, int amount)
         {
             number = result;
             paid = payout;
@@ -35,7 +35,12 @@ namespace Mountain
             fromBall = ballAngle;
             display.text = "...";
             if (stake) Destroy(stake.gameObject);
-            if (floor) stake = floor.Stack(betSpots[(int)bet].position, amount);
+            if (!floor) return;
+            // A cloth built before the bets were added has fewer places: the stake goes on its first.
+            var place = betSpots[bet.Spot < betSpots.Length ? bet.Spot : 0];
+            stake = floor.Stack(place.position, amount);
+            floor.Sound(CasinoSounds.Kind.Chips, place.position, 0.8f);
+            floor.Sound(CasinoSounds.Kind.Ball, wheel.position, 1f, 0.5f);
         }
 
         /// <summary>Where the ball is round the wheel's own face while it runs: it ends on the pocket.</summary>
@@ -66,7 +71,11 @@ namespace Mountain
             landed = true;
             display.text = number.ToString();
             if (!floor || !stake) return;
-            if (paid > 0) floor.SpillChips(stake.position, paid);
+            if (paid > 0)
+            {
+                floor.SpillChips(stake.position, paid);
+                floor.Sound(CasinoSounds.Kind.Win, stake.position, 0.8f, 0.3f);
+            }
             else floor.Sweep(stake, transform.position + Vector3.up * 0.8f);
             stake = paid > 0 ? stake : null;
         }

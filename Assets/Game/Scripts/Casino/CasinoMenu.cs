@@ -10,7 +10,7 @@ namespace Mountain
     [RequireComponent(typeof(InteractionSystem))]
     public class CasinoMenu : MonoBehaviour
     {
-        const float PanelHeight = 292f, PanelWidth = 1180f;
+        const float PanelHeight = 292f, RoulettePanelHeight = 344f, PanelWidth = 1180f;
         static readonly int[] Stakes = { 10, 20, 50, 100 };
         // Drinks are on the house, as they are in a casino.
         static readonly (string name, Emote emote)[] Drinks =
@@ -25,19 +25,18 @@ namespace Mountain
         static readonly int[] Amounts = { 100, 250, 500 };          // and a last button for everything
         static readonly string[] AmountLabels = { "100", "250", "500", "Hepsi" };
 
-        static readonly (string label, CasinoGames.Bet bet)[] Bets =
-        {
-            ("Kırmızı 2x", CasinoGames.Bet.Red), ("Siyah 2x", CasinoGames.Bet.Black), ("Çift 2x", CasinoGames.Bet.Even),
-            ("Tek 2x", CasinoGames.Bet.Odd), ("Sıfır 36x", CasinoGames.Bet.Zero)
-        };
+        // What each of the roulette's group bets is called, with its payout.
+        static readonly string[] OutsideLabels = System.Array.ConvertAll(CasinoRules.Outside, b => $"{b.Label} {b.Multiplier}x");
 
         readonly UiKit ui = new();
         InteractionSystem system;
         System.Random random;
-        Blackjack blackjack;
-        PokerGame poker;
-        GUIStyle button;
+        BlackjackRound blackjack;
+        PokerTable poker;
         int stake = 20;
+        int number = 17;                // the number a straight roulette bet is on
+        int raiseAmount;                // what the poker bet or raise buttons would put in
+        (int round, bool facing) raiseFor = (-1, false);
         bool drinks;
         float shownChips;
         string outcome = "";
@@ -51,7 +50,8 @@ namespace Mountain
 
         // Words that are drawn every frame but change only now and then.
         CachedText<(int chips, int coins)> money;
-        CachedText<int> machineTitle, machineRule, needText, cashOutText, betText, callText, potText, openText;
+        CachedText<int> machineTitle, machineRule, needText, cashOutText, callText, potText, openText, amountText, straightText, insureText, splitText;
+        CachedText<(int, bool)> raiseText;
         string blackjackHidden = "", blackjackOpen = "", pokerLine = "";
 
         void Awake()
@@ -59,8 +59,8 @@ namespace Mountain
             useGUILayout = false;
             system = GetComponent<InteractionSystem>();
             random = new System.Random();
-            blackjack = new Blackjack(random);
-            poker = new PokerGame(random);
+            blackjack = new BlackjackRound(random);
+            poker = new PokerTable(random);
         }
 
         void Start() => shownChips = Wallet.Chips;
@@ -69,8 +69,8 @@ namespace Mountain
 
         public int Stake { get => stake; set => stake = value; }
         public string Outcome => outcome;
-        public Blackjack Blackjack => blackjack;
-        public PokerGame Poker => poker;
+        public BlackjackRound Blackjack => blackjack;
+        public PokerTable Poker => poker;
         /// <summary>True while a stake is on a table: a hand being played, or a win not yet handed over.</summary>
         public bool StakeInPlay => Waiting || !blackjack.Over || !poker.Over;
 
@@ -86,21 +86,20 @@ namespace Mountain
             int paid = station.Machine.Payout(reels, stake);
             station.Spin(reels, paid);
             outcome = "";
-            Owe(station, paid, paid > 0 ? $"Kazandın: {paid}!" : "Bu sefer olmadı");
+            Owe(station, paid, paid > 0 ? $"Kazandınız: {paid}" : "Kaybettiniz");
             return true;
         }
 
-        public bool SpinRoulette(CasinoGames.Bet bet)
+        public bool SpinRoulette(RouletteBet bet)
         {
             if (CasinoStation.Active is not RouletteStation station || !Ready || !Wallet.SpendChips(stake)) return false;
             played = station;
-            int number = random.Next(37);
-            int paid = CasinoGames.RoulettePayout(bet, number, stake);
-            station.Spin(number, paid, bet, stake);
+            int result = random.Next(37);
+            int paid = CasinoRules.RoulettePayout(bet, result, stake);
+            station.Spin(result, paid, bet, stake);
             if (station.floor) station.floor.Gesture(0);
-            string colour = number == 0 ? "yeşil" : CasinoGames.IsRed(number) ? "kırmızı" : "siyah";
-            outcome = "Top dönüyor...";
-            Owe(station, paid, $"{number} {colour}  -  " + (paid > 0 ? $"kazandın: {paid}" : "kasa aldı"));
+            outcome = $"{bet.Label}: top dönüyor...";
+            Owe(station, paid, $"{CasinoRules.RouletteWords(result)}  -  " + (paid > 0 ? $"Kazandınız: {paid}" : "Kasa kazandı"));
             return true;
         }
 
@@ -118,34 +117,72 @@ namespace Mountain
 
         public void BlackjackMove(bool hit)
         {
-            if (blackjack.Over || CasinoStation.Active is not CardStation { game: CasinoGame.Blackjack } table) return;
+            if (!blackjack.Playing || CasinoStation.Active is not CardStation { game: CasinoGame.Blackjack } table) return;
             if (hit) blackjack.Hit();
             else blackjack.Stand();
             ShowBlackjack(table);
         }
 
+        /// <summary>Doubles the bet on the hand (costing the same again), takes one card and stands.</summary>
+        public bool DoubleDown()
+        {
+            if (CasinoStation.Active is not CardStation { game: CasinoGame.Blackjack } table || !blackjack.CanDouble) return false;
+            if (!Wallet.SpendChips(blackjack.DoubleCost)) return false;
+            blackjack.DoubleDown();
+            ShowBlackjack(table);
+            return true;
+        }
+
+        /// <summary>Two cards of one count become two hands, the second with a bet like the first.</summary>
+        public bool SplitHand()
+        {
+            if (CasinoStation.Active is not CardStation { game: CasinoGame.Blackjack } table || !blackjack.CanSplit || table.hands.Length < 3) return false;
+            if (!Wallet.SpendChips(blackjack.SplitCost)) return false;
+            blackjack.SplitHand();
+            ShowBlackjack(table);
+            return true;
+        }
+
+        /// <summary>Answers the dealer's ace: insurance costs half the stake and pays 2 to 1 if the dealer has blackjack.</summary>
+        public bool Insure(bool take)
+        {
+            if (CasinoStation.Active is not CardStation { game: CasinoGame.Blackjack } table || !blackjack.InsuranceOffered) return false;
+            if (take)
+            {
+                if (!Wallet.SpendChips(blackjack.InsuranceCostNow)) return false;
+                blackjack.TakeInsurance();
+            }
+            else blackjack.DeclineInsurance();
+            ShowBlackjack(table);
+            return true;
+        }
+
         public bool DealPoker()
         {
             if (CasinoStation.Active is not CardStation { game: CasinoGame.Poker } table || !Ready
-                || Wallet.Chips < PokerGame.MostExposure(stake)) return false;
+                || Wallet.Chips < PokerTable.MostExposure(stake)) return false;
             played = table;
             table.Clear();
-            poker.Deal(stake);
+            poker.Deal(stake, Wallet.Chips);
+            raiseFor = (-1, false);
             outcome = "";
             if (table.floor) table.floor.Gesture(1);
             ShowPoker(table, 0);
             return true;
         }
 
-        public enum PokerAction { Fold, Check, Bet, Call }
+        public enum PokerAction { Fold, Check, Bet, Call, Raise }
 
-        public void PokerMove(PokerAction action)
+        /// <param name="amount">For a bet: how much; for a raise: the whole amount in this round. 0 takes the panel's amount.</param>
+        public void PokerMove(PokerAction action, int amount = 0)
         {
             if (poker.Over || CasinoStation.Active is not CardStation { game: CasinoGame.Poker } table) return;
             int before = poker.PlayerPaid;
+            if (amount <= 0) amount = raiseAmount;
             if (action == PokerAction.Fold) poker.Fold();
             else if (action == PokerAction.Check) poker.Check();
-            else if (action == PokerAction.Bet) poker.Bet();
+            else if (action == PokerAction.Bet) poker.Bet(amount);
+            else if (action == PokerAction.Raise) poker.Raise(amount);
             else poker.Call();
             ShowPoker(table, before);
         }
@@ -168,8 +205,13 @@ namespace Mountain
             if (blackjack == null) return;
             if (!blackjack.Over)
             {
-                blackjack.Stand();
+                blackjack.StandAll();
                 Wallet.WinChips(blackjack.Payout);
+            }
+            if (poker != null && !poker.Over)
+            {
+                Wallet.WinChips(poker.PlayerPaid);
+                poker.Fold();
             }
             Wallet.WinChips(owed);
             owed = 0;
@@ -186,7 +228,7 @@ namespace Mountain
             // A hand left on the table is settled as it stands.
             if (played && CasinoStation.Active != played)
             {
-                if (played.game == CasinoGame.Blackjack && !blackjack.Over) { blackjack.Stand(); ShowBlackjack((CardStation)played); }
+                if (played.game == CasinoGame.Blackjack && !blackjack.Over) { blackjack.StandAll(); ShowBlackjack((CardStation)played); }
                 if (played.game == CasinoGame.Poker && !poker.Over)
                 {
                     int already = poker.PlayerPaid;          // leaving the hand costs nothing more
@@ -202,10 +244,15 @@ namespace Mountain
         void PayOut()
         {
             Wallet.WinChips(owed);
+            if (owed > 0 && owedAt is CardStation && owedAt.floor) owedAt.floor.Sound(CasinoSounds.Kind.Win, owedAt.transform.position + Vector3.up * 1f, 0.8f);
             // Won after you had already walked out: it goes straight into your wallet.
             var floor = owedAt ? owedAt.floor : null;
             if (floor && floor.room && !floor.room.Contains(system.rider.transform.position, 0.3f)) Wallet.CashOut();
-            if (!string.IsNullOrEmpty(owedWords)) outcome = owedWords;
+            if (!string.IsNullOrEmpty(owedWords))
+            {
+                if (CasinoStation.Active == owedAt) outcome = owedWords;
+                else if (system) system.Say(owedWords);
+            }
             settle?.Invoke();
             owed = 0;
             owedAt = null;
@@ -224,26 +271,28 @@ namespace Mountain
 
         bool Button(Rect rect, string text, bool enabled = true, bool chosen = false, int size = 22)
         {
-            button ??= new GUIStyle { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
-            button.fontSize = size;
-            bool over = enabled && rect.Contains(Event.current.mousePosition);
-            ui.Panel(rect, chosen || over ? UiKit.Accent : !enabled ? new Color(0.3f, 0.32f, 0.38f, 0.65f) : new Color(0.18f, 0.24f, 0.36f, 0.96f));
-            button.normal.textColor = chosen || over ? new Color(0.1f, 0.05f, 0f) : enabled ? Color.white : new Color(1f, 1f, 1f, 0.55f);
-            GUI.Label(rect, text, button);
-            return enabled && GUI.Button(rect, GUIContent.none, GUIStyle.none);
+            bool padPressed = nav.Next(rect, enabled, out bool focused);
+            bool over = enabled && ((!PadNav.UsingPad && rect.Contains(Event.current.mousePosition)) || focused);
+            ui.ButtonFace(rect, text, size - 1, enabled, over, chosen);
+            return enabled && (GUI.Button(rect, GUIContent.none, GUIStyle.none) || padPressed);
         }
+
+        readonly PadNav nav = new();
 
         void OnGUI()
         {
+            if (GameMenu.IsOpen) return;
             if (system.Open != InteractionSystem.Screen_.Casino || MapView.IsOpen || !UiKit.Wanted(Event.current.type)) return;
             var station = CasinoStation.Active;
             var counter = system.Counter;
             if (!station && !counter) return;
             GUI.depth = -5;
+            nav.Begin();
             // On a narrow screen the whole panel is drawn smaller, so nothing is cut off.
             ui.Begin(PanelWidth + 30f);
-            var card = new Rect(ui.Width * 0.5f - PanelWidth * 0.5f, ui.Height - PanelHeight - 18f, PanelWidth, PanelHeight);
-            ui.Panel(card, new Color(0.03f, 0.05f, 0.1f, 0.88f));
+            float height = station is RouletteStation ? RoulettePanelHeight : PanelHeight;
+            var card = new Rect(ui.Width * 0.5f - PanelWidth * 0.5f, ui.Height - height - 18f, PanelWidth, height);
+            ui.Sheet(card, new Color(0.045f, 0.062f, 0.095f, 0.92f));
 
             if (station is SlotStation slot && machineTitle.Stale(slot.machine))
                 machineTitle.Text = $"{slot.Machine.Name}  |  {slot.Machine.Style}";
@@ -254,7 +303,7 @@ namespace Mountain
             };
             ui.Label(new Rect(card.x + 30, card.y + 10, 640, 40), title, 29, Color.white, TextAnchor.MiddleLeft, true);
             var held = (Mathf.RoundToInt(shownChips), Wallet.Coins);
-            if (money.Stale(held)) money.Text = $"Fiş: {held.Item1:N0}     Cüzdan: {held.Item2:N0}";
+            if (money.Stale(held)) money.Text = $"Fiş: {UiKit.FormatNumber(held.Item1)}     Cüzdan: {UiKit.FormatNumber(held.Item2)}";
             ui.Label(new Rect(card.xMax - 520, card.y + 10, 490, 40), money.Text, 25, UiKit.Accent, TextAnchor.MiddleRight, true);
             var body = new Rect(card.x + 30, card.y + 58, card.width - 60, card.height - 124);
 
@@ -266,6 +315,7 @@ namespace Mountain
                 for (int i = 0; i < Stakes.Length; i++)
                     if (Button(new Rect(body.x + 90 + i * 84, body.y, 76, 40), StakeLabels[i], idle || stake == Stakes[i], stake == Stakes[i]))
                         stake = Stakes[i];
+                if (station.game == CasinoGame.Roulette) StraightRow(body, idle);
                 var play = new Rect(body.x, body.y + 52, body.width, body.height - 52);
                 switch (station.game)
                 {
@@ -274,11 +324,11 @@ namespace Mountain
                     case CasinoGame.Blackjack: BlackjackRow(play, (CardStation)station); break;
                     default: PokerRow(play, (CardStation)station); break;
                 }
-                int needed = station.game == CasinoGame.Poker ? PokerGame.MostExposure(stake) : stake;
-                if (idle && Wallet.Chips < needed)
+                int needed = station.game == CasinoGame.Poker ? PokerTable.MostExposure(stake) : stake;
+                if (idle && Wallet.Chips < needed && station.game != CasinoGame.Roulette)
                 {
                     if (needText.Stale(needed)) needText.Text = $"En az {needed} fiş gerekir: girişteki kasadan fiş al.";
-                    ui.Label(new Rect(body.x + 450, body.y, 700, 40), needText.Text, 21, UiKit.Soft);
+                    ui.Label(new Rect(body.x + 450, body.y, body.width - 450, 40), needText.Text, 21, UiKit.Soft);
                 }
             }
             Footer(new Rect(card.x + 30, card.yMax - 58, card.width - 60, 44), station);
@@ -333,12 +383,12 @@ namespace Mountain
                 if (Button(new Rect(body.x + i * 190, body.y + 48, 180, 52), AmountLabels[i], free && amount > 0 && coins >= amount) && Wallet.CashIn(amount))
                     counter.Exchange(amount, true);
             }
-            if (cashOutText.Stale(chips)) cashOutText.Text = $"Fişleri bozdur  (+{chips:N0})";
+            if (cashOutText.Stale(chips)) cashOutText.Text = $"Fişleri bozdur  (+{UiKit.FormatNumber(chips)})";
             if (Button(new Rect(body.xMax - 330, body.y + 48, 330, 52), cashOutText.Text, free && chips > 0))
             {
                 int amount = Wallet.CashOut();
                 counter.Exchange(amount, false);
-                system.Say($"{amount:N0} kar parası cüzdanına döndü");
+                system.Say($"{UiKit.FormatNumber(amount)} kar parası cüzdanına döndü");
             }
             ui.Label(new Rect(body.x, body.y + 112, body.width, 36), "Yalnızca oyun parası: gerçek parayla alınmaz ve paraya çevrilmez.", 19, UiKit.Soft, TextAnchor.MiddleCenter);
         }
@@ -358,11 +408,35 @@ namespace Mountain
             ui.Label(new Rect(area.x, area.y + 70, area.width, 32), machineRule.Text, 20, UiKit.Soft);
         }
 
+        /// <summary>Beside the stakes: pick a number and bet on it alone (pays 36 to 1).</summary>
+        void StraightRow(Rect body, bool idle)
+        {
+            bool can = idle && Wallet.Chips >= stake;
+            ui.Label(new Rect(body.x + 450, body.y, 70, 40), "Sayı:", 23, Color.white, TextAnchor.MiddleLeft, true);
+            if (Button(new Rect(body.x + 520, body.y, 52, 40), "-", idle)) number = (number + 36) % 37;
+            var box = new Rect(body.x + 578, body.y, 70, 40);
+            ui.Panel(box, number == 0 ? new Color(0.05f, 0.5f, 0.2f, 0.95f) : CasinoGames.IsRed(number) ? new Color(0.75f, 0.06f, 0.08f, 0.95f) : new Color(0.06f, 0.06f, 0.08f, 0.95f));
+            if (straightText.Stale(number)) straightText.Text = number.ToString();
+            ui.Label(box, straightText.Text, 26, Color.white, TextAnchor.MiddleCenter, true);
+            if (Button(new Rect(body.x + 654, body.y, 52, 40), "+", idle)) number = (number + 1) % 37;
+            if (Button(new Rect(body.x + 720, body.y, 330, 40), "SAYIYA OYNA  36x", can, size: 20)) SpinRoulette(RouletteBet.Straight(number));
+        }
+
         void Roulette(Rect area, RouletteStation station, bool idle)
         {
-            for (int i = 0; i < Bets.Length; i++)
-                if (Button(new Rect(area.x + i * 226, area.y, 214, 56), Bets[i].label, idle && Wallet.Chips >= stake)) SpinRoulette(Bets[i].bet);
-            if (outcome.Length > 0) ui.Label(new Rect(area.x, area.y + 68, area.width, 36), outcome, 26, UiKit.Accent, TextAnchor.MiddleCenter, true);
+            // Six even-money bets over the dozens and the columns, which pay three times the stake.
+            bool can = idle && Wallet.Chips >= stake;
+            for (int i = 0; i < CasinoRules.Outside.Length; i++)
+            {
+                var rect = new Rect(area.x + (i % 6) * 188, area.y + (i / 6) * 54, 176, 46);
+                if (Button(rect, OutsideLabels[i], can, size: 20)) SpinRoulette(CasinoRules.Outside[i]);
+            }
+            if (outcome.Length > 0) ui.Label(new Rect(area.x, area.y + 110, area.width, 36), outcome, 26, UiKit.Accent, TextAnchor.MiddleCenter, true);
+            else if (idle && Wallet.Chips < stake)
+            {
+                if (needText.Stale(stake)) needText.Text = $"En az {stake} fiş gerekir: girişteki kasadan fiş al.";
+                ui.Label(new Rect(area.x, area.y + 110, area.width, 36), needText.Text, 21, UiKit.Soft, TextAnchor.MiddleCenter);
+            }
         }
 
         // ----- blackjack -----
@@ -376,20 +450,56 @@ namespace Mountain
         /// <summary>A blackjack card (1..13) as one of the 52 on the table, with a suit that stays put.</summary>
         static int TableCard(int card, int hand, int place) => ((hand * 5 + place * 3 + card) % 4) * 13 + (card == 1 ? 12 : card - 2);
 
+        /// <summary>Your hand (or both, once split) and the dealer's, as words.</summary>
+        string BlackjackWords(bool openDealer)
+        {
+            string mine;
+            if (!blackjack.Split) mine = $"Eliniz: {Hand(blackjack.Hands[0], false)}  = {CasinoGames.HandValue(blackjack.Hands[0])}";
+            else
+            {
+                var parts = new List<string>();
+                for (int h = 0; h < blackjack.HandCount; h++)
+                {
+                    string mark = !blackjack.Over && blackjack.Active == h ? "> " : "";
+                    parts.Add($"{mark}El {h + 1}: {Hand(blackjack.Hands[h], false)}  = {CasinoGames.HandValue(blackjack.Hands[h])}");
+                }
+                mine = string.Join("     ", parts);
+            }
+            string dealer = openDealer
+                ? $"{Hand(blackjack.Dealer, false)}  = {CasinoGames.HandValue(blackjack.Dealer)}"
+                : Hand(blackjack.Dealer, true);
+            return $"{mine}          Kasa: {dealer}";
+        }
+
         void ShowBlackjack(CardStation table)
         {
-            for (int i = 0; i < blackjack.Player.Count; i++) table.Put(0, i, blackjack.Player.Count, TableCard(blackjack.Player[i], 0, i), true);
+            bool two = blackjack.Split;
+            for (int h = 0; h < blackjack.HandCount; h++)
+            {
+                var hand = blackjack.Hands[h];
+                int spot = h == 0 ? 0 : 2;            // the split hand lies on a spot of its own, to the other side
+                float shift = two ? (h == 0 ? -0.36f : 0.36f) : 0f;
+                for (int i = 0; i < hand.Count; i++)
+                    table.Put(spot, i, hand.Count, TableCard(hand[i], h * 2, i), true, two ? 0.1f : 0.165f, shift);
+            }
             for (int i = 0; i < blackjack.Dealer.Count; i++) table.Put(1, i, blackjack.Dealer.Count, TableCard(blackjack.Dealer[i], 1, i), blackjack.Over || i != 1);
+            for (int h = 0; h < BlackjackRound.MaxHands; h++) table.Chips(h, blackjack.Bets[h]);
+            table.Chips(2, blackjack.Insurance);
             if (table.floor) table.floor.Gesture(1);
             // The dealer's second card stays secret until the table has shown the end of the hand.
-            string mine = $"Sen: {Hand(blackjack.Player, false)}  = {CasinoGames.HandValue(blackjack.Player)}          Kasa: ";
-            blackjackHidden = mine + Hand(blackjack.Dealer, true);
-            blackjackOpen = blackjack.Over ? $"{mine}{Hand(blackjack.Dealer, false)}  = {CasinoGames.HandValue(blackjack.Dealer)}" : blackjackHidden;
+            blackjackHidden = BlackjackWords(false);
+            blackjackOpen = blackjack.Over ? BlackjackWords(true) : blackjackHidden;
             if (!blackjack.Over) return;
             var at = table;
             int paid = blackjack.Payout;
-            Owe(table, paid, blackjack.Result + (paid > 0 ? $"  (+{paid})" : ""),
-                () => at.Collect(0, paid > 0 ? at.hands[0].position : at.shoe.position));      // yours again, or the house's
+            bool first = blackjack.HandPayout[0] > 0, second = blackjack.HandPayout[1] > 0, insured = blackjack.InsurancePayout > 0;
+            Owe(table, paid, blackjack.Result + (paid > 0 ? $"  (+{paid})" : ""), () =>
+            {
+                // Yours again, or the house's.
+                at.Collect(0, first ? at.hands[0].position : at.shoe.position);
+                at.Collect(1, second ? at.hands[0].position : at.shoe.position);
+                at.Collect(2, insured ? at.hands[0].position : at.shoe.position);
+            });
         }
 
         void BlackjackRow(Rect area, CardStation table)
@@ -399,12 +509,26 @@ namespace Mountain
                 if (Button(new Rect(area.x, area.y, 300, 56), "KART DAĞIT", Ready && Wallet.Chips >= stake)) DealBlackjack();
                 Result(new Rect(area.x, area.y + 8, area.width, 40), outcome);
             }
+            else if (blackjack.InsuranceOffered)
+            {
+                // The dealer shows an ace: insurance is half the stake and pays 2 to 1 if the hole card makes blackjack.
+                int cost = blackjack.InsuranceCostNow;
+                if (insureText.Stale(cost)) insureText.Text = $"SİGORTA  ({cost})";
+                if (Button(new Rect(area.x, area.y, 270, 56), insureText.Text, !table.Busy && Wallet.Chips >= cost)) Insure(true);
+                else if (Button(new Rect(area.x + 282, area.y, 240, 56), "SİGORTASIZ", !table.Busy)) Insure(false);
+                ui.Label(new Rect(area.x + 540, area.y + 8, area.width - 540, 40), "Kasa as gösteriyor. Sigorta 2'ye 1 öder.", 21, UiKit.Soft);
+            }
             else
             {
-                if (Button(new Rect(area.x, area.y, 220, 56), "KART İSTE", !table.Busy)) BlackjackMove(true);
-                else if (Button(new Rect(area.x + 232, area.y, 220, 56), "DUR", !table.Busy)) BlackjackMove(false);
+                bool ready = !table.Busy;
+                if (Button(new Rect(area.x, area.y, 210, 56), "KART İSTE", ready)) BlackjackMove(true);
+                else if (Button(new Rect(area.x + 222, area.y, 150, 56), "DUR", ready)) BlackjackMove(false);
+                else if (Button(new Rect(area.x + 384, area.y, 270, 56), "İKİYE KATLA", ready && blackjack.CanDouble && Wallet.Chips >= blackjack.DoubleCost)) DoubleDown();
+                else if (Button(new Rect(area.x + 666, area.y, 150, 56), "BÖL", ready && blackjack.CanSplit && table.hands.Length > 2 && Wallet.Chips >= blackjack.SplitCost)) SplitHand();
+                if (blackjack.Split && splitText.Stale(blackjack.Active)) splitText.Text = $"El {blackjack.Active + 1} oynuyor";
+                if (blackjack.Split) ui.Label(new Rect(area.x + 830, area.y + 8, area.width - 830, 40), splitText.Text, 22, UiKit.Soft);
             }
-            if (blackjack.Player.Count == 0) return;
+            if (blackjack.Hands[0].Count == 0) return;
             bool open = blackjack.Over && !Waiting;
             ui.Label(new Rect(area.x, area.y + 68, area.width, 36), open ? blackjackOpen : blackjackHidden, 24, Color.white);
         }
@@ -413,10 +537,10 @@ namespace Mountain
         void ShowPoker(CardStation table, int paidBefore)
         {
             Wallet.SpendChips(poker.PlayerPaid - paidBefore);
-            for (int s = 0; s < PokerGame.Seats; s++)
+            for (int s = 0; s < PokerTable.Seats; s++)
                 for (int i = 0; i < 2; i++)
                     table.Put(s, i, 2, poker.Hands[s][i], s == 0 || (poker.Showdown && poker.In[s]), 0.158f);
-            for (int i = 0; i < poker.Board.Count; i++) table.Put(PokerGame.Seats, i, 5, poker.Board[i], true, 0.162f);
+            for (int i = 0; i < poker.Board.Count; i++) table.Put(PokerTable.Seats, i, 5, poker.Board[i], true, 0.162f);
             table.Chips(0, poker.Pot);
             pokerLine = PokerWords();
             if (!poker.Over) return;
@@ -425,7 +549,7 @@ namespace Mountain
             // Otherwise the pot slides to the winning opponent (or whoever stayed in the hand).
             int taker = poker.Winner > 0 ? poker.Winner : 2;
             if (poker.Winner <= 0)
-                for (int s = PokerGame.Seats - 1; s > 0; s--)
+                for (int s = PokerTable.Seats - 1; s > 0; s--)
                     if (poker.In[s]) taker = s;
             Owe(table, poker.Payout, poker.Result + (won ? $"  (+{poker.Payout})" : ""),
                 () => at.Collect(0, won ? at.hands[0].position : at.hands[taker].position));
@@ -435,9 +559,9 @@ namespace Mountain
         string PokerWords()
         {
             var words = new List<string>();
-            for (int s = 1; s < PokerGame.Seats; s++) words.Add($"{PokerGame.SeatNames[s]}: {poker.Said[s]}");
+            for (int s = 1; s < PokerTable.Seats; s++) words.Add($"{PokerTable.SeatNames[s]}: {poker.Said[s]}");
             var mine = new List<int>(poker.Board) { poker.Hands[0][0], poker.Hands[0][1] };
-            if (poker.Board.Count >= 3) words.Insert(0, $"Elin: {PokerHand.Names[PokerHand.Category(PokerHand.Evaluate(mine))]}");
+            if (poker.Board.Count >= 3) words.Insert(0, $"Eliniz: {PokerHand.Names[PokerHand.Category(PokerHand.Evaluate(mine))]}");
             return string.Join("      ", words);
         }
 
@@ -445,38 +569,57 @@ namespace Mountain
         {
             if (poker.Over)
             {
-                bool can = Ready && Wallet.Chips >= PokerGame.MostExposure(stake);
+                bool can = Ready && Wallet.Chips >= PokerTable.MostExposure(stake);
                 if (Button(new Rect(area.x, area.y, 300, 56), "KART DAĞIT", can)) DealPoker();
                 if (outcome.Length > 0) Result(new Rect(area.x, area.y + 8, area.width, 40), outcome);
                 else
                 {
-                    if (openText.Stale(stake)) openText.Text = $"El açmak için en az {PokerGame.MostExposure(stake)} fiş gerekir.";
-                    ui.Label(new Rect(area.x + 330, area.y + 8, 800, 40), openText.Text, 20, UiKit.Soft);
+                    if (openText.Stale(stake)) openText.Text = $"El açmak için en az {PokerTable.MostExposure(stake)} fiş gerekir.";
+                    ui.Label(new Rect(area.x + 330, area.y + 8, area.width - 330, 40), openText.Text, 20, UiKit.Soft);
                 }
             }
             else
             {
-                bool ready = !table.Busy;
-                if (Button(new Rect(area.x, area.y, 150, 56), "PAS", ready)) PokerMove(PokerAction.Fold);
+                bool ready = !table.Busy && poker.Waiting;
+                if (Button(new Rect(area.x, area.y, 110, 56), "PAS", ready)) PokerMove(PokerAction.Fold);
                 else if (poker.ToCall > 0)
                 {
                     if (callText.Stale(poker.ToCall)) callText.Text = $"GÖR  ({poker.ToCall})";
-                    if (Button(new Rect(area.x + 162, area.y, 230, 56), callText.Text, ready)) PokerMove(PokerAction.Call);
+                    if (Button(new Rect(area.x + 122, area.y, 200, 56), callText.Text, ready)) PokerMove(PokerAction.Call);
                 }
-                else
-                {
-                    if (Button(new Rect(area.x + 162, area.y, 170, 56), "BEKLE", ready)) PokerMove(PokerAction.Check);
-                    else
-                    {
-                        if (betText.Stale(poker.Stake)) betText.Text = $"BAHİS  ({poker.Stake})";
-                        if (Button(new Rect(area.x + 344, area.y, 230, 56), betText.Text, ready)) PokerMove(PokerAction.Bet);
-                    }
-                }
+                else if (Button(new Rect(area.x + 122, area.y, 200, 56), "BEKLE", ready)) PokerMove(PokerAction.Check);
+                SizeControls(area, ready);
                 if (potText.Stale(poker.Pot)) potText.Text = $"Pot: {poker.Pot}";
-                ui.Label(new Rect(area.x + 600, area.y + 8, 500, 40), potText.Text, 26, UiKit.Accent, TextAnchor.MiddleLeft, true);
+                ui.Label(new Rect(area.x + 480, area.y - 100, 300, 40), potText.Text, 26, UiKit.Accent, TextAnchor.MiddleCenter, true);
             }
             if (poker.Hands[0].Count == 0) return;
             ui.Label(new Rect(area.x, area.y + 68, area.width, 36), pokerLine, 23, Color.white);
+        }
+
+        /// <summary>Any bet from the ante up to the pot: step it, or take half the pot, the pot or everything.</summary>
+        void SizeControls(Rect area, bool ready)
+        {
+            bool opening = poker.CanBet, raising = poker.CanRaise;
+            if (!opening && !raising)
+            {
+                if (poker.Waiting) ui.Label(new Rect(area.x + 340, area.y + 8, area.width - 340, 40), poker.PlayerLeft <= 0 ? "Fişiniz kalmadı" : "Artırma sınırına gelindi", 20, UiKit.Soft);
+                return;
+            }
+            int low = opening ? poker.MinBet : poker.MinRaiseTo, high = opening ? poker.MaxBet : poker.MaxRaiseTo;
+            // A new round (or a bet to answer) starts again from the smallest amount.
+            var now = ((int)poker.Round, poker.ToCall > 0);
+            if (raiseFor != now) { raiseFor = now; raiseAmount = low; }
+            raiseAmount = Mathf.Clamp(raiseAmount, low, high);
+            int step = Mathf.Max(5, stake / 2);
+            if (Button(new Rect(area.x + 340, area.y, 50, 56), "-", ready && raiseAmount > low)) raiseAmount = Mathf.Max(low, raiseAmount - step);
+            if (amountText.Stale(raiseAmount)) amountText.Text = raiseAmount.ToString();
+            ui.Label(new Rect(area.x + 392, area.y, 100, 56), amountText.Text, 28, Color.white, TextAnchor.MiddleCenter, true);
+            if (Button(new Rect(area.x + 494, area.y, 50, 56), "+", ready && raiseAmount < high)) raiseAmount = Mathf.Min(high, raiseAmount + step);
+            if (Button(new Rect(area.x + 556, area.y, 92, 56), "½ Pot", ready, size: 19)) raiseAmount = poker.SizedBet(0.5f);
+            if (Button(new Rect(area.x + 656, area.y, 80, 56), "Pot", ready, size: 19)) raiseAmount = poker.SizedBet(1f);
+            if (Button(new Rect(area.x + 744, area.y, 92, 56), "Hepsi", ready, size: 19)) raiseAmount = high;
+            if (raiseText.Stale((raiseAmount, opening))) raiseText.Text = opening ? $"BAHİS  ({raiseAmount})" : $"ARTIR  ({raiseAmount})";
+            if (Button(new Rect(area.x + 848, area.y, 272, 56), raiseText.Text, ready)) PokerMove(opening ? PokerAction.Bet : PokerAction.Raise);
         }
     }
 }

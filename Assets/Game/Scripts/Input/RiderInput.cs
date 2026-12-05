@@ -17,7 +17,7 @@ namespace Mountain
         public bool ToggleCarPressed;
         public bool ToggleSnowmobilePressed;
         public bool ToggleSledPressed, ToggleHorsePressed, ToggleWingPressed;
-        public bool ToggleCarryPressed;     // gear in hand or on the back
+        public bool ToggleCarryPressed;     // gear in the hand, on the back or out of sight
         public bool ResetPressed;
         public int StationPressed;  // 0 = none, 1.. = travel to that station
     }

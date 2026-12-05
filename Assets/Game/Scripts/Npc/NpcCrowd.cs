@@ -11,7 +11,7 @@ namespace Mountain
     /// round the world's solid things (see ObstacleMap). Each is a single pre-posed mesh,
     /// swapped between poses, so a crowd costs very little.
     /// </summary>
-    public class NpcCrowd : MonoBehaviour
+    public partial class NpcCrowd : MonoBehaviour
     {
         [System.Serializable]
         public class Look
@@ -44,8 +44,10 @@ namespace Mountain
         /// <summary>A live figure in one of the crowd's colours.</summary>
         public Puppet MakePuppet(Transform parent, int colour)
         {
-            int c = ((colour % jackets.Length) + jackets.Length) % jackets.Length;
-            return Puppet.Make(template, parent, c % 2, jackets[c], trousers[c], trims[c]);
+            // The same as the frozen wardrobes: figure by colour % 2, clothes by colour / 2.
+            int w = Mathf.Abs(colour);
+            int c = (w / 2) % jackets.Length;
+            return Puppet.Make(template, parent, w % 2, jackets[c], trousers[c], trims[c]);
         }
         public Transform viewer;
         public Transform[] seats;           // places where someone sits
@@ -116,7 +118,7 @@ namespace Mountain
         readonly List<ChairRider> chairRiders = new();
 
         /// <summary>How many of the nearest people are posed live, and how near they must be.</summary>
-        public const int LiveFigures = 16;
+        public const int LiveFigures = 26;
         const float ComeAlive = 42f, FadeBack = 50f;
         const float LiftComeAlive = 32f, LiftFadeBack = 40f;
 
@@ -532,8 +534,9 @@ namespace Mountain
                     live = new Live { figure = MakePuppet(transform, person.colour) };
                     lives.Add(live);
                 }
-                int c = person.colour % jackets.Length;
-                live.figure.Dress(person.colour % 2, jackets[c], trousers[c], trims[c]);
+                int w = Mathf.Abs(person.colour);
+                int c = (w / 2) % jackets.Length;
+                live.figure.Dress(w % 2, jackets[c], trousers[c], trims[c]);
                 live.figure.gameObject.SetActive(true);
                 live.figure.transform.SetParent(person.body, false);
                 live.figure.Snap();
@@ -550,7 +553,7 @@ namespace Mountain
         /// or behind you. It still moves every frame; only its limbs wait.
         /// </summary>
         public static int PoseEvery(float range, bool behind) =>
-            behind && range > 6f ? 4 : range < 14f ? 1 : range < 28f ? 2 : 3;
+            behind && range > 4f ? 6 : range < 18f ? 1 : range < 32f ? 2 : 3;
 
         void Release(Live live)
         {
@@ -627,6 +630,8 @@ namespace Mountain
                     pose.Walk = Mathf.InverseLerp(0.15f, 1f, speed) * 0.95f;
                     // The same step as the still figures take, so nothing jumps on changing over.
                     pose.WalkPhase = Mathf.Repeat(p.walked, 1f) * Mathf.PI * 2f;
+                    // Everyone walks a little differently (fixed per person, from their random phase).
+                    pose.Style = Mathf.PerlinNoise(p.phase * 3.7f, 0.5f) * 2f - 1f;
                     if (speed < 0.15f)
                     {
                         pose.Edge = (Mathf.PerlinNoise(clock * 0.25f, p.phase) - 0.5f) * 0.5f;      // shifting their weight
@@ -789,7 +794,7 @@ namespace Mountain
                 {
                     // They take turns to talk; the others stand easy.
                     float beat = Mathf.PerlinNoise(clock * 0.32f, p.phase);
-                    bool gesture = beat > 0.56f && Mathf.Repeat(clock * 1.3f, 1f) < 0.62f;
+                    bool gesture = beat > 0.58f;       // held for as long as they have the word, never flicking
                     Wear(p, gesture ? p.clothes.talk : beat < 0.4f ? p.clothes.standRelaxed : p.clothes.stand);
                     // Never rooted: they turn a little from one to another, and away again.
                     p.body.rotation = p.home * Quaternion.Euler(0f, (Mathf.PerlinNoise(clock * 0.11f, p.phase + 2f) - 0.5f) * 34f, 0f);

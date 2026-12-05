@@ -28,12 +28,12 @@ namespace Mountain
             if (casters == null)
             {
                 var found = new System.Collections.Generic.List<Renderer>();
-                foreach (var drawn in GetComponentsInChildren<MeshRenderer>(true))
+                foreach (var drawn in GetComponentsInChildren<Renderer>(true))
                     if (drawn.shadowCastingMode != UnityEngine.Rendering.ShadowCastingMode.Off) found.Add(drawn);
                 casters = found.ToArray();
             }
             foreach (var drawn in casters)
-                drawn.shadowCastingMode = on ? UnityEngine.Rendering.ShadowCastingMode.On : UnityEngine.Rendering.ShadowCastingMode.Off;
+                if (drawn) drawn.shadowCastingMode = on ? UnityEngine.Rendering.ShadowCastingMode.On : UnityEngine.Rendering.ShadowCastingMode.Off;
         }
 
         /// <summary>What the figure looks like it is doing right now (after easing).</summary>
@@ -52,13 +52,34 @@ namespace Mountain
         public void Dress(int figure, Material jacket, Material pants, Material accent)
         {
             var outfit = look.outfits[((figure % look.outfits.Length) + look.outfits.Length) % look.outfits.Length];
+            var j = jacket ? jacket : outfit.jacket;
+            var p = pants ? pants : outfit.pants;
+            var a = accent ? accent : outfit.accent;
             if (look.torso) look.torso.profile = outfit.torso;
             if (look.pelvis) look.pelvis.localScale = outfit.pelvisScale;
             foreach (var o in look.outfits)
+            {
                 if (o.hair) o.hair.SetActive(o == outfit);
-            foreach (var part in look.jacketParts) part.sharedMaterial = jacket ? jacket : outfit.jacket;
-            foreach (var part in look.pantsParts) part.sharedMaterial = pants ? pants : outfit.pants;
-            foreach (var part in look.accentParts) part.sharedMaterial = accent ? accent : outfit.accent;
+                if (o.skin)
+                {
+                    var skinRoot = o.skin.GetComponentInParent<SkinBody>(true);
+                    if (skinRoot) skinRoot.gameObject.SetActive(o == outfit);
+                }
+            }
+            if (outfit.skin)
+            {
+                var worn = outfit.skin.sharedMaterials;
+                if (worn.Length >= 4 && (worn[1] != j || worn[2] != p || worn[3] != a))
+                {
+                    worn[1] = j;
+                    worn[2] = p;
+                    worn[3] = a;
+                    outfit.skin.sharedMaterials = worn;
+                }
+            }
+            foreach (var part in look.jacketParts) part.sharedMaterial = j;
+            foreach (var part in look.pantsParts) part.sharedMaterial = p;
+            foreach (var part in look.accentParts) part.sharedMaterial = a;
         }
 
         /// <summary>Gear held or worn on the back while on foot, and whatever is in the right hand.</summary>
@@ -83,7 +104,7 @@ namespace Mountain
             p.Herringbone = F(from.Herringbone, to.Herringbone);
             p.Turn = F(from.Turn, to.Turn); p.Speed = F(from.Speed, to.Speed); p.Still = F(from.Still, to.Still);
             p.Switch = F(from.Switch, to.Switch); p.Drag = F(from.Drag, to.Drag);
-            p.Uphill = F(from.Uphill, to.Uphill);
+            p.Uphill = F(from.Uphill, to.Uphill); p.Hill = F(from.Hill, to.Hill);
             p.Rope = F(from.Rope, to.Rope); p.Compress = F(from.Compress, to.Compress);
             p.Spin = F(from.Spin, to.Spin); p.Flip = F(from.Flip, to.Flip);
             p.Windmill = F(from.Windmill, to.Windmill); p.Land = F(from.Land, to.Land);
@@ -103,7 +124,7 @@ namespace Mountain
         float lastYaw;
         bool hasLast;
 
-        public void Pose(in PoseInput wanted, MoveKind kind, float dt, float rate = 9f)
+        public void Pose(in PoseInput wanted, MoveKind kind, float dt, float rate = 9f, Collider snow = null)
         {
             var next = wanted;
             if (breath < 0f)
@@ -129,6 +150,7 @@ namespace Mountain
                 next.Lag = dynamics.Lag;
                 next.HandLag = dynamics.HandLag;
                 if (Mathf.Approximately(next.Turn, 0f)) next.Turn = Mathf.Clamp(yawRate / 95f, -1f, 1f);
+                if (kind == MoveKind.Ski && !wanted.Board && wanted.Air < 0.5f) next.Hill = transform.InverseTransformDirection(Vector3.up).x;
                 if (Mathf.Approximately(next.Speed, 0f) && (kind == MoveKind.Ski || kind == MoveKind.Snowboard))
                     next.Speed = Mathf.InverseLerp(2f, 22f, vel.magnitude);
                 if (Mathf.Approximately(next.Still, 0f) && kind == MoveKind.Walk && next.Walk < 0.05f && next.Sit < 0.05f)
@@ -138,7 +160,7 @@ namespace Mountain
             posed = true;
             pose.Breath = 0.0001f + breath;
             pose.Idle = idle;
-            animator.Strike(pose, kind);
+            animator.Strike(pose, kind, snow);
         }
 
         /// <summary>Advances a walk cycle by the ground covered, so the feet do not skate.</summary>

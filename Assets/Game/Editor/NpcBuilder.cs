@@ -11,6 +11,8 @@ namespace Mountain.EditorTools
     /// </summary>
     static class NpcBuilder
     {
+        const int WalkFrames = 16;
+
         public static NpcCrowd Build(string folder, System.Func<string, Color, float, Material> material,
                                      Transform viewer, Transform[] seats)
         {
@@ -58,9 +60,9 @@ namespace Mountain.EditorTools
                 poses.Add(("ski", i, new PoseInput { Skiing = true, Tuck = 0.12f * (1f - Mathf.Abs(turn)), Edge = turn, Lean = turn * 38f, CarveL = turn * 0.75f, CarveR = turn * 0.75f }, MoveKind.Ski));
                 poses.Add(("board", i, new PoseInput { Skiing = true, Board = true, Edge = turn, Lean = turn * 34f }, MoveKind.Snowboard));
             }
-            // Eight frames of one stride.
-            for (int i = 0; i < 8; i++)
-                poses.Add(("walk", i, new PoseInput { Walk = 0.9f, WalkPhase = i * Mathf.PI * 2f / 8f }, MoveKind.Walk));
+            // Sixteen frames of one stride: with fewer the far walkers tick along like clockwork.
+            for (int i = 0; i < WalkFrames; i++)
+                poses.Add(("walk", i, new PoseInput { Walk = 0.9f, WalkPhase = i * Mathf.PI * 2f / WalkFrames }, MoveKind.Walk));
             One("tuck", new PoseInput { Skiing = true, Tuck = 0.85f }, MoveKind.Ski);
             One("plough", new PoseInput { Skiing = true, Brake = 1f }, MoveKind.Ski);
             One("stand", new PoseInput());
@@ -83,15 +85,25 @@ namespace Mountain.EditorTools
                 (new Color(0.7f, 0.08f, 0.12f), new Color(0.1f, 0.1f, 0.11f), new Color(0.12f, 0.12f, 0.14f)),
                 (new Color(0.1f, 0.45f, 0.22f), new Color(0.22f, 0.18f, 0.12f), new Color(0.95f, 0.75f, 0.1f)),
                 (new Color(0.95f, 0.78f, 0.12f), new Color(0.09f, 0.12f, 0.24f), new Color(0.1f, 0.1f, 0.1f)),
-                (new Color(0.46f, 0.18f, 0.6f), new Color(0.12f, 0.12f, 0.14f), new Color(0.1f, 0.75f, 0.7f))
+                (new Color(0.46f, 0.18f, 0.6f), new Color(0.12f, 0.12f, 0.14f), new Color(0.1f, 0.75f, 0.7f)),
+                // Real slopes: white, grey and earth tones as much as bright colours, and light trousers too.
+                (new Color(0.9f, 0.9f, 0.88f), new Color(0.16f, 0.17f, 0.2f), new Color(0.75f, 0.12f, 0.1f)),
+                (new Color(0.34f, 0.37f, 0.4f), new Color(0.78f, 0.78f, 0.76f), new Color(0.95f, 0.45f, 0.1f)),
+                (new Color(0.55f, 0.42f, 0.28f), new Color(0.2f, 0.22f, 0.18f), new Color(0.92f, 0.88f, 0.8f)),
+                (new Color(0.08f, 0.2f, 0.32f), new Color(0.62f, 0.12f, 0.14f), new Color(0.95f, 0.95f, 0.95f)),
+                (new Color(0.95f, 0.45f, 0.55f), new Color(0.9f, 0.9f, 0.92f), new Color(0.15f, 0.15f, 0.2f))
             };
             var jackets = new Material[colours.Length];
             var trousers = new Material[colours.Length];
             var trims = new Material[colours.Length];
+            var quiltedTex = look.outfits[0].jacket ? look.outfits[0].jacket.GetTexture("_BaseMap") : null;
+            var twillTex = look.outfits[0].pants ? look.outfits[0].pants.GetTexture("_BaseMap") : null;
             for (int i = 0; i < colours.Length; i++)
             {
                 jackets[i] = material($"NpcJacket{i}", colours[i].Item1, 0.25f);
+                if (quiltedTex) { jackets[i].SetTexture("_BaseMap", quiltedTex); EditorUtility.SetDirty(jackets[i]); }
                 trousers[i] = material($"NpcPants{i}", colours[i].Item2, 0.18f);
+                if (twillTex) { trousers[i].SetTexture("_BaseMap", twillTex); EditorUtility.SetDirty(trousers[i]); }
                 trims[i] = material($"NpcTrim{i}", colours[i].Item3, 0.3f);
             }
 
@@ -99,7 +111,7 @@ namespace Mountain.EditorTools
             // whether the number is even or odd, the colour by what is left over from five.
             var wardrobes = new NpcCrowd.Wardrobe[colours.Length * 2];
             for (int i = 0; i < wardrobes.Length; i++)
-                wardrobes[i] = new NpcCrowd.Wardrobe { ski = new NpcCrowd.Look[7], board = new NpcCrowd.Look[7], walk = new NpcCrowd.Look[8] };
+                wardrobes[i] = new NpcCrowd.Wardrobe { ski = new NpcCrowd.Look[7], board = new NpcCrowd.Look[7], walk = new NpcCrowd.Look[WalkFrames] };
 
             foreach (int figure in new[] { 0, 1 })
             {
@@ -116,7 +128,9 @@ namespace Mountain.EditorTools
 
                     for (int w = figure; w < wardrobes.Length; w += 2)
                     {
-                        int c = w % colours.Length;
+                        // Wardrobe w: figure w % 2, colours (w / 2): every colour on both figures,
+                        // matching NpcCrowd.MakePuppet so a person coming near keeps their look.
+                        int c = (w / 2) % colours.Length;
                         var dressed = new Material[materials.Length];
                         for (int m = 0; m < materials.Length; m++)
                             dressed[m] = materials[m] == outfit.jacket ? jackets[c]
@@ -182,20 +196,81 @@ namespace Mountain.EditorTools
                 });
             }
 
+            // The skinned body, baked as it stands, one part per material (extracting only used vertices per submesh).
+            var bakedMeshes = new List<Mesh>();
+            foreach (var skinned in body.GetComponentsInChildren<SkinnedMeshRenderer>(false))
+            {
+                if (!skinned.sharedMesh) continue;
+                var baked = new Mesh();
+                skinned.BakeMesh(baked, true);
+                bakedMeshes.Add(baked);
+                var t = skinned.transform;
+                var place = body.worldToLocalMatrix * Matrix4x4.TRS(t.position, t.rotation, Vector3.one);
+                var worn = skinned.sharedMaterials;
+                var bVerts = baked.vertices;
+                var bNorms = baked.normals;
+                var bUvs = baked.uv;
+                for (int s = 0; s < baked.subMeshCount && s < worn.Length; s++)
+                {
+                    var subMesh = ExtractSubMesh(bVerts, bNorms, bUvs, baked.GetTriangles(s));
+                    bakedMeshes.Add(subMesh);
+                    var wornMaterial = worn[s];
+                    int at = groups.FindIndex(g => g.material == wornMaterial);
+                    if (at < 0)
+                    {
+                        at = groups.Count;
+                        groups.Add((wornMaterial, new List<CombineInstance>()));
+                    }
+                    groups[at].parts.Add(new CombineInstance { mesh = subMesh, transform = place });
+                }
+            }
+
             var combined = new CombineInstance[groups.Count];
             var materials = new Material[groups.Count];
+            int totalVerts = 0;
             for (int i = 0; i < groups.Count; i++)
             {
                 var part = new Mesh { indexFormat = IndexFormat.UInt32 };
                 part.CombineMeshes(groups[i].parts.ToArray(), true, true);
+                totalVerts += part.vertexCount;
                 combined[i] = new CombineInstance { mesh = part, transform = Matrix4x4.identity };
                 materials[i] = groups[i].material;
             }
-            var mesh = new Mesh { indexFormat = IndexFormat.UInt32 };
+            var mesh = new Mesh { indexFormat = totalVerts > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
             mesh.CombineMeshes(combined, false, false);
             mesh.RecalculateBounds();
+            MeshUtility.SetMeshCompression(mesh, ModelImporterMeshCompression.Medium);
             foreach (var c in combined) Object.DestroyImmediate(c.mesh);
+            foreach (var b in bakedMeshes) Object.DestroyImmediate(b);
             return (mesh, materials);
+        }
+
+        static Mesh ExtractSubMesh(Vector3[] srcV, Vector3[] srcN, Vector2[] srcUv, int[] tris)
+        {
+            var v = new List<Vector3>();
+            var n = new List<Vector3>();
+            var uv = new List<Vector2>();
+            var outTris = new int[tris.Length];
+            var map = new Dictionary<int, int>();
+            for (int i = 0; i < tris.Length; i++)
+            {
+                int old = tris[i];
+                if (!map.TryGetValue(old, out int idx))
+                {
+                    idx = v.Count;
+                    v.Add(srcV[old]);
+                    if (srcN.Length > old) n.Add(srcN[old]);
+                    if (srcUv.Length > old) uv.Add(srcUv[old]);
+                    map[old] = idx;
+                }
+                outTris[i] = idx;
+            }
+            var m = new Mesh();
+            m.SetVertices(v);
+            if (n.Count == v.Count) m.SetNormals(n);
+            if (uv.Count == v.Count) m.SetUVs(0, uv);
+            m.SetTriangles(outTris, 0);
+            return m;
         }
     }
 }

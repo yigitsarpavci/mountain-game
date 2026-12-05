@@ -22,7 +22,7 @@ namespace Mountain.Tests
 
         // ----- which keys the code reads: found in the scripts themselves -----
         static readonly Regex KeyRead =
-            new(@"\.([A-Za-z]+)Key\.(?:wasPressedThisFrame|wasReleasedThisFrame|isPressed)");
+            new(@"\.([A-Za-z][A-Za-z0-9]*)Key\.(?:wasPressedThisFrame|wasReleasedThisFrame|isPressed)");
         static readonly Regex DigitRead = new(@"Key\.Digit[0-9]");
 
         /// <summary>The name of a key as the hints write it. The arrow keys steer like W A S D.</summary>
@@ -37,7 +37,9 @@ namespace Mountain.Tests
                 case "rightArrow": return "D";
                 case "upArrow": return "W";
                 case "downArrow": return "S";
-                default: return name.Length == 1 ? name.ToUpperInvariant() : name;
+                default:
+                    // Letters and function keys (f5) are written in capitals.
+                    return name.Length == 1 || (name[0] == 'f' && name.Length <= 3 && char.IsDigit(name[1])) ? name.ToUpperInvariant() : name;
             }
         }
 
@@ -83,36 +85,6 @@ namespace Mountain.Tests
             return found;
         }
 
-        static IEnumerable<HintState> AllStates()
-        {
-            foreach (MoveKind kind in System.Enum.GetValues(typeof(MoveKind)))
-            foreach (var gear in new[] { MoveKind.Walk, MoveKind.Ski, MoveKind.Snowboard })
-            foreach (var speed in new[] { 0f, 5f, 12f })
-            for (int bits = 0; bits < 512; bits++)
-                yield return new HintState
-                {
-                    Kind = kind, StoredGear = gear, Speed = speed,
-                    Grounded = (bits & 1) != 0, Grinding = (bits & 2) != 0, WingOpen = (bits & 4) != 0,
-                    Crashed = (bits & 8) != 0, Carried = (bits & 16) != 0, Sitting = (bits & 32) != 0,
-                    Indoors = (bits & 64) != 0, CanChangeRide = (bits & 128) != 0, InVillage = (bits & 256) != 0
-                };
-        }
-
-        /// <summary>The keys any hint under the bottom of the screen ever offers.</summary>
-        static HashSet<string> HintTokens()
-        {
-            var seen = new HashSet<(string, string)[]>();
-            var found = new HashSet<string>();
-            foreach (var state in AllStates())
-            {
-                var row = ControlHints.Current(state);
-                if (seen.Add(row)) found.UnionWith(TokensOf(row));
-                var more = ControlHints.Village(state);
-                if (seen.Add(more)) found.UnionWith(TokensOf(more));
-            }
-            return found;
-        }
-
         /// <summary>Every prompt the lifts, the helicopter and the village can show.</summary>
         static List<string> AllPrompts()
         {
@@ -155,12 +127,11 @@ namespace Mountain.Tests
 
         // ----- the tests -----
         [Test]
-        public void EveryKeyTheCodeReadsIsExplainedByTheHelpOrAHint()
+        public void EveryKeyTheCodeReadsIsExplainedByTheHelpOrAPrompt()
         {
             var read = KeysTheCodeReads();
             CollectionAssert.IsNotEmpty(read, "no key reads were found in the scripts");
             var explained = HelpTokens();
-            explained.UnionWith(HintTokens());
             explained.UnionWith(PromptTokens());
             foreach (var key in read)
                 Assert.IsTrue(explained.Contains(key), $"the code reads {key} but no help line or hint tells the player (add it in ControlHints)");
@@ -171,7 +142,6 @@ namespace Mountain.Tests
         {
             var read = KeysTheCodeReads();
             var shown = HelpTokens();
-            shown.UnionWith(HintTokens());
             shown.UnionWith(PromptTokens());
             foreach (var key in shown)
                 Assert.IsTrue(read.Contains(key) || MouseWords.Contains(key), $"{key} is shown to the player but nothing reads it");
@@ -202,7 +172,7 @@ namespace Mountain.Tests
                 rows += group.keys.Length;
                 perColumn[group.column] += group.keys.Length + 1;       // a title is a row too
             }
-            Assert.LessOrEqual(rows, 26, "the list used to have 30 lines; the rest is shown when it is needed");
+            Assert.LessOrEqual(rows, 28, "the list used to have 30 lines");
             foreach (int count in perColumn) Assert.LessOrEqual(count, 12);
         }
 
@@ -225,90 +195,6 @@ namespace Mountain.Tests
         }
 
         [Test]
-        public void TheGetOffKeyIsOnlyOfferedWhenItWorks()
-        {
-            foreach (var kind in Rides)
-            {
-                string key = ControlHints.GetOff(kind).key;
-                var moving = new HintState { Kind = kind, Grounded = true, Speed = 6f, CanChangeRide = false };
-                var stopped = new HintState { Kind = kind, Grounded = true, Speed = 0f, CanChangeRide = true };
-                CollectionAssert.DoesNotContain(TokensOf(ControlHints.Current(moving)), key, $"{kind} moving");
-                CollectionAssert.Contains(TokensOf(ControlHints.Current(stopped)), key, $"{kind} stopped");
-            }
-        }
-
-        [Test]
-        public void TheWingIsOfferedToSkiersGoingFastEnoughAndOnlyThen()
-        {
-            float fast = RiderMotor.TakeOffSpeed + 1f;
-            var skiing = new HintState { Kind = MoveKind.Ski, Grounded = true, Speed = fast };
-            CollectionAssert.Contains(TokensOf(ControlHints.Current(skiing)), "O");
-            skiing.Speed = 5f;
-            CollectionAssert.DoesNotContain(TokensOf(ControlHints.Current(skiing)), "O");
-            var boarding = new HintState { Kind = MoveKind.Snowboard, Grounded = true, Speed = fast };
-            CollectionAssert.DoesNotContain(TokensOf(ControlHints.Current(boarding)), "O", "the wing is for skis");
-            var open = new HintState { Kind = MoveKind.Ski, Grounded = false, WingOpen = true };
-            CollectionAssert.Contains(TokensOf(ControlHints.Current(open)), "O", "to close it again");
-        }
-
-        [Test]
-        public void InTheAirOnlyTheTrickKeysShow()
-        {
-            var air = new HintState { Kind = MoveKind.Ski, Grounded = false, Speed = 10f };
-            var tokens = TokensOf(ControlHints.Current(air));
-            CollectionAssert.Contains(tokens, "Q");
-            CollectionAssert.Contains(tokens, "Shift");
-            CollectionAssert.DoesNotContain(tokens, "E", "nothing is taken off in the air");
-        }
-
-        [Test]
-        public void NothingIsPutOnOrGotOnIndoors()
-        {
-            var inside = new HintState { Kind = MoveKind.Walk, Grounded = true, Indoors = true, StoredGear = MoveKind.Ski, InVillage = true };
-            var tokens = TokensOf(ControlHints.Current(inside));
-            foreach (var key in new[] { "E", "B", "V", "X", "Y", "L", "P", "O" })
-                CollectionAssert.DoesNotContain(tokens, key, key);
-            CollectionAssert.Contains(tokens, "W");
-            Assert.IsEmpty(ControlHints.Village(inside), "no rides to offer inside a building");
-        }
-
-        [Test]
-        public void CarriedSkisCanBePutOnAndWorn()
-        {
-            var carrying = new HintState { Kind = MoveKind.Walk, Grounded = true, StoredGear = MoveKind.Ski };
-            var tokens = TokensOf(ControlHints.Current(carrying));
-            CollectionAssert.Contains(tokens, "E");
-            CollectionAssert.Contains(tokens, "N");
-            var board = new HintState { Kind = MoveKind.Walk, Grounded = true, StoredGear = MoveKind.Snowboard };
-            CollectionAssert.Contains(TokensOf(ControlHints.Current(board)), "B");
-            var empty = new HintState { Kind = MoveKind.Walk, Grounded = true, StoredGear = MoveKind.Walk };
-            CollectionAssert.DoesNotContain(TokensOf(ControlHints.Current(empty)), "N", "nothing to carry");
-        }
-
-        [Test]
-        public void WhileFallingOrOnALiftNoKeysAreOffered()
-        {
-            var fallen = new HintState { Kind = MoveKind.Ski, Grounded = true, Crashed = true };
-            var lifted = new HintState { Kind = MoveKind.Walk, Grounded = true, Carried = true };
-            Assert.IsEmpty(ControlHints.Current(fallen));
-            Assert.IsEmpty(ControlHints.Current(lifted));
-            var seated = new HintState { Kind = MoveKind.Walk, Grounded = true, Sitting = true };
-            CollectionAssert.AreEqual(new[] { "Boşluk" }, TokensOf(ControlHints.Current(seated)));
-        }
-
-        [Test]
-        public void RidesAreOfferedOnFootInTheVillageOnly()
-        {
-            var walking = new HintState { Kind = MoveKind.Walk, Grounded = true, InVillage = true };
-            var tokens = TokensOf(ControlHints.Village(walking));
-            foreach (var key in new[] { "V", "X", "Y", "L", "P", "J", "U" }) CollectionAssert.Contains(tokens, key, key);
-            walking.InVillage = false;
-            Assert.IsEmpty(ControlHints.Village(walking));
-            var skiing = new HintState { Kind = MoveKind.Ski, Grounded = true, InVillage = true };
-            Assert.IsEmpty(ControlHints.Village(skiing));
-        }
-
-        [Test]
         public void ARiderOnAnythingGetsAWayToGetOffNextToAPlace()
         {
             var lines = PrototypeHud.Parse(ControlHints.GetOffFor(MoveKind.Ski, "Kar Kafe"));
@@ -322,13 +208,12 @@ namespace Mountain.Tests
         [Test]
         public void TheLiftAndHelicopterPromptsNameKeysThatDoThings()
         {
-            CollectionAssert.AreEqual(new[] { "P", "Shift", "fare", "F", "Z" }, KeysOf(ControlHints.RideDrag));
-            CollectionAssert.AreEqual(new[] { "P", "Shift", "fare", "Z", "F" }, KeysOf(ControlHints.RideHanging));
+            CollectionAssert.AreEqual(new[] { "F", "Z" }, KeysOf(ControlHints.RideDrag));
+            CollectionAssert.AreEqual(new[] { "Z", "F" }, KeysOf(ControlHints.RideHanging));
             CollectionAssert.AreEqual(new[] { "Z", "F" }, KeysOf(ControlHints.HeliSpooling));
-            CollectionAssert.AreEqual(new[] { "Shift", "fare", "Z", "F" }, KeysOf(ControlHints.HeliFlight));
+            CollectionAssert.AreEqual(new[] { "Z", "F" }, KeysOf(ControlHints.HeliFlight));
             CollectionAssert.AreEqual(new[] { "F", "Z" }, KeysOf(ControlHints.Station("Kar Gondolu", false)));
             CollectionAssert.AreEqual(new[] { "F", "Z" }, KeysOf(ControlHints.Waiting("Kar Gondolu", 5)));
-            StringAssert.Contains("sürükleyerek", ControlHints.RideDrag, "the mouse only looks round while a button is held");
         }
 
         static List<string> KeysOf(string prompt)

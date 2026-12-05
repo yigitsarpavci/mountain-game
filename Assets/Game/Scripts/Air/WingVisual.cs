@@ -146,6 +146,22 @@ namespace Mountain
             return cord.transform;
         }
 
+        static readonly RaycastHit[] hits = new RaycastHit[8];
+
+        /// <summary>The height of the snow, floor or deck under a point (not the rider or the wing).</summary>
+        float GroundBelow(Vector3 at)
+        {
+            float best = MountainShape.Height(at.x, at.z);
+            int n = Physics.RaycastNonAlloc(at + Vector3.up * 4f, Vector3.down, hits, 12f, ~0, QueryTriggerInteraction.Ignore);
+            float top = float.NegativeInfinity;
+            for (int i = 0; i < n; i++)
+            {
+                if (motor && hits[i].collider.attachedRigidbody == motor.Body) continue;
+                if (hits[i].point.y > top) top = hits[i].point.y;
+            }
+            return n > 0 && top > float.NegativeInfinity ? top : best;
+        }
+
         static void Stretch(Transform cord, Vector3 from, Vector3 to)
         {
             var along = to - from;
@@ -163,33 +179,48 @@ namespace Mountain
             foreach (var riser in risers) riser.gameObject.SetActive(visible);
         }
 
+        /// <summary>Used when there is no motor: another player's wing.</summary>
+        [System.NonSerialized] public RideFeed feed;
+
         void LateUpdate()
         {
-            open = Mathf.MoveTowards(open, motor.WingOpen ? 1f : 0f, Time.deltaTime * 2.2f);
+            if (motor)
+                feed = new RideFeed
+                {
+                    Position = motor.transform.position, Velocity = motor.Body.linearVelocity, Grounded = motor.Grounded,
+                    WingOpen = motor.WingOpen, YawRate = motor.YawRate, Heading = motor.Heading,
+                    FlightBank = motor.FlightBank, FlightPitch = motor.FlightPitch, Wind = motor.Wind.magnitude
+                };
+            open = Mathf.MoveTowards(open, feed.WingOpen ? 1f : 0f, Time.deltaTime * 2.2f);
             Show(open > 0.02f);
             if (open <= 0.02f) { filled = 0f; return; }
 
-            var velocity = motor.Body.linearVelocity;
+            var velocity = feed.Velocity;
             float speed = new Vector2(velocity.x, velocity.z).magnitude;
-            float wanted = motor.Grounded ? Mathf.InverseLerp(LiftsOffFrom, OverheadAt, speed) : 1f;
+            float wanted = feed.Grounded ? Mathf.InverseLerp(LiftsOffFrom, OverheadAt, speed) : 1f;
             // It takes a moment to fill, and sags more slowly than it rises.
             filled = Mathf.MoveTowards(filled, wanted, Time.deltaTime * (wanted > filled ? 1.1f : 0.8f));
-            bank = Mathf.Lerp(bank, -motor.YawRate * 0.35f, 1f - Mathf.Exp(-3f * Time.deltaTime));
+            // Flying, the wing banks as the flight does; on the ground it only leans a little into a turn.
+            float wantedBank = feed.Grounded ? -feed.YawRate * 0.35f : -feed.FlightBank;
+            bank = Mathf.Lerp(bank, wantedBank, 1f - Mathf.Exp(-6f * Time.deltaTime));
 
-            var turn = Quaternion.Euler(0f, motor.Heading, 0f);
-            var feet = motor.transform.position;
+            var turn = Quaternion.Euler(0f, feed.Heading, 0f);
+            var feet = feed.Position;
             var harness = feet + turn * new Vector3(0f, 1.2f, -0.05f);
 
             // The lines swing from lying out behind (along the snow) round to straight overhead.
-            float angle = Mathf.Lerp(88f, motor.Grounded ? 12f : 2f, Mathf.SmoothStep(0f, 1f, filled));
+            float angle = Mathf.Lerp(88f, feed.Grounded ? 12f : 2f, Mathf.SmoothStep(0f, 1f, filled));
             // Overhead it never sits still: rough air rocks it and lets it surge and drop back.
-            float rough = filled * (0.5f + Mathf.Min(motor.Wind.magnitude, 15f) * 0.12f + speed * 0.03f);
+            float rough = filled * (0.5f + Mathf.Min(feed.Wind, 15f) * 0.12f + speed * 0.03f);
             float rock = (Mathf.PerlinNoise(Time.time * 0.9f, 1.4f) - 0.5f) * 7f * rough;
             float surge = (Mathf.PerlinNoise(4.8f, Time.time * 0.7f) - 0.5f) * 6f * rough;
-            var reach = turn * Quaternion.Euler(-angle + surge, 0f, bank * filled + rock) * Vector3.up;
+            // A speeding wing leads, a slowing one drops back over the pilot: the other end of the swing.
+            float lead = feed.Grounded ? 0f : -feed.FlightPitch * 0.6f;
+            var reach = turn * Quaternion.Euler(-angle + surge + lead, 0f, bank * filled + rock) * Vector3.up;
             var centre = harness + reach * (LineLength + 0.35f * (1f - filled));
-            float ground = MountainShape.Height(centre.x, centre.z);
-            centre.y = Mathf.Max(centre.y, ground + 0.12f);
+            // Deflated it lies on whatever is under it, not out level with the harness.
+            float flatOnSnow = GroundBelow(centre) + 0.12f;
+            centre.y = Mathf.Lerp(flatOnSnow, Mathf.Max(centre.y, flatOnSnow), Mathf.SmoothStep(0f, 1f, filled));
             // Lying down the cloth is flat on the snow; flying it faces the way of travel.
             var flying = turn * Quaternion.Euler(-4f + surge * 0.6f, 0f, bank + rock * 1.3f);
             var snowUp = MountainShape.Normal(centre.x, centre.z);
@@ -204,13 +235,13 @@ namespace Mountain
 
             for (int s = 0; s < 2; s++)
             {
-                var joint = animator && animator.joints != null && animator.joints.Length > s ? animator.joints[s].position
+                var joint = animator ? (s == 0 ? animator.ShoulderPointL : animator.ShoulderPointR)
                             : feet + turn * new Vector3(s == 0 ? -0.24f : 0.24f, 1.35f, 0f);
                 shoulders[s] = joint;
                 var glove = animator ? (s == 0 ? animator.gloveL : animator.gloveR) : null;
                 hands[s] = glove ? glove.position : joint;
             }
-            // Two thick risers leave the shoulders; the fine lines fan out from their tops.
+            // The load-bearing risers leave the shoulders; the fine lines fan out from their tops.
             for (int s = 0; s < 2; s++)
             {
                 tops[s] = Vector3.Lerp(shoulders[s], canopy.TransformPoint(ClothPoint(s == 0 ? -0.4f : 0.4f, 0.4f, 0f)), 0.2f);
@@ -221,7 +252,7 @@ namespace Mountain
                 foreach (float u in AcrossAt)
                 {
                     int s = u < 0f ? 0 : 1;
-                    var from = row == BackAt.Length - 1 ? hands[s] : tops[s];       // brakes run to the hands
+                    var from = row == BackAt.Length - 1 ? hands[s] : tops[s];       // the steering (brake) lines run to the hands
                     Stretch(cords[index++], from, canopy.TransformPoint(ClothPoint(u, BackAt[row], 0f)));
                 }
         }

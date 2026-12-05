@@ -56,19 +56,29 @@ namespace Mountain
             }
         }
 
+        /// <summary>Used when there is no motor: another player's vehicle.</summary>
+        [System.NonSerialized] public RideFeed feed;
+
         void LateUpdate()
         {
+            if (motor)
+                feed = new RideFeed
+                {
+                    Position = motor.transform.position, Velocity = motor.Body.linearVelocity, Forward = motor.visual.forward,
+                    Grounded = motor.Grounded, Throttle = motor.Throttle, Edge = motor.Edge
+                };
             float dt = Time.deltaTime;
-            var velocity = motor.Body.linearVelocity;
-            float speed = Vector3.Dot(velocity, motor.visual.forward);
-            bool airborne = !motor.Grounded;
+            if (dt <= 0f) return;
+            var velocity = feed.Velocity;
+            float speed = Vector3.Dot(velocity, feed.Forward);
+            bool airborne = !feed.Grounded;
             // In the air the engine spins the wheels up by itself.
             float wanted = speed / wheelRadius * Mathf.Rad2Deg;
-            turning = airborne ? Mathf.MoveTowards(turning, wanted + motor.Throttle * 900f, 1800f * dt) : wanted;
+            turning = airborne ? Mathf.MoveTowards(turning, wanted + feed.Throttle * 900f, 1800f * dt) : wanted;
             spin = Mathf.Repeat(spin + turning * dt, 360f);
             foreach (var wheel in wheelSpin) wheel.localRotation = Quaternion.Euler(spin, 0f, 0f);
 
-            var steer = Quaternion.Euler(0f, motor.Edge * MaxSteer, 0f);
+            var steer = Quaternion.Euler(0f, feed.Edge * MaxSteer, 0f);
             foreach (var pivot in frontPivots) pivot.localRotation = steer;
             handlebar.localRotation = steer;
 
@@ -78,7 +88,7 @@ namespace Mountain
             wasAirborne = airborne;
 
             float rough = Mathf.InverseLerp(1f, 14f, Mathf.Abs(speed)) * 0.022f;
-            var middle = motor.transform.position;
+            var middle = feed.Position;
             float level = airborne ? 0f : MountainShape.Height(middle.x, middle.z);
             for (int i = 0; i < pivots.Length; i++)
             {

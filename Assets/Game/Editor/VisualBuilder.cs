@@ -69,12 +69,9 @@ namespace Mountain.EditorTools
         /// <summary>Ski tracks and boot prints are snow too, so the floodlights light them as well.</summary>
         public static void SetUpTracks(Material track, Material snow)
         {
-            track.shader = snow.shader;
-            track.SetTexture("_BaseMap", Texture2D.whiteTexture);
+            // The tracks keep their own shader, which sinks them into the snow as grooves.
             track.SetTexture("_PisteLight", snow.GetTexture("_PisteLight"));
             track.SetFloat("_PisteLightArea", MountainShape.HalfSize);
-            track.SetFloat("_Relief", 0f);
-            track.SetFloat("_Glitter", 0f);
             EditorUtility.SetDirty(track);
         }
 
@@ -219,18 +216,26 @@ namespace Mountain.EditorTools
                 AssetDatabase.AddObjectToAsset(component, profile);
                 return component;
             }
-            Add<Tonemapping>().mode.Override(TonemappingMode.Neutral);
+            // ACES, as film and real cameras roll off bright snow, with the exposure raised to
+            // keep snow white; cool shade and warm sunlight, as at altitude.
+            Add<Tonemapping>().mode.Override(TonemappingMode.ACES);
             var bloom = Add<Bloom>();
-            bloom.threshold.Override(1.15f);
-            bloom.intensity.Override(0.45f);
-            bloom.scatter.Override(0.65f);
+            bloom.threshold.Override(1.0f);
+            bloom.intensity.Override(0.5f);
+            bloom.scatter.Override(0.7f);
             var grade = Add<ColorAdjustments>();
-            grade.postExposure.Override(0.08f);
-            grade.contrast.Override(14f);
-            grade.saturation.Override(10f);
+            grade.postExposure.Override(0.4f);
+            grade.contrast.Override(12f);
+            grade.saturation.Override(4f);
+            var balance = Add<WhiteBalance>();
+            balance.temperature.Override(-1f);
+            var tone = Add<SplitToning>();
+            tone.shadows.Override(new Color(0.47f, 0.51f, 0.6f));
+            tone.highlights.Override(new Color(0.62f, 0.56f, 0.48f));
+            tone.balance.Override(25f);
             var vignette = Add<Vignette>();
-            vignette.intensity.Override(0.22f);
-            vignette.smoothness.Override(0.45f);
+            vignette.intensity.Override(0.18f);
+            vignette.smoothness.Override(0.5f);
             EditorUtility.SetDirty(profile);
 
             var volume = new GameObject("Picture").AddComponent<Volume>();

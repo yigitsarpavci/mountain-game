@@ -19,7 +19,7 @@ namespace Mountain.EditorTools
         static string folder;
         static Material wall, wood, darkWood, gold, felt, feltRed, velvet, metal, black, white, cream, skinGreen;
         static Material bulbOn, bulbOff, window, carpet, roofing, snowCap, glass;
-        static readonly List<Transform> standing = new(), seated = new();
+        static readonly List<Transform> standing = new(), seated = new(), idlers = new();
 
         static Material Glow(string name, Color day, Color night)
         {
@@ -123,6 +123,7 @@ namespace Mountain.EditorTools
             folder = folderPath;
             standing.Clear();
             seated.Clear();
+            idlers.Clear();
 
             wall = material("CasinoWall", new Color(0.34f, 0.07f, 0.1f), 0.08f);
             wood = material("StationWood", new Color(0.42f, 0.26f, 0.13f), 0.1f);
@@ -174,9 +175,12 @@ namespace Mountain.EditorTools
             Cashier(floor, new Vector3(8.3f, 0f, 5.2f));
             Bar(floor, new Vector3(-8.2f, 0f, 5.2f));
             Decoration();
+            Details();
+            Customers();
 
             floor.standing = standing.ToArray();
             floor.seated = seated.ToArray();
+            floor.idlers = idlers.ToArray();
             floor.waiterHome = Spot(root, "Waiter Home", new Vector3(-4.9f, 0f, 4.4f), 90f);
             floor.aisle = Spot(root, "Aisle", new Vector3(0f, 0f, 1.7f));
             return floor;
@@ -303,7 +307,7 @@ namespace Mountain.EditorTools
             for (int plank = 0; plank < 3; plank++)
                 Box(fixtures, planks, new Vector3(0f, 3.62f + plank * 0.42f, hd + 0.28f), new Vector3(10f - (plank % 2) * 0.2f, 0.4f, 0.1f));
             Words(root, "ŞANSLI AYI", new Vector3(0f, 4.3f, hd + 0.36f), 180f, 0.82f, new Color(1f, 0.82f, 0.35f));
-            Words(root, "KUMARHANE • yalnızca oyun parası • buyrun girin", new Vector3(0f, 3.68f, hd + 0.36f), 180f, 0.3f);
+            Words(root, "KUMARHANE • yalnızca oyun parası • Hoş Geldiniz", new Vector3(0f, 3.68f, hd + 0.36f), 180f, 0.3f);
             for (int i = 0; i <= 24; i++)
                 Part(PrimitiveType.Sphere, fixtures, i % 2 == 0 ? bulbOn : gold, new Vector3(-5.2f + i * (10.4f / 24f), 4.95f, hd + 0.36f), Vector3.one * 0.13f);
             // A mat and two lanterns at the door.
@@ -491,32 +495,50 @@ namespace Mountain.EditorTools
             var station = Station<RouletteStation>(floor, table, CasinoGame.Roulette, new Vector3(0.42f, 1.92f, 1.14f), new Vector3(-0.12f, 0.52f, -0.12f));
             station.wheel = spinning;
             station.ball = ball;
-            // The cloth: five places to put a stake.
-            var spots = new Transform[5];
-            (string label, Material colour)[] cloth =
+            // The cloth: a grid of the numbers with the zero beside it, the dozens and the even-money
+            // bets below, and the three columns at the end. Seen from the seat, left is +x.
+            var spots = new Transform[CasinoRules.SpotCount];
+            var green = make("Chip25", new Color(0.05f, 0.5f, 0.2f), 0.4f);
+            const float Cell = 0.1f, Near = 0.12f;            // a number's cell, and the z of the row of 1, 4, 7 ...
+            float Z(int row) => Near - row * Cell;
+            Box(table, cream, new Vector3(0.6f, TableTop + 0.001f, 0.12f), new Vector3(1.5f, 0.0015f, 0.52f));
+            void Cloth(int spot, Material colour, string label, Vector3 centre, Vector2 size, float text)
             {
-                ("", feltRed), ("", black), ("ÇİFT", felt), ("TEK", felt), ("0", make("Chip25", new Color(0.05f, 0.5f, 0.2f), 0.4f))
-            };
-            for (int i = 0; i < 5; i++)
-            {
-                var place = new Vector3(0.06f + i * 0.3f, TableTop + 0.004f, 0.1f);
-                Box(table, cream, place + Vector3.down * 0.002f, new Vector3(0.28f, 0.003f, 0.42f));
-                Box(table, cloth[i].colour, place, new Vector3(0.255f, 0.003f, 0.395f));
-                if (cloth[i].label.Length > 0)
+                var place = new Vector3(centre.x, TableTop + 0.004f, centre.z);
+                Box(table, colour, place, new Vector3(size.x - 0.008f, 0.003f, size.y - 0.008f));
+                if (label.Length > 0)
                 {
-                    var flat = Spot(table, "Label", place + new Vector3(0f, 0.004f, -0.12f));
+                    var flat = Spot(table, "Label", place + new Vector3(0f, 0.003f, 0f));
                     flat.localRotation = Quaternion.Euler(90f, 180f, 0f);
-                    Words(flat, cloth[i].label, Vector3.zero, 0f, 0.07f);
+                    Words(flat, label, Vector3.zero, 0f, text);
                 }
-                spots[i] = Spot(table, "Bet " + i, place + new Vector3(0f, 0.004f, 0.06f));
+                spots[spot] = Spot(table, "Bet " + spot, place + new Vector3(0f, 0.004f, 0f));
             }
-            station.betSpots = spots;
+            Cloth(0, green, "0", new Vector3(1.25f, 0f, Z(1)), new Vector2(Cell, Cell * 3f), 0.05f);
+            for (int n = 1; n <= 36; n++)
+            {
+                int column = (n - 1) / 3, row = (n - 1) % 3;
+                var colour = CasinoGames.IsRed(n) ? feltRed : black;
+                Cloth(n, colour, n.ToString(), new Vector3(1.15f - column * Cell, 0f, Z(row)), new Vector2(Cell, Cell), 0.042f);
+            }
+            for (int d = 0; d < 3; d++)
+                Cloth(37 + d, felt, $"{d * 12 + 1}-{d * 12 + 12}", new Vector3(1f - d * 0.4f, 0f, Z(0) + Cell), new Vector2(0.4f, Cell), 0.05f);
+            for (int c = 0; c < 3; c++)
+                Cloth(40 + c, felt, "2:1", new Vector3(-0.05f, 0f, Z(c)), new Vector2(Cell, Cell), 0.04f);
+            // Low, even, red, black, odd, high.
+            (int spot, Material colour, string label)[] outside =
+            {
+                (43, felt, "1-18"), (44, felt, "ÇİFT"), (45, feltRed, "KIRMIZI"), (46, black, "SİYAH"), (47, felt, "TEK"), (48, felt, "19-36")
+            };
+            for (int k = 0; k < outside.Length; k++)
+                Cloth(outside[k].spot, outside[k].colour, outside[k].label, new Vector3(1.1f - k * 0.2f, 0f, Z(0) + Cell * 2f), new Vector2(0.2f, Cell), 0.04f);
             // A board that shows the number that came up.
             Box(table, black, new Vector3(1.28f, TableTop + 0.28f, -0.5f), new Vector3(0.34f, 0.26f, 0.05f));
             Box(table, gold, new Vector3(1.28f, TableTop + 0.08f, -0.5f), new Vector3(0.04f, 0.16f, 0.04f));
             var shown = Spot(table, "Number Board", new Vector3(1.28f, TableTop + 0.28f, -0.468f));
             Words(shown, "-", Vector3.zero, 180f, 0.16f, new Color(1f, 0.85f, 0.35f));
             station.display = shown.GetComponentInChildren<TextMesh>();
+            station.betSpots = spots;
 
             PlaySeat(table, new Vector3(0.45f, 0f, 0.76f), 180f, "Rulet masası", station);
             standing.Add(Spot(root, "Croupier", at + new Vector3(0.1f, 0f, -1.05f), 0f));
@@ -545,9 +567,19 @@ namespace Mountain.EditorTools
             station.hands = new[]
             {
                 Spot(table, "Your Cards", new Vector3(0f, TableTop, 0.45f), 180f),
-                Spot(table, "Dealer Cards", new Vector3(0f, TableTop, -0.08f), 180f)
+                Spot(table, "Dealer Cards", new Vector3(0f, TableTop, -0.08f), 180f),
+                Spot(table, "Split Cards", new Vector3(0f, TableTop, 0.45f), 180f)
             };
-            station.chipSpots = new[] { Spot(table, "Your Bet", new Vector3(0.38f, TableTop, 0.52f)) };
+            // Your bet, the bet on a split hand, and insurance.
+            station.chipSpots = new[]
+            {
+                Spot(table, "Your Bet", new Vector3(0.38f, TableTop, 0.52f)),
+                Spot(table, "Split Bet", new Vector3(-0.38f, TableTop, 0.52f)),
+                Spot(table, "Insurance", new Vector3(0.72f, TableTop, 0.26f))
+            };
+            var insured = Spot(table, "Insurance Words", new Vector3(0.72f, TableTop + 0.004f, 0.14f));
+            insured.localRotation = Quaternion.Euler(90f, 180f, 0f);
+            Words(insured, "SİGORTA", Vector3.zero, 0f, 0.04f, new Color(0.9f, 0.75f, 0.35f));
             PlaySeat(table, new Vector3(0f, 0f, 0.8f), 180f, "Blackjack masası", station);
             Chair(fixtures, at + new Vector3(-1.2f, 0f, 0.8f), 180f);
             seated.Add(Spot(root, "Blackjack Guest", at + new Vector3(-1.2f, 0f, 0.8f), 180f));
@@ -660,12 +692,120 @@ namespace Mountain.EditorTools
             standing.Add(Spot(root, "Barman", at + new Vector3(0.2f, 0f, -0.85f), 0f));
         }
 
+        /// <summary>A person standing about with nothing to do but watch, chat and drink.</summary>
+        static void Idler(string name, Vector3 at, float yaw) => idlers.Add(Spot(root, name, at, yaw));
+
+        /// <summary>The casino's idle customers: they watch the games, chat over a drink and wait at the cashier.</summary>
+        static void Customers()
+        {
+            Idler("Slot Watcher", new Vector3(-9.3f, 0f, -5.7f), -90f);
+            Idler("Roulette Punter", new Vector3(-2.7f, 0f, -4f), -90f);
+            Idler("Poker Railbird", new Vector3(4.7f, 0f, -4f), 90f);
+            Idler("Chatter A", new Vector3(3.1f, 0f, 3.1f), 90f);
+            Idler("Chatter B", new Vector3(4.2f, 0f, 3.1f), -90f);
+            Idler("Cashier Queue", new Vector3(7f, 0f, 6.6f), 180f);
+            Idler("Bar Regular", new Vector3(-5f, 0f, 5.9f), -90f);
+            // The second chair at the blackjack table has someone in it too.
+            seated.Add(Spot(root, "Blackjack Guest 2", new Vector3(2.4f, 0f, -3.8f), 180f));
+
+            // A cocktail table for the two who are chatting, with their drinks on it.
+            var table = Child(fixtures, "Cocktail Table", new Vector3(3.65f, 0f, 3.1f));
+            Part(PrimitiveType.Cylinder, table, darkWood, new Vector3(0f, 0.55f, 0f), new Vector3(0.7f, 0.025f, 0.7f));
+            Part(PrimitiveType.Cylinder, table, gold, new Vector3(0f, 0.28f, 0f), new Vector3(0.06f, 0.28f, 0.06f));
+            Part(PrimitiveType.Cylinder, table, gold, new Vector3(0f, 0.015f, 0f), new Vector3(0.4f, 0.015f, 0.4f));
+            Part(PrimitiveType.Cylinder, table, darkWood, new Vector3(0f, 1.02f, 0f), new Vector3(0.7f, 0.05f, 0.7f));
+            Part(PrimitiveType.Cylinder, table, gold, new Vector3(0f, 0.76f, 0f), new Vector3(0.07f, 0.24f, 0.07f));
+            var amber = make("Beer", new Color(0.85f, 0.52f, 0.06f), 0.8f);
+            foreach (float x in new[] { -0.15f, 0.12f })
+                Part(PrimitiveType.Cylinder, table, amber, new Vector3(x, 1.1f, 0.05f), new Vector3(0.07f, 0.06f, 0.07f));
+            Solid(table, new Vector3(0f, 0.55f, 0f), new Vector3(0.7f, 1.1f, 0.7f), false);
+        }
+
+        /// <summary>
+        /// The room's finishing touches: rugs under the tables, lamps over them, framed pictures,
+        /// sconces, curtains at the windows and a jackpot sign over the slot machines.
+        /// </summary>
+        static void Details()
+        {
+            float hw = Width * 0.5f, hd = Depth * 0.5f;
+            var shade = make("LampShade", new Color(0.05f, 0.3f, 0.18f), 0.5f);
+            var rug = make("TableRug", new Color(0.22f, 0.03f, 0.1f), 0.04f);
+            var tables = new[]
+            {
+                (at: new Vector3(-4.6f, 0f, -4.2f), radius: 2f), (at: new Vector3(1.2f, 0f, -4.6f), radius: 2.1f), (at: new Vector3(7.2f, 0f, -3.6f), radius: 2.5f)
+            };
+            foreach (var (at, radius) in tables)
+            {
+                // A round rug with a gold ring, and a green-shaded lamp hanging over the table.
+                Part(PrimitiveType.Cylinder, fixtures, gold, at + new Vector3(0f, 0.031f, 0f), new Vector3(radius * 2f + 0.14f, 0.005f, radius * 2f + 0.14f));
+                Part(PrimitiveType.Cylinder, fixtures, rug, at + new Vector3(0f, 0.035f, 0f), new Vector3(radius * 2f, 0.005f, radius * 2f));
+                Box(fixtures, black, at + new Vector3(0f, (Height + 3.45f) * 0.5f, 0f), new Vector3(0.012f, Height - 3.45f, 0.012f));
+                Part(PrimitiveType.Cylinder, fixtures, shade, at + new Vector3(0f, 3.45f, 0f), new Vector3(0.62f, 0.05f, 0.62f));
+                Part(PrimitiveType.Cylinder, fixtures, gold, at + new Vector3(0f, 3.4f, 0f), new Vector3(0.66f, 0.01f, 0.66f));
+                Part(PrimitiveType.Sphere, fixtures, bulbOn, at + new Vector3(0f, 3.32f, 0f), Vector3.one * 0.12f);
+            }
+
+            // Framed pictures of the mountain: on the right wall and either side of the bear.
+            var sky = make("PaintingSky", new Color(0.1f, 0.2f, 0.4f), 0.1f);
+            var rock = make("PaintingRock", new Color(0.18f, 0.2f, 0.26f), 0.1f);
+            void Picture(Vector3 at, float yaw, float height)
+            {
+                var frame = Child(fixtures, "Picture", at, yaw);
+                Box(frame, gold, Vector3.zero, new Vector3(1.5f, height + 0.12f, 0.05f));
+                Box(frame, sky, new Vector3(0f, 0f, -0.03f), new Vector3(1.38f, height, 0.02f));
+                Box(frame, rock, new Vector3(0.1f, -height * 0.12f, -0.045f), new Vector3(0.5f, 0.5f, 0.01f), new Vector3(0f, 0f, 45f));
+                Box(frame, rock, new Vector3(-0.32f, -height * 0.2f, -0.045f), new Vector3(0.34f, 0.34f, 0.01f), new Vector3(0f, 0f, 45f));
+                Box(frame, snowCap, new Vector3(0.1f, height * 0.04f, -0.052f), new Vector3(0.16f, 0.16f, 0.01f), new Vector3(0f, 0f, 45f));
+            }
+            // A picture faces the way its -z side points.
+            foreach (float z in new[] { -6.2f, -2.4f, 1.4f }) Picture(new Vector3(hw - 0.19f, 2.55f, z), 90f, 1f);
+            foreach (float x in new[] { -7.6f, 7.6f }) Picture(new Vector3(x, 2.55f, -hd + 0.19f), 180f, 1f);
+
+            // Wall lamps between the pictures.
+            foreach (var (at, yaw) in new[]
+                     {
+                         (new Vector3(hw - 0.2f, 2.9f, -4.3f), 90f), (new Vector3(hw - 0.2f, 2.9f, -0.5f), 90f), (new Vector3(hw - 0.2f, 2.9f, 3.4f), 90f),
+                         (new Vector3(-4f, 2.9f, -hd + 0.2f), 180f), (new Vector3(4f, 2.9f, -hd + 0.2f), 180f)
+                     })
+            {
+                var lamp = Child(fixtures, "Wall Lamp", at, yaw);
+                Box(lamp, gold, Vector3.zero, new Vector3(0.22f, 0.4f, 0.04f));
+                Box(lamp, gold, new Vector3(0f, 0f, -0.08f), new Vector3(0.05f, 0.05f, 0.14f));
+                Part(PrimitiveType.Sphere, lamp, bulbOn, new Vector3(0f, 0.16f, -0.15f), Vector3.one * 0.16f);
+            }
+
+            // Curtains and a pelmet at each window on the front wall.
+            foreach (float x in new[] { -9f, -5.2f, 5.2f, 9f })
+            {
+                foreach (float side in new[] { -1.4f, 1.4f })
+                {
+                    Box(fixtures, velvet, new Vector3(x + side, 1.95f, hd - 0.3f), new Vector3(0.5f, 2.5f, 0.12f));
+                    Box(fixtures, gold, new Vector3(x + side, 0.68f, hd - 0.3f), new Vector3(0.52f, 0.04f, 0.14f));
+                }
+                Box(fixtures, velvet, new Vector3(x, 3.2f, hd - 0.3f), new Vector3(3.3f, 0.24f, 0.16f));
+                Box(fixtures, gold, new Vector3(x, 3.06f, hd - 0.3f), new Vector3(3.3f, 0.03f, 0.18f));
+            }
+
+            // A jackpot sign over the slot machines, with a row of bulbs under it.
+            Box(fixtures, black, new Vector3(-hw + 0.17f, 3.45f, -3.45f), new Vector3(0.06f, 0.95f, 7.8f));
+            Box(fixtures, gold, new Vector3(-hw + 0.2f, 3.45f, -3.45f), new Vector3(0.03f, 1.05f, 7.9f));
+            Words(fixtures, "JACKPOT", new Vector3(-hw + 0.22f, 3.5f, -3.45f), -90f, 0.55f, new Color(1f, 0.82f, 0.35f));
+            Words(fixtures, "dört makine • dört şans", new Vector3(-hw + 0.22f, 3.08f, -3.45f), -90f, 0.2f);
+            for (int i = 0; i <= 10; i++)
+                Part(PrimitiveType.Sphere, fixtures, i % 2 == 0 ? bulbOn : gold, new Vector3(-hw + 0.24f, 2.85f, -7.1f + i * 0.72f), Vector3.one * 0.09f);
+
+            // Gold medallions on the ceiling beams.
+            foreach (float x in new[] { -9f, -4.5f, 4.5f, 9f })
+                Part(PrimitiveType.Cylinder, fixtures, gold, new Vector3(x, Height - 0.28f, 0f), new Vector3(0.5f, 0.02f, 0.5f));
+        }
+
         static void Decoration()
         {
             var leaf = make("PineNeedles", new Color(0.06f, 0.22f, 0.12f), 0.05f);
             foreach (var at in new[] { new Vector3(-2.6f, 0f, 8.1f), new Vector3(2.6f, 0f, 8.1f), new Vector3(11f, 0f, 1f), new Vector3(11f, 0f, -7.8f), new Vector3(-1.7f, 0f, -8f) })
             {
                 Part(PrimitiveType.Cylinder, fixtures, gold, at + Vector3.up * 0.28f, new Vector3(0.6f, 0.28f, 0.6f));
+                Solid(fixtures, at + Vector3.up * 0.9f, new Vector3(0.7f, 1.8f, 0.7f), false);
                 for (int i = 0; i < 4; i++)
                     Part(PrimitiveType.Sphere, fixtures, leaf, at + Vector3.up * (0.75f + i * 0.3f), new Vector3(0.75f - i * 0.15f, 0.42f, 0.75f - i * 0.15f));
             }
@@ -679,10 +819,12 @@ namespace Mountain.EditorTools
                     Part(PrimitiveType.Sphere, fixtures, gold, new Vector3(x, 1.02f, z), Vector3.one * 0.13f);
                 }
                 Box(fixtures, velvet, new Vector3(x, 0.88f, 6.2f), new Vector3(0.05f, 0.05f, 3.6f));
+                // The rope line is a railing: nobody walks through it.
+                Solid(fixtures, new Vector3(x, 0.55f, 6.25f), new Vector3(0.2f, 1.1f, 3.85f), false);
             }
             // The house's bear, and the rules of the house.
             Words(fixtures, "ŞANSLI AYI", new Vector3(0f, 3.7f, -Depth * 0.5f + 0.2f), 180f, 0.7f, new Color(1f, 0.82f, 0.35f));
-            Words(fixtures, "Yalnızca oyun parası. Ayıyı beslemeyin.", new Vector3(0f, 3.05f, -Depth * 0.5f + 0.2f), 180f, 0.24f);
+            Words(fixtures, "Yalnızca oyun parası ile oynanır.", new Vector3(0f, 3.05f, -Depth * 0.5f + 0.2f), 180f, 0.24f);
         }
     }
 }

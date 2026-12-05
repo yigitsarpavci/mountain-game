@@ -131,7 +131,12 @@ namespace Mountain
             bool forwardHeld = input.Throttle > 0.2f;
             urged = forwardHeld ? urged + dt : 0f;
             motor.Edge = Mathf.MoveTowards(motor.Edge, input.Steer, 3f * dt);
-            if (!motor.Grounded) { motor.YawRate = 0f; return; }
+            if (!motor.Grounded)
+            {
+                motor.YawRate = 0f;
+                CapFlat(motor.Body);
+                return;
+            }
 
             var body = motor.Body;
             var normal = motor.GroundNormal;
@@ -164,11 +169,28 @@ namespace Mountain
             var downhill = Vector3.ProjectOnPlane(Physics.gravity, normal);
             float hold = 1f - Mathf.InverseLerp(24f, 32f, slopeDeg);
             float sideSpeed = Mathf.MoveTowards(Vector3.Dot(along, right), 0f, 18f * grip * dt);
+            // A horse is never faster than its flat-out gallop: on a face too steep to grip it
+            // slithers down, it does not fall like a stone (it reached 300 km/h on the heli peak).
+            speed = Mathf.Clamp(speed, -TopSpeed, TopSpeed);
+            sideSpeed = Mathf.Clamp(sideSpeed, -TopSpeed, TopSpeed);
             body.linearVelocity = facing * speed + right * sideSpeed + Vector3.Project(velocity, normal);
-            body.AddForce(-downhill * hold, ForceMode.Acceleration);
+            if (Vector3.Dot(along, downhill) <= 0f || along.magnitude < TopSpeed)
+                body.AddForce(-downhill * hold, ForceMode.Acceleration);
+            CapFlat(body);
             motor.Throttle = input.Throttle;
 
             if (input.JumpPressed && speed > 3f) motor.Jump(JumpSpeed);
+        }
+
+        /// <summary>The fastest a horse goes, downhill included (about 58 km/h).</summary>
+        public const float TopSpeed = HorseMotion.GallopSpeed * 1.45f;
+
+        static void CapFlat(Rigidbody body)
+        {
+            var v = body.linearVelocity;
+            var flat = new Vector3(v.x, 0f, v.z);
+            if (flat.magnitude > TopSpeed) flat = flat.normalized * TopSpeed;
+            body.linearVelocity = new Vector3(flat.x, Mathf.Max(v.y, -TopSpeed * 1.6f), flat.z);
         }
 
         bool SeesObstacle(RiderMotor motor, Vector3 facing, float reach, out float side)
@@ -182,7 +204,7 @@ namespace Mountain
             {
                 var hit = ahead[i];
                 if (hit.distance <= 0f || hit.distance >= nearest) continue;
-                if (!hit.collider.GetComponentInParent<Obstacle>() && !hit.collider.GetComponent<Barrier>()) continue;
+                if (!hit.collider.GetComponentInParent<Obstacle>() && !hit.collider.GetComponentInParent<Barrier>()) continue;
                 nearest = hit.distance;
                 // Steer away from whichever side the near point is on.
                 side = Vector3.Cross(facing, hit.point - motor.Body.position).y > 0f ? -1f : 1f;

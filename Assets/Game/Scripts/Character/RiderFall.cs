@@ -392,20 +392,25 @@ namespace Mountain
         public void Block(Vector3 push)
         {
             if (!Active || push.sqrMagnitude < 1e-8f) return;
-            Root += push;
             if (!GettingUp)
             {
+                Root += push;
                 Ragdoll.Block(push);
                 return;
             }
-            upGround += push;
+            var moved = upGround + push;
+            ground.Sample(moved, out float y, out var n);
+            var shift = new Vector3(push.x, y - upGround.y, push.z);
+            upGround = new Vector3(moved.x, y, moved.z);
+            GroundNormal = upNormal = n;
+            Root = new Vector3(Root.x + push.x, y, Root.z + push.z);
             for (int i = 0; i < FallRagdoll.Count; i++)
             {
-                risen[i] += push;
-                risenBefore[i] += push;
+                risen[i] += shift;
+                risenBefore[i] += shift;
             }
             for (int k = 0; k < keyCount; k++)
-                for (int i = 0; i < FallRagdoll.Count; i++) keys[k][i] += push;
+                for (int i = 0; i < FallRagdoll.Count; i++) keys[k][i] += shift;
         }
 
         /// <summary>The body in the world, between the last two steps (alpha 0..1).</summary>
@@ -655,7 +660,8 @@ namespace Mountain
                     break;
             }
             // Stand up into ski/board stance when gear stayed on, otherwise into ordinary walking stance.
-            var endUp = Vector3.Slerp(Vector3.up, normal, kept ? 0.55f : WalkLean);
+            // End exactly as the stance that follows stands, so the hand-over does not pop.
+            var endUp = kept ? normal : Vector3.Slerp(Vector3.up, normal, WalkLean);
             var standing = Quaternion.LookRotation(Vector3.ProjectOnPlane(forward, endUp).normalized, endUp);
             var endPose = kept ? new PoseInput { Skiing = Kind == MoveKind.Ski, Board = Kind == MoveKind.Snowboard } : new PoseInput();
             FallRagdoll.Read(RiderPoser.Compute(endPose), keys[keyCount]);

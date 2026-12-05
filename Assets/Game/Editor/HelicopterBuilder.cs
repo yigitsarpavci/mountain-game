@@ -184,9 +184,9 @@ namespace Mountain.EditorTools
             Add(hull, PrimitiveType.Cube, black, new Vector3(0f, 0.46f, -0.36f), new Vector3(1.5f, 0.12f, 0.48f));      // under the passenger's hips
             Add(hull, PrimitiveType.Cube, black, new Vector3(0f, 0.95f, -0.76f), new Vector3(1.5f, 0.95f, 0.1f));
             Add(hull, PrimitiveType.Cube, black, new Vector3(0f, 0.62f, 1.72f), new Vector3(1.15f, 0.36f, 0.24f), new Vector3(-18f, 0f, 0f));
-            Add(hull, PrimitiveType.Capsule, material("PilotSuit", new Color(0.1f, 0.16f, 0.24f), 0.2f), new Vector3(0.36f, 0.88f, 1.08f), new Vector3(0.38f, 0.38f, 0.32f));
-            Add(hull, PrimitiveType.Sphere, stripe, new Vector3(0.36f, 1.42f, 1.1f), Vector3.one * 0.29f);
-            Add(hull, PrimitiveType.Sphere, black, new Vector3(0.36f, 1.42f, 1.22f), new Vector3(0.2f, 0.1f, 0.1f));
+            // The pilot's seat; the pilot (a crowd figure sitting) is put on it once the crowd exists.
+            Add(hull, PrimitiveType.Cube, black, new Vector3(0.36f, 0.55f, 0.84f), new Vector3(0.5f, 0.1f, 0.46f));
+            Add(hull, PrimitiveType.Cube, black, new Vector3(0.36f, 0.93f, 0.58f), new Vector3(0.5f, 0.7f, 0.08f), new Vector3(-8f, 0f, 0f));
             // Door frames.
             foreach (float x in new[] { -0.97f, 0.97f })
             {

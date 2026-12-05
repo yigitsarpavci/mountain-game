@@ -17,6 +17,14 @@ namespace Mountain
 
         void Update()
         {
+            // Do not latch inputs while a menu or overlay is open, or on the frame it closes.
+            if (InteractionSystem.MenuOpen || MapView.IsOpen || PrototypeHud.HelpOpen || GameMenu.IsOpen || GameMenu.ClosedFrame == Time.frameCount)
+            {
+                jump = toggle = board = atv = car = sled = carry = reset = sledge = horse = wing = false;
+                station = 0;
+                return;
+            }
+
             var pad = Gamepad.current;
             if (pad != null)
             {
@@ -24,10 +32,20 @@ namespace Mountain
                 toggle |= pad.buttonWest.wasPressedThisFrame;           // X / Square: skis
                 board |= pad.buttonNorth.wasPressedThisFrame;           // Y / Triangle: board
                 reset |= pad.selectButton.wasPressedThisFrame;
-                carry |= pad.dpad.down.wasPressedThisFrame;
-                atv |= pad.dpad.left.wasPressedThisFrame;
-                sled |= pad.dpad.right.wasPressedThisFrame;
-                car |= pad.dpad.up.wasPressedThisFrame;
+                // RB held turns the D-pad into the second row: sledge, horse and the wing.
+                if (pad.rightShoulder.isPressed)
+                {
+                    sledge |= pad.dpad.left.wasPressedThisFrame;
+                    horse |= pad.dpad.right.wasPressedThisFrame;
+                    wing |= pad.dpad.up.wasPressedThisFrame;
+                }
+                else
+                {
+                    carry |= pad.dpad.down.wasPressedThisFrame;
+                    atv |= pad.dpad.left.wasPressedThisFrame;
+                    sled |= pad.dpad.right.wasPressedThisFrame;
+                    car |= pad.dpad.up.wasPressedThisFrame;
+                }
             }
 
             var kb = Keyboard.current;
@@ -62,7 +80,7 @@ namespace Mountain
             }
 
             // While a window is open the keys belong to it, not to the rider.
-            if (InteractionSystem.MenuOpen || MapView.IsOpen || PrototypeHud.HelpOpen)
+            if (InteractionSystem.MenuOpen || MapView.IsOpen || PrototypeHud.HelpOpen || GameMenu.IsOpen)
             {
                 jump = toggle = board = atv = car = sled = carry = reset = sledge = horse = wing = false;
                 station = 0;

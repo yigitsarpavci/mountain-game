@@ -42,6 +42,7 @@ namespace Mountain
             snowFriction = 0.06f, dragUpright = 0.0125f, dragTuck = 0.0095f, edgeGrip = 8f, brakeGrip = 10f,
             carveAccel = 5.5f, carveRetention = 0.7f, turnRateSlow = 62f, turnRateFast = 34f, pushAccel = 2.2f,
             pushMaxSpeed = 1.8f, brakeDecel = 2.4f, maxLean = 16f, jumpSpeed = 0f, edgeEngageRate = 2.2f,
+            airSpinRate = 45f, flipRate = 0f,
             crashAngle = 80f, crashImpact = 9f, crashObstacleSpeed = 7f
         };
 

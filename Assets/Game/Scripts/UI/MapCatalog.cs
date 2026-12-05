@@ -410,8 +410,8 @@ namespace Mountain
                 {
                     Kind = MapLandmarkKind.Helipad,
                     StationIndex = villageStation,
-                    Name = "Heli-Ski Pisti",
-                    ShortLabel = "Helipad",
+                    Name = "Helikopter Pisti",
+                    ShortLabel = "Helikopter Pisti",
                     Subtitle = "Helikopter Kalkış Noktası",
                     Altitude = padAlt,
                     Metric1Label = "Rakım",

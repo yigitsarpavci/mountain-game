@@ -94,6 +94,103 @@ namespace Mountain
             return texture;
         }
 
+        static Texture2D flakes;
+
+        /// <summary>
+        /// 2x2 sheet of falling-snow shapes: soft round grain, six-armed dendrite star,
+        /// hexagonal plate with stubby arms, and a loose clump of wet flakes.
+        /// </summary>
+        public static Texture2D FlakeAtlas => flakes ? flakes : flakes = CreateFlakeAtlas(128);
+
+        public static Texture2D CreateFlakeAtlas(int size = 128)
+        {
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, true)
+            {
+                name = "SnowFlakeAtlas", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear
+            };
+            int cell = size / 2;
+            var pixels = new Color[size * size];
+            for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                int frame = (x / cell) + 2 * (1 - y / cell);    // texture sheet frames run top-left first
+                float nx = ((x % cell) + 0.5f) / cell * 2f - 1f;
+                float ny = ((y % cell) + 0.5f) / cell * 2f - 1f;
+                float a = FlakeAlpha(frame, nx, ny);
+                float s = Mathf.Lerp(0.86f, 1f, Mathf.Clamp01(0.6f + ny * 0.4f));
+                pixels[y * size + x] = new Color(s, s, s, a);
+            }
+            texture.SetPixels(pixels);
+            texture.Apply(true, false);
+            return texture;
+        }
+
+        public static float FlakeAlpha(int frame, float nx, float ny)
+        {
+            float r = Mathf.Sqrt(nx * nx + ny * ny);
+            float ang = Mathf.Atan2(ny, nx);
+            switch (frame)
+            {
+                case 0:     // soft grain with a bright core
+                    return Mathf.Clamp01(1f - SmoothStep(0.25f, 0.8f, r)) * 0.9f + (r < 0.25f ? 0.1f : 0f);
+                case 1:     // dendrite: six arms with side branches
+                {
+                    float arm = Arms(ang, r, 0.07f) * (1f - SmoothStep(0.78f, 0.95f, r));
+                    float branch = 0f;
+                    for (int k = 0; k < 6; k++)
+                    {
+                        float aa = k * Mathf.PI / 3f;
+                        var along = new Vector2(Mathf.Cos(aa), Mathf.Sin(aa));
+                        float d = nx * along.x + ny * along.y;
+                        if (d < 0.25f || d > 0.75f) continue;
+                        float bp = Mathf.Repeat(d, 0.22f);
+                        float side = Mathf.Abs(-nx * along.y + ny * along.x);
+                        // Branches leave the arm at 60 degrees, shrinking toward the tip.
+                        float want = bp * 1.6f;
+                        float hit = 1f - SmoothStep(0.025f, 0.055f, Mathf.Abs(side - want));
+                        if (side < 0.32f * (1.05f - d)) branch = Mathf.Max(branch, hit);
+                    }
+                    return Mathf.Clamp01(Mathf.Max(arm, branch) + (r < 0.12f ? 1f : 0f));
+                }
+                case 2:     // hexagonal plate with stubby arms
+                {
+                    float hex = HexDistance(nx, ny);
+                    float plate = 1f - SmoothStep(0.36f, 0.42f, hex);
+                    float ring = 1f - SmoothStep(0.02f, 0.05f, Mathf.Abs(hex - 0.24f));
+                    float arms = Arms(ang, r, 0.1f) * (1f - SmoothStep(0.62f, 0.72f, r));
+                    return Mathf.Clamp01(plate * (0.7f + 0.3f * ring) + arms * 0.9f);
+                }
+                default:    // clump: a few overlapping blobs, like wet flakes stuck together
+                {
+                    float c = 0f;
+                    c = Mathf.Max(c, Blob(nx, ny, -0.2f, 0.12f, 0.42f));
+                    c = Mathf.Max(c, Blob(nx, ny, 0.25f, 0.2f, 0.34f));
+                    c = Mathf.Max(c, Blob(nx, ny, 0.05f, -0.28f, 0.38f));
+                    c = Mathf.Max(c, Blob(nx, ny, -0.35f, -0.25f, 0.22f));
+                    return c * 0.92f;
+                }
+            }
+        }
+
+        static float Arms(float ang, float r, float width)
+        {
+            // Distance from the nearest arm line, measured across it.
+            float across = Mathf.Abs(Mathf.Sin(Mathf.Repeat(ang + Mathf.PI / 6f, Mathf.PI / 3f) - Mathf.PI / 6f)) * r;
+            return 1f - SmoothStep(width * 0.6f, width, across);
+        }
+
+        static float HexDistance(float x, float y)
+        {
+            x = Mathf.Abs(x); y = Mathf.Abs(y);
+            return Mathf.Max(x * 0.866f + y * 0.5f, y);
+        }
+
+        static float Blob(float x, float y, float cx, float cy, float rad)
+        {
+            float d = Mathf.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy)) / rad;
+            return 1f - SmoothStep(0.55f, 1f, d);
+        }
+
         static float SmoothStep(float a, float b, float x)
         {
             float t = Mathf.Clamp01((x - a) / (b - a));

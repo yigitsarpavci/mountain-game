@@ -19,6 +19,14 @@ namespace Mountain
 
         public void Tick(RiderMotor motor, RiderInput input, float dt)
         {
+            if (motor.Grounded || !motor.WingOpen)
+            {
+                // Back on the snow the swing under the wing settles at once.
+                float settle = 1f - Mathf.Exp(-8f * dt);
+                motor.FlightBank = Mathf.Lerp(motor.FlightBank, 0f, settle);
+                motor.FlightPitch = Mathf.Lerp(motor.FlightPitch, 0f, settle);
+                motor.FlightBankRate = motor.FlightPitchRate = 0f;
+            }
             if (motor.Grounded) TickSnow(motor, input, dt);
             else
             {
@@ -42,7 +50,8 @@ namespace Mountain
             float power = Uphill.SkatePower(rise);
             // Every push is a whole stroke: once begun it runs to its end, and near the
             // fastest a push can take you they come further apart rather than getting shorter.
-            motor.Stroker.Step(input.Throttle > 0f, true, motor.Braking, false,
+            // Under the wing W is speed for the take-off run, not skating or a V-step climb.
+            motor.Stroker.Step(input.Throttle > 0f && !motor.WingOpen, true, motor.Braking, false,
                                Vector3.Dot(alongGround, motor.ForwardOn(normal)), s.pushMaxSpeed, rise, Kind == MoveKind.Ski, dt);
             bool herringbone = motor.Stroker.HerringboneDrive;
             float climbPace = herringbone ? Uphill.HerringboneSpeed(Mathf.Clamp(rise, Uphill.HerringboneFrom, Uphill.HerringboneLimit)) : 0f;
@@ -58,7 +67,9 @@ namespace Mountain
             }
             motor.BrakeAmount = Mathf.MoveTowards(motor.BrakeAmount, motor.Braking ? 1f : 0f,
                                                   (motor.Braking ? 2.8f : 4.5f) * dt);
-            bool wantsTuck = motor.Stroker.Tucking;
+            // Under the wing W crouches into the run-up, skis parallel, and the canopy pulls a little.
+            bool wingRun = motor.WingOpen && input.Throttle > 0f;
+            bool wantsTuck = motor.Stroker.Tucking || wingRun;
             motor.Tuck = Mathf.MoveTowards(motor.Tuck, wantsTuck ? 1f : 0f, s.tuckRate * dt);
 
             motor.Edge = SkiPhysics.UpdateEdge(motor.Edge, input.Steer, s.edgeEngageRate, s.edgeReleaseRate, dt);
@@ -85,6 +96,7 @@ namespace Mountain
 
             // The shove comes while the stroke is seen to drive, not all the time it lasts.
             if (!motor.Stroker.Herringbone) local.y += s.pushAccel * power * motor.Stroker.Thrust * dt;
+            if (wingRun) local.y += 1.6f * dt;
 
             if (herringbone)
             {
@@ -116,14 +128,24 @@ namespace Mountain
                 motor.Herringbone = false;
                 motor.FlipRate = 0f;
                 // Flying: lean into turns with A and D; W lets the wing dive, S flares it.
-                motor.Edge = Mathf.MoveTowards(motor.Edge, input.Steer, 2f * dt);
-                motor.YawRate = motor.Edge * GlidePhysics.TurnRate;
+                // The weight shift and toggle bank the wing, and the bank is what turns it.
+                motor.Edge = Mathf.MoveTowards(motor.Edge, input.Steer, 5f * dt);
+                motor.Throttle = Mathf.MoveTowards(motor.Throttle, input.Throttle, 4.5f * dt);
+                var before = motor.Body.linearVelocity;
+                float flatSpeed = new Vector2(before.x, before.z).magnitude;
+                float bank = motor.FlightBank, bankRate = motor.FlightBankRate;
+                float pitch = motor.FlightPitch, pitchRate = motor.FlightPitchRate;
+                motor.YawRate = GlidePhysics.TurnRateFor(bank, flatSpeed);
                 motor.Heading += motor.YawRate * dt;
                 motor.Tuck = 0f;
                 motor.Tricks.Right(220f * dt);      // the wing pulls the rider upright under it
                 var heading = Quaternion.Euler(0f, motor.Heading, 0f) * Vector3.forward;
-                motor.Body.linearVelocity = GlidePhysics.Step(motor.Body.linearVelocity - motor.Wind * 0.3f, heading, input.Throttle, dt)
-                                            + motor.Wind * 0.3f;
+                var after = GlidePhysics.Step(before - motor.Wind * 0.3f, heading, motor.Throttle, dt, bank) + motor.Wind * 0.3f;
+                float alongAcceleration = (new Vector2(after.x, after.z).magnitude - flatSpeed) / Mathf.Max(dt, 1e-4f);
+                GlidePhysics.Swing(ref bank, ref bankRate, motor.Edge * GlidePhysics.MostBank, ref pitch, ref pitchRate, alongAcceleration, dt);
+                motor.FlightBank = bank; motor.FlightBankRate = bankRate;
+                motor.FlightPitch = pitch; motor.FlightPitchRate = pitchRate;
+                motor.Body.linearVelocity = after;
                 motor.Body.AddForce(-Physics.gravity, ForceMode.Acceleration);     // the wing carries the weight
                 return;
             }

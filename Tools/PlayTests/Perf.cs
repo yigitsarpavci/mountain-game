@@ -73,4 +73,47 @@ public static class Perf
         QualitySettings.vSyncCount = 1;
         return log.ToString();
     }
+
+    /// <summary>The heaviest pieces of main-thread work (self time, averaged over frames) at the village.</summary>
+    public static async Task<string> Top(int places)
+    {
+        var m = Object.FindAnyObjectByType<RiderMotor>();
+        QualitySettings.vSyncCount = 0;
+        m.TravelTo(places == 0 ? Stations.VillageIndex : 0);
+        await Wait(3f);
+        UnityEditorInternal.ProfilerDriver.ClearAllFrames();
+        UnityEngine.Profiling.Profiler.enabled = true;
+        UnityEditorInternal.ProfilerDriver.enabled = true;
+        await Wait(2f);
+        UnityEditorInternal.ProfilerDriver.enabled = false;
+        int last = UnityEditorInternal.ProfilerDriver.lastFrameIndex, first = Mathf.Max(UnityEditorInternal.ProfilerDriver.firstFrameIndex, last - 60);
+        var self = new System.Collections.Generic.Dictionary<string, double>();
+        int frames = 0;
+        for (int f = first; f <= last; f++)
+        {
+            using var view = UnityEditorInternal.ProfilerDriver.GetHierarchyFrameDataView(f, 0,
+                UnityEditor.Profiling.HierarchyFrameDataView.ViewModes.MergeSamplesWithTheSameName,
+                UnityEditor.Profiling.HierarchyFrameDataView.columnSelfTime, false);
+            if (view == null || !view.valid) continue;
+            frames++;
+            var stack = new System.Collections.Generic.List<int> { view.GetRootItemID() };
+            var kids = new System.Collections.Generic.List<int>();
+            while (stack.Count > 0)
+            {
+                int id = stack[stack.Count - 1]; stack.RemoveAt(stack.Count - 1);
+                string name = view.GetItemName(id);
+                double t = view.GetItemColumnDataAsDouble(id, UnityEditor.Profiling.HierarchyFrameDataView.columnSelfTime);
+                self[name] = (self.TryGetValue(name, out var v) ? v : 0) + t;
+                view.GetItemChildren(id, kids);
+                stack.AddRange(kids);
+            }
+        }
+        UnityEngine.Profiling.Profiler.enabled = false;
+        var sb = new StringBuilder($"frames {frames}\n");
+        var list = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<string, double>>(self);
+        list.Sort((a, b) => b.Value.CompareTo(a.Value));
+        for (int k = 0; k < Mathf.Min(30, list.Count); k++) sb.AppendLine($"{list[k].Value / Mathf.Max(1, frames):F2}ms {list[k].Key}");
+        QualitySettings.vSyncCount = 1;
+        return sb.ToString();
+    }
 }

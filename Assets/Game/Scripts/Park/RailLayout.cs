@@ -36,7 +36,7 @@ namespace Mountain
         public static string Name(RailKind kind) => kind switch
         {
             RailKind.Straight => "Düz ray", RailKind.Box => "Kutu", RailKind.Down => "İniş rayı",
-            RailKind.Kinked => "Kırık ray", _ => "Gökkuşağı"
+            RailKind.Kinked => "Kırımlı ray", _ => "Gökkuşağı"
         };
 
         /// <summary>How high the rail stands above the snow, from its start (0) to its end (1).</summary>

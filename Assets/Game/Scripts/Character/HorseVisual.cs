@@ -91,22 +91,37 @@ namespace Mountain
 
         void Awake() => seed = Random.Range(1, 10000);
 
+        /// <summary>Used when there is no motor: another player's horse.</summary>
+        [System.NonSerialized] public RideFeed feed;
+
         void LateUpdate()
         {
-            if (!motor || !motor.Body) return;
-            bool loose = motor.Crashed && motor.Kind == MoveKind.Horse && motor.Fall.Gear[RiderFall.Mount].Loose;
-            if (motor.Crashed && !loose) { SeatBounce = 0f; return; }
-            var v = loose ? motor.Fall.Gear[RiderFall.Mount].Velocity : motor.Body.linearVelocity;
+            if (motor)
+            {
+                if (!motor.Body) return;
+                feed = new RideFeed { Velocity = motor.Body.linearVelocity, Grounded = motor.Grounded, Crashed = motor.Crashed, YawRate = motor.YawRate };
+            }
+            bool loose = motor && motor.Crashed && motor.Kind == MoveKind.Horse && motor.Fall.Gear[RiderFall.Mount].Loose;
+            if (feed.Crashed && !loose) { SeatBounce = 0f; return; }
+            if (loose)
+            {
+                // Place the loose mount before Uneven() samples snow (RiderAnimator runs later).
+                float alpha = Mathf.Clamp01((Time.time - Time.fixedTime) / Mathf.Max(1e-4f, Time.fixedDeltaTime));
+                transform.SetPositionAndRotation(
+                    motor.Fall.Gear[RiderFall.Mount].PositionAt(alpha),
+                    motor.Fall.Gear[RiderFall.Mount].RotationAt(alpha));
+            }
+            var v = loose ? motor.Fall.Gear[RiderFall.Mount].Velocity : feed.Velocity;
             float speed = new Vector2(v.x, v.z).magnitude;
             gaits.Step(speed, Time.deltaTime);
-            bool airborne = !loose && !motor.Grounded;
+            bool airborne = !loose && !feed.Grounded;
             // Standing is drawn as a walk that has stopped. Everything that differs between two
             // gaits is mixed while the one passes into the other.
             Gait was = gaits.From == Gait.Halt ? Gait.Walk : gaits.From, now = gaits.To == Gait.Halt ? Gait.Walk : gaits.To;
             float over = gaits.Weight;
             float Mixed(float a, float b) => Mathf.Lerp(a, b, over);
             float stride = Mixed(StrideLength(was), StrideLength(now));
-            float turning = loose ? 0f : Mathf.InverseLerp(12f, 60f, Mathf.Abs(motor.YawRate));
+            float turning = loose ? 0f : Mathf.InverseLerp(12f, 60f, Mathf.Abs(feed.YawRate));
             // Turning on the spot still takes steps.
             float pace = Mathf.Max(speed, turning * 0.9f);
             // No two strides are quite the same length.

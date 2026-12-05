@@ -14,18 +14,21 @@ namespace Mountain
         public SkiShape skiL, skiR, board;
         public AtvVisual atv, car, snowmobile;
         public Material trackMaterial, sprayMaterial;
+        [Tooltip("Lit particle material for 3D snow clods; null keeps the old flat sprites.")]
+        public Material chunkMaterial;
 
         static readonly float[] SledRunners = { -0.26f, 0.26f };
         static readonly int BaseMapId = Shader.PropertyToID("_BaseMap");
 
         // Per-frame emit caps prevent hitch spikes from saturating CPU particle buffers.
-        const int MaxSprayPerFrame = 24, MaxCloudPerFrame = 10, MaxChunkPerFrame = 8, MaxBrakePerFrame = 22;
+        const int MaxSprayPerFrame = 24, MaxCloudPerFrame = 10, MaxChunkPerFrame = 14, MaxBrakePerFrame = 22;
         const float SkiLiftThreshold = 0.02f;
 
         SkiTrack trackL, trackR, frontTrackL, frontTrackR;
         ParticleSystem spray, powderCloud, chunks;
         ParticleSystem.ForceOverLifetimeModule sprayForce, cloudForce, chunkForce;
         Material grainMaterial, puffMaterial;
+        bool solidChunks;
         FootprintTrail prints;
         RiderAnimator animator;
         HorseVisual horseVisual;
@@ -34,6 +37,7 @@ namespace Mountain
         float pivotFrom, hoofDistance, surfaceDue;
         float offPiste, deepPowder, freshSnow, softSnow;
         Vector3 pivotAt, scrapeAt, lastPosition, lastPoleL, lastPoleR;
+        MoveKind lastKind;
         bool poleDownL, poleDownR;
         AudioSource thuds;
         AudioClip thud;
@@ -63,13 +67,21 @@ namespace Mountain
                 SnowSprayPhysics.ParticleBudget(320, light), gravity: 0.14f, velocityLimit: 0.55f, dragDampen: 0.11f,
                 startScale: 0.60f, midScale: 1.55f, endScale: 2.35f, turbulence: 0.52f, spinSpeed: 1.5f);
             chunks = ParticleFactory.CreateSnow("Snow Chunks", transform, grainMaterial ? grainMaterial : sprayMaterial,
-                SnowSprayPhysics.ParticleBudget(180, light), gravity: 1.75f, velocityLimit: 4.5f, dragDampen: 0.02f,
+                SnowSprayPhysics.ParticleBudget(chunkMaterial ? 360 : 180, light), gravity: 1.75f, velocityLimit: 4.5f, dragDampen: 0.02f,
                 startScale: 1.0f, midScale: 0.85f, endScale: 0.30f, turbulence: 0.08f, spinSpeed: 6.5f);
+
+            if (chunkMaterial)
+            {
+                // Real pieces: tumbling lit clods that land and crumble (collision only on desktop).
+                ParticleFactory.MakeSolidPieces(chunks, chunkMaterial, collide: !light);
+                solidChunks = true;
+            }
 
             sprayForce = spray.forceOverLifetime;
             cloudForce = powderCloud.forceOverLifetime;
             chunkForce = chunks.forceOverLifetime;
             lastPosition = transform.position;
+            lastKind = motor.Kind;
 
             prints = new FootprintTrail("Footprints", trackMaterial, autoFlush: false);
             animator = GetComponent<RiderAnimator>();
@@ -82,7 +94,7 @@ namespace Mountain
             }
             motor.Landed += Land;
             motor.BodyHit += Hit;
-            thud = MakeThud();
+            thud = SoundKit.Landing("BodyThud", 23, 1.1f);
             thuds = gameObject.AddComponent<AudioSource>();
             thuds.playOnAwake = false;
             thuds.spatialBlend = 0f;
@@ -97,26 +109,6 @@ namespace Mountain
             thudAt = Time.time;
             thuds.pitch = Random.Range(0.8f, 1.2f);
             thuds.PlayOneShot(thud, Mathf.Clamp01((speed - 1.8f) / 8f) * 0.8f);
-        }
-
-        /// <summary>A soft low knock with a little crunch of snow, made by code.</summary>
-        static AudioClip MakeThud()
-        {
-            const int rate = 22050;
-            var data = new float[rate / 4];
-            var random = new System.Random(23);
-            float low = 0f;
-            for (int i = 0; i < data.Length; i++)
-            {
-                float t = i / (float)rate;
-                low += ((float)random.NextDouble() * 2f - 1f - low) * 0.12f;
-                data[i] = Mathf.Sin(t * 2f * Mathf.PI * (85f - 110f * t)) * Mathf.Exp(-t * 24f) * 0.7f
-                          + low * Mathf.Exp(-t * 17f) * 0.8f;
-                data[i] *= Mathf.Min(1f, i / 60f);      // no click at the start
-            }
-            var clip = AudioClip.Create("BodyThud", data.Length, 1, rate, false);
-            clip.SetData(data, 0);
-            return clip;
         }
 
         /// <summary>Coming down leaves a dent and throws up a radial spray + powder cloud scaled with impact.</summary>
@@ -149,6 +141,8 @@ namespace Mountain
         /// <summary>Radial burst of spray, billowing cloud and heavy snow chunks around an impact.</summary>
         void Burst(Vector3 centre, float strength, float spread, int sprayCount, int cloudCount, int chunkCount)
         {
+            // Solid clods carry the look of broken snow, so throw more of them.
+            if (solidChunks && chunkCount > 0) chunkCount = chunkCount * 2 + 2;
             var carry = motor.Body.linearVelocity * 0.28f;
             var up = motor.Grounded ? motor.GroundNormal : Vector3.up;
 
@@ -200,8 +194,22 @@ namespace Mountain
                     rotation = Random.Range(0f, 360f),
                     startColor = new Color(0.95f, 0.97f, 1f, Random.Range(0.68f, 0.94f))
                 };
-                chunks.Emit(emit, 1);
+                EmitChunk(emit);
             }
+        }
+
+        /// <summary>Emits one snow piece; as a solid clod it is bigger, lives long enough to land, and tumbles in 3D.</summary>
+        void EmitChunk(ParticleSystem.EmitParams emit)
+        {
+            if (solidChunks)
+            {
+                emit.rotation3D = new Vector3(Random.Range(0f, 360f), Random.Range(0f, 360f), Random.Range(0f, 360f));
+                emit.startSize *= Random.Range(1.3f, 2.1f);
+                emit.startLifetime *= Random.Range(1.8f, 2.6f);
+                float shade = Random.Range(0.9f, 1f);
+                emit.startColor = new Color(shade, shade * 1.01f, Mathf.Min(1f, shade * 1.05f), 1f);
+            }
+            chunks.Emit(emit, 1);
         }
 
         void StampShape(Vector3 at, Vector3 along, float width, float length)
@@ -222,7 +230,7 @@ namespace Mountain
             prints.Stamp(hit.point, ski.WorldForward, hit.normal,
                          TrackGeometry.HerringboneWidth, TrackGeometry.HerringboneLength);
             int kick = SnowSprayPhysics.FootstepKickCount(motor.Body.linearVelocity.magnitude, softSnow);
-            if (kick > 0) Burst(hit.point, 0.9f, 0.16f, Mathf.Min(kick, 4), softSnow > 0.35f ? 1 : 0, 0);
+            if (kick > 0) Burst(hit.point, 0.9f, 0.16f, Mathf.Min(kick, 4), softSnow > 0.35f ? 1 : 0, softSnow > 0.35f && Random.value < 0.5f ? 1 : 0);
         }
 
         /// <summary>Stamps a hoof cup under the exact animated hoof as it lands in the gait cycle.</summary>
@@ -462,6 +470,15 @@ namespace Mountain
             StampPoles();
 
             float speed = motor.Body.linearVelocity.magnitude;
+            if (motor.Kind != lastKind)
+            {
+                // Mode swaps can happen below 3 m/s; break tracks so old marks do not bridge to the new ride.
+                lastKind = motor.Kind;
+                trackL.Break();
+                trackR.Break();
+                frontTrackL.Break();
+                frontTrackR.Break();
+            }
             bool onSnow = !motor.Carried || LiftLayout.OnSnowAllTheWay(motor.CarriedBy);
             bool leaving = motor.Kind != MoveKind.Walk && motor.Grounded && onSnow && !motor.Crashed && !motor.Grinding && speed >= 0.4f;
             if (!leaving)
@@ -523,6 +540,7 @@ namespace Mountain
                     break;
                 default:                        // ATV/car: four tyre ruts; snowmobile: wide centre belt + two front skis
                     var wheels = motor.Kind == MoveKind.Car ? car : motor.Kind == MoveKind.Snowmobile ? snowmobile : atv;
+                    if (!wheels || !wheels.rearLeft || !wheels.rearRight) break;
                     Vector3 left = OnSnow(wheels.RearContactLeft), right = OnSnow(wheels.RearContactRight);
                     bool sledding = motor.Kind == MoveKind.Snowmobile;
                     float driveBrake = sledding ? Mathf.Max(braking, Mathf.InverseLerp(2f, 14f, speed) * 0.5f) : braking;
@@ -632,7 +650,7 @@ namespace Mountain
                         rotation = Random.Range(0f, 360f),
                         startColor = new Color(0.95f, 0.97f, 1f, Random.Range(0.65f, 0.92f))
                     };
-                    chunks.Emit(bit, 1);
+                    EmitChunk(bit);
                 }
             }
         }
@@ -671,7 +689,7 @@ namespace Mountain
             float dt = Time.deltaTime;
             int sCount = SnowSprayPhysics.ConsumePending(ref sprayPending, sample.SprayRate, dt, MaxSprayPerFrame);
             int cCount = SnowSprayPhysics.ConsumePending(ref cloudPending, sample.CloudRate, dt, MaxCloudPerFrame);
-            int kCount = SnowSprayPhysics.ConsumePending(ref chunkPending, sample.ChunkRate, dt, MaxChunkPerFrame);
+            int kCount = SnowSprayPhysics.ConsumePending(ref chunkPending, sample.ChunkRate * (solidChunks ? 1.8f : 1f), dt, MaxChunkPerFrame);
             if (sCount == 0 && cCount == 0 && kCount == 0) return;
 
             var vel = motor.Body.linearVelocity;
@@ -736,7 +754,7 @@ namespace Mountain
                     rotation = Random.Range(0f, 360f),
                     startColor = new Color(0.95f, 0.97f, 1f, Random.Range(0.68f, 0.94f))
                 };
-                chunks.Emit(emit, 1);
+                EmitChunk(emit);
             }
         }
     }

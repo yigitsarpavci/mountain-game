@@ -165,9 +165,22 @@ namespace Mountain
                 if (drawn) drawn.shadowCastingMode = on ? ShadowCastingMode.On : ShadowCastingMode.Off;
         }
 
-        void FixedUpdate() => clock += Time.fixedDeltaTime * Rate;
+        /// <summary>Playing together: the time everyone's lifts run by, so a friend on a chair is seen
+        /// on a chair. Below zero when playing alone.</summary>
+        public static double SharedTime = -1d;
 
-        /// <summary>Which carrier passes a point during the physics step now beginning, or -1.</summary>
+        void FixedUpdate()
+        {
+            clock += Time.fixedDeltaTime * Rate;
+            if (SharedTime < 0d || !Mathf.Approximately(Rate, 1f)) return;
+            float period = Loop.Period;
+            float error = Mathf.Repeat((float)(SharedTime % period) - clock + period * 0.5f, period) - period * 0.5f;
+            // Far out (just joined, or after hurrying a ride): jump, but never under the player.
+            if (Mathf.Abs(error) > 2f) { if (ridden < 0) clock += error; }
+            else if (Mathf.Abs(error) > 0.05f) clock += Mathf.Sign(error) * Time.fixedDeltaTime * 0.1f;
+        }
+
+        /// <summary>Which carrier just crossed a point during the physics step now completing, or -1.</summary>
         public int Arriving(float distance, float dt)
         {
             float due = Loop.TimeAtDistance(distance);
@@ -175,8 +188,9 @@ namespace Mountain
             {
                 if (Taken(i)) continue;
                 float offset = i * Loop.Period / carriers.Length;
-                float until = Mathf.Repeat(due - clock - offset, Loop.Period);
-                if (until <= dt * Rate) return i;
+                // LiftLine.FixedUpdate advances clock before LiftSystem checks Arriving, so measure how far past due it is.
+                float past = Mathf.Repeat(clock + offset - due, Loop.Period);
+                if (past <= dt * Rate + 1e-4f) return i;
             }
             return -1;
         }
@@ -226,6 +240,9 @@ namespace Mountain
             passengers.transform.SetPositionAndRotation(ground, slopeRot);
         }
 
+        /// <summary>How far the passenger sits from their carrier's middle.</summary>
+        public Vector3 PassengerSeat { get; set; }
+
         /// <summary>While someone rides, their carrier is drawn round them so the two can't shake apart.</summary>
         public void SetPassenger(int carrier, Transform rider)
         {
@@ -250,13 +267,13 @@ namespace Mountain
                 {
                     if (drag)
                     {
-                        var grip = passenger.position + heading * LiftLayout.DragTrail(Kind);
+                        var grip = passenger.position - PassengerSeat + heading * LiftLayout.DragTrail(Kind);
                         at = new Vector3(grip.x, at.y, grip.z);
                     }
                     else
                     {
                         float drop = LiftLayout.DropFor(Kind);
-                        at = passenger.position + Vector3.up * drop;
+                        at = passenger.position - PassengerSeat + Vector3.up * drop;
                     }
                 }
                 carriers[i].SetPositionAndRotation(at, drag ? rotation : Hang(i, d, at, rotation, now, eye));

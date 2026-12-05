@@ -16,6 +16,7 @@ namespace Mountain
             public Vector2[] torso;      // the jacket's outline
             public Vector3 pelvisScale = new(0.34f, 0.22f, 0.25f);
             public GameObject hair;          // optional
+            public SkinnedMeshRenderer skin; // the skinned body (SkinBody): skin, jacket, trousers, trim
         }
 
         public readonly struct Palette_
@@ -32,7 +33,7 @@ namespace Mountain
         /// <summary>Colour sets sold in the ski shop. The first is the character's own.</summary>
         public static readonly Palette_[] Palettes =
         {
-            new("Kendi takımın", 0, Color.white, Color.white, Color.white),
+            new("Standart Takım", 0, Color.white, Color.white, Color.white),
             new("Gece Mavisi", 200, new Color(0.05f, 0.14f, 0.4f), new Color(0.04f, 0.05f, 0.09f), new Color(0.2f, 0.75f, 1f)),
             new("Karanlık Orman", 300, new Color(0.06f, 0.24f, 0.14f), new Color(0.14f, 0.11f, 0.07f), new Color(0.92f, 0.72f, 0.1f)),
             new("Kar Leoparı", 450, new Color(0.88f, 0.9f, 0.92f), new Color(0.2f, 0.21f, 0.24f), new Color(0.1f, 0.1f, 0.12f)),
@@ -43,8 +44,20 @@ namespace Mountain
 
         const string PaletteKey = "mountain.palette", OwnedKey = "mountain.owned";
 
+        bool ownedLoaded;
+        int ownedMask;
+
         public int Palette { get; private set; }
-        public bool Owns(int palette) => palette == 0 || (PlayerPrefs.GetInt(OwnedKey, 0) & (1 << palette)) != 0;
+        public bool Owns(int palette)
+        {
+            if (palette == 0) return true;
+            if (!ownedLoaded)
+            {
+                ownedMask = PlayerPrefs.GetInt(OwnedKey, 0);
+                ownedLoaded = true;
+            }
+            return (ownedMask & (1 << palette)) != 0;
+        }
 
         Material[] dyed;
 
@@ -52,7 +65,13 @@ namespace Mountain
         public void Dress(int palette)
         {
             Palette = Mathf.Clamp(palette, 0, Palettes.Length - 1);
-            PlayerPrefs.SetInt(OwnedKey, PlayerPrefs.GetInt(OwnedKey, 0) | (1 << Palette));
+            if (!ownedLoaded)
+            {
+                ownedMask = PlayerPrefs.GetInt(OwnedKey, 0);
+                ownedLoaded = true;
+            }
+            ownedMask |= 1 << Palette;
+            PlayerPrefs.SetInt(OwnedKey, ownedMask);
             PlayerPrefs.SetInt(PaletteKey, Palette);
             PlayerPrefs.Save();
             Wear(Current);
@@ -65,6 +84,13 @@ namespace Mountain
 
         public int Current { get; private set; }
         public string CurrentName => outfits[Current].name;
+
+        /// <summary>Dresses another player's figure as theirs is, without touching what is saved here.</summary>
+        public void Mirror(int outfit, int palette)
+        {
+            Palette = Mathf.Clamp(palette, 0, Palettes.Length - 1);
+            Wear(outfit);
+        }
 
         void Start()
         {
@@ -80,7 +106,7 @@ namespace Mountain
 
         void Update()
         {
-            if (MapView.IsOpen || InteractionSystem.MenuOpen || PrototypeHud.HelpOpen) return;
+            if (MapView.IsOpen || InteractionSystem.MenuOpen || PrototypeHud.HelpOpen || GameMenu.IsOpen) return;
             if (Keyboard.current == null || !Keyboard.current.kKey.wasPressedThisFrame) return;
             Choose(Current + 1);
         }
@@ -92,6 +118,9 @@ namespace Mountain
             PlayerPrefs.SetInt(Key, Current);
             PlayerPrefs.Save();
         }
+
+        /// <summary>The whole skinned model (bones and all) an outfit's body belongs to.</summary>
+        static GameObject SkinOf(Outfit outfit) => outfit.skin.GetComponentInParent<SkinBody>(true).gameObject;
 
         public void Wear(int index)
         {
@@ -115,6 +144,19 @@ namespace Mountain
             pelvis.localScale = outfit.pelvisScale;
             for (int i = 0; i < outfits.Length; i++)
                 if (outfits[i].hair) outfits[i].hair.SetActive(i == Current);
+            if (outfit.skin)
+            {
+                var worn = outfit.skin.sharedMaterials;
+                if (worn.Length >= 4 && (worn[1] != jacket || worn[2] != pants || worn[3] != accent))
+                {
+                    worn[1] = jacket;
+                    worn[2] = pants;
+                    worn[3] = accent;
+                    outfit.skin.sharedMaterials = worn;
+                }
+            }
+            for (int i = 0; i < outfits.Length; i++)
+                if (outfits[i].skin) SkinOf(outfits[i]).SetActive(i == Current);
         }
     }
 }

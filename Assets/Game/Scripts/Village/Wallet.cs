@@ -8,7 +8,15 @@ namespace Mountain
         const string Key = "mountain.coins";
         public const int Starting = 1000, Gift = 250, Poor = 20;
 
-        static bool unsaved;
+        static bool unsaved, coinsLoaded, chipsLoaded;
+        static int cachedCoins, cachedChips;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetCache()
+        {
+            unsaved = coinsLoaded = chipsLoaded = false;
+            cachedCoins = cachedChips = 0;
+        }
 
         /// <summary>
         /// Writes any change to disk. A browser tab can be closed without the game ever
@@ -29,8 +37,21 @@ namespace Mountain
 
         public static int Coins
         {
-            get => PlayerPrefs.GetInt(Key, Starting);
-            private set => Store(Key, value);
+            get
+            {
+                if (!coinsLoaded)
+                {
+                    cachedCoins = PlayerPrefs.GetInt(Key, Starting);
+                    coinsLoaded = true;
+                }
+                return cachedCoins;
+            }
+            private set
+            {
+                cachedCoins = Mathf.Max(0, value);
+                coinsLoaded = true;
+                Store(Key, cachedCoins);
+            }
         }
 
         public static bool Spend(int amount)
@@ -50,8 +71,21 @@ namespace Mountain
 
         public static int Chips
         {
-            get => PlayerPrefs.GetInt(ChipKey, 0);
-            private set => Store(ChipKey, value);
+            get
+            {
+                if (!chipsLoaded)
+                {
+                    cachedChips = PlayerPrefs.GetInt(ChipKey, 0);
+                    chipsLoaded = true;
+                }
+                return cachedChips;
+            }
+            private set
+            {
+                cachedChips = Mathf.Max(0, value);
+                chipsLoaded = true;
+                Store(ChipKey, cachedChips);
+            }
         }
 
         /// <summary>At the cashier: snow money becomes chips, one for one.</summary>
@@ -66,6 +100,7 @@ namespace Mountain
         public static int CashOut()
         {
             int amount = Chips;
+            if (amount <= 0) return 0;
             Chips = 0;
             Earn(amount);
             return amount;

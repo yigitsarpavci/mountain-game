@@ -36,6 +36,8 @@ namespace Mountain
                 var note = floor.NewNote(chipsTo + shift);
                 floor.Slide(note, chipsFrom + shift - across * 0.34f, 0.55f, (buying ? 0f : 0.75f) + i * 0.07f, 0.05f, 0.45f);
             }
+            floor.Sound(CasinoSounds.Kind.Note, (buying ? theirs : yours).position, 0.8f, buying ? 0f : 0.75f);
+            floor.Sound(CasinoSounds.Kind.Chips, chipsFrom, 0.9f, buying ? 0.8f : 0f);
             int left = amount, piles = Mathf.Clamp(amount / 150 + 1, 1, 4);
             for (int i = 0; i < piles; i++)
             {

@@ -53,6 +53,7 @@ namespace Mountain
             landed = false;
             speed = Random.Range(9.5f, 13.5f);
             pull = Random.Range(50f, 66f);
+            if (floor) floor.Sound(CasinoSounds.Kind.SlotSpin, transform.position + Vector3.up * 1.4f, 0.9f);
         }
 
         /// <summary>Waiting for a player, each machine plays its lamps to its own time and pattern.</summary>
@@ -96,7 +97,11 @@ namespace Mountain
                 if (paid > 0)
                 {
                     wonAt = Time.time;
-                    if (floor) floor.SpillChips(tray.position, paid);
+                    if (floor)
+                    {
+                        floor.SpillChips(tray.position, paid);
+                        floor.Sound(CasinoSounds.Kind.Win, tray.position, 0.8f);
+                    }
                 }
             }
             // The lamps chase while it rolls and flash on a win.

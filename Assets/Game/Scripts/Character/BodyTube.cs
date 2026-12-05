@@ -198,21 +198,27 @@ namespace Mountain
         }
 
         Vector3[] tubeNormals;
-        Vector3 lastA, lastB, lastC, lastSide;
+        Vector3 lastA, lastB, lastC, lastSide, lastSideEnd;
         Vector2[] lastProfile;
         bool hasLast;
 
         /// <summary>Re-shapes the tube from joint a, round joint b, to joint c (in the parent's space).</summary>
         /// <param name="side">Which way is "across" the body part, so that its width stays the right way round.</param>
-        public void Shape(Vector3 a, Vector3 b, Vector3 c, Vector3 side)
+        public void Shape(Vector3 a, Vector3 b, Vector3 c, Vector3 side) => Shape(a, b, c, side, side);
+
+        /// <summary>
+        /// As above, but the cross-section turns from sideStart at the bottom to sideEnd at the
+        /// top: a jacket whose chest is turned but whose hem stays square on the hips.
+        /// </summary>
+        public void Shape(Vector3 a, Vector3 b, Vector3 c, Vector3 side, Vector3 sideEnd)
         {
             if (profile == null || profile.Length < 2) return;
             EnsureMesh();
             // Changing clothes changes the profile, so the skin must be made again even if still.
             if (hasLast && profile == lastProfile && (a - lastA).sqrMagnitude < 1e-7f && (b - lastB).sqrMagnitude < 1e-7f
-                && (c - lastC).sqrMagnitude < 1e-7f && (side - lastSide).sqrMagnitude < 1e-7f)
+                && (c - lastC).sqrMagnitude < 1e-7f && (side - lastSide).sqrMagnitude < 1e-7f && (sideEnd - lastSideEnd).sqrMagnitude < 1e-7f)
                 return;
-            lastA = a; lastB = b; lastC = c; lastSide = side; lastProfile = profile; hasLast = true;
+            lastA = a; lastB = b; lastC = c; lastSide = side; lastSideEnd = sideEnd; lastProfile = profile; hasLast = true;
             if (tubeNormals == null || tubeNormals.Length != vertices.Length)
                 tubeNormals = new Vector3[vertices.Length];
             // Straight along each bone, with a curve cutting the corner at the middle joint.
@@ -236,8 +242,10 @@ namespace Mountain
             for (int r = 0; r < rings; r++)
             {
                 var along = (centres[Mathf.Min(r + 1, rings - 1)] - centres[Mathf.Max(r - 1, 0)]).normalized;
-                // Carry the previous ring's direction on, so the skin never twists.
-                across = Vector3.ProjectOnPlane(across, along).normalized;
+                // Carry the previous ring's direction on, so the skin never twists more than asked.
+                float k = r / (rings - 1f);
+                var wanted = Vector3.Slerp(side, sideEnd, k * k * (3f - 2f * k));
+                across = Vector3.ProjectOnPlane(r == 0 || sideEnd == side ? across : wanted, along).normalized;
                 if (across.sqrMagnitude < 0.5f) across = Vector3.ProjectOnPlane(Vector3.forward, along).normalized;
                 var depth = Vector3.Cross(across, along);
                 acrosses[r] = across;

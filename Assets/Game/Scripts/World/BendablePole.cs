@@ -20,12 +20,10 @@ namespace Mountain
         public float BendAngle => spring.Angle;
         public bool Resting => !touching && spring.AtRest;
 
-        /// <summary>A short dry "thwack": a burst of noise and a low knock, fading quickly.</summary>
+        /// <summary>A short dry "thwack", a few ways of it.</summary>
         static AudioClip[] MakeHitSounds() => new[]
         {
-            SoundKit.Knock("PoleHit 1", 11, 0.17f, 0.8f, 60f, 190f, 32f, 0.5f),
-            SoundKit.Knock("PoleHit 2", 12, 0.15f, 0.65f, 70f, 236f, 40f, 0.45f),
-            SoundKit.Knock("PoleHit 3", 13, 0.2f, 0.9f, 52f, 158f, 28f, 0.55f)
+            SoundKit.PoleHit("PoleHit 1", 11), SoundKit.PoleHit("PoleHit 2", 12), SoundKit.PoleHit("PoleHit 3", 13)
         };
 
         /// <summary>One voice for every pole, moved to whichever is struck, never twice at the same pitch.</summary>

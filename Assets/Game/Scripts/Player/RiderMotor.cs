@@ -3,6 +3,9 @@ using UnityEngine;
 
 namespace Mountain
 {
+    /// <summary>Where skis or a board travel while their owner walks.</summary>
+    public enum CarryStyle { Hand, Back, Hidden }
+
     /// <summary>
     /// The character's body: finds the ground, runs the active movement mode,
     /// handles jumping, landing, crashing and respawning.
@@ -45,9 +48,34 @@ namespace Mountain
         /// <summary>The speed-riding wing: only with skis on.</summary>
         public bool WingOpen { get; private set; }
         public const float TakeOffSpeed = 9f;
+        /// <summary>Flying: how far wing and rider are banked into the turn, degrees (positive = right).</summary>
+        public float FlightBank { get; set; }
+        /// <summary>Flying: the rider's swing under the wing, degrees (positive = feet forward, as when the wing slows).</summary>
+        public float FlightPitch { get; set; }
+        /// <summary>Rates of change of the two swings, for their pendulum motion.</summary>
+        public float FlightBankRate { get; set; }
+        public float FlightPitchRate { get; set; }
         /// <summary>Skis or board that have been taken off and are carried (Walk = nothing).</summary>
         public MoveKind StoredGear { get; private set; } = MoveKind.Ski;
-        public bool CarryOnBack { get; set; } = true;
+        public CarryStyle Carrying
+        {
+            get => carrying ??= (CarryStyle)Mathf.Clamp(PlayerPrefs.GetInt(CarryKey, (int)CarryStyle.Back), 0, 2);
+            set => carrying = value;
+        }
+        CarryStyle? carrying;
+        const string CarryKey = "mountain.carry";
+        public bool CarryOnBack => Carrying == CarryStyle.Back;
+
+        /// <summary>Hand, back, out of sight, and round again; remembered between games.</summary>
+        public void NextCarryStyle()
+        {
+            Carrying = (CarryStyle)(((int)Carrying + 1) % 3);
+            PlayerPrefs.SetInt(CarryKey, (int)Carrying);
+            var village = GetComponent<InteractionSystem>();
+            if (!village) return;
+            string gear = StoredGear == MoveKind.Snowboard ? "Snowboard" : "Kayaklar";
+            village.Say(Carrying == CarryStyle.Hand ? gear + ": elde taşınıyor" : Carrying == CarryStyle.Back ? gear + ": sırtta taşınıyor" : gear + ": gizli");
+        }
         /// <summary>Riding a lift: the lift moves the rider.</summary>
         public bool Carried { get; private set; }
         public LiftKind CarriedBy { get; private set; }
@@ -61,6 +89,9 @@ namespace Mountain
         public bool HoldingForLift { get; set; }
         /// <summary>0..1, how far down the safety bar of the chair being ridden is.</summary>
         public float BarAmount { get; set; }
+        /// <summary>Sharing a lift: how far from the carrier's middle this rider is, and which side of a T-bar (-1, 1; 0 alone).</summary>
+        public Vector3 LiftSeat { get; set; }
+        public float DragSide { get; set; }
 
         public void SetBoarding(bool walking, bool sitting)
         {
@@ -202,7 +233,7 @@ namespace Mountain
                 if (input.ResetPressed || input.StationPressed > 0) StandUp();
                 else return;
             }
-            if (input.ToggleCarryPressed) CarryOnBack = !CarryOnBack;
+            if (input.ToggleCarryPressed && Kind == MoveKind.Walk && StoredGear != MoveKind.Walk) NextCarryStyle();
             if (input.StationPressed > 0 && input.StationPressed <= Stations.Count)
             {
                 TravelTo(input.StationPressed - 1);
@@ -245,6 +276,12 @@ namespace Mountain
                         WingOpen = !WingOpen;
                 }
                 mode.Tick(this, input, dt);
+                if (Kind == MoveKind.Sled && !Grounded)
+                {
+                    // Sleds do not flip, grab or score air tricks.
+                    Grabbing = false;
+                    Tricks.Reset();
+                }
             }
 
             StayInBounds();
@@ -309,7 +346,9 @@ namespace Mountain
                 if (Body.position.y - MountainShape.Height(at.x, at.y) > 12f) return;     // well above the cabins' roofs
                 var outside = LiftFence.NearestOutside(area, at, 0.5f);
                 var push = new Vector3(outside.x - at.x, 0f, outside.y - at.y);
-                Body.position += push;
+                var next = Body.position + push;
+                next.y = Mathf.Max(next.y, MountainShape.Height(next.x, next.z) + 0.05f);
+                Body.position = next;
                 var inward = -push.normalized;
                 float into = Vector3.Dot(Body.linearVelocity, inward);
                 if (into > 0f) Body.linearVelocity -= inward * (into * 1.2f);
@@ -328,6 +367,7 @@ namespace Mountain
                 if (Tricks.FlipError > ActiveSettings.flipTolerance) { Crash(FallCause.FlipLanding); return false; }
                 if (!Grounded && airTime > 0.35f && takeOffSpeed >= TrickRunUp) Award(Tricks.Evaluate());
                 Tricks.Reset();
+                Rumble.Shake(0.1f, 0.45f, 0.12f);
                 grind = found;
                 railOffset = Body.position - found.Position;
                 swivel = 0f;
@@ -443,7 +483,12 @@ namespace Mountain
             if (!CanChangeRide()) return;
             var next = mode == ride ? walkMode : ride;
             float needed = RadiusFor(next.Kind);
-            if (needed > bodyRadius + 0.05f && !RoomForRide(needed + 0.05f)) return;
+            if (needed > bodyRadius + 0.05f && !RoomForRide(needed + 0.05f))
+            {
+                // Say why, or the key just feels broken.
+                FindAnyObjectByType<InteractionSystem>()?.Say("Yeterli alan yok. Ağaç veya duvardan uzaklaşın.");
+                return;
+            }
             SetMode(next);
         }
 
@@ -543,6 +588,12 @@ namespace Mountain
         public void TravelTo(int station)
         {
             (spawnPoint, spawnHeading) = Stations.Get(station);
+            // Playing together, each arrives a step along from the others.
+            if (Party.Beside() != 0f)
+            {
+                spawnPoint += Quaternion.Euler(0f, spawnHeading, 0f) * Vector3.right * Party.Beside();
+                spawnPoint.y = Mathf.Max(spawnPoint.y, MountainShape.Height(spawnPoint.x, spawnPoint.z) + 0.1f);
+            }
             Respawn();
         }
 
@@ -639,6 +690,7 @@ namespace Mountain
         /// <summary>Moves the rider somewhere, keeping skis or board as they are.</summary>
         public void PlaceAt(Vector3 position, float heading)
         {
+            if (Carried) EndCarry();
             if (CancelFall()) SetMode(walkMode);
             EndGrind();
             Body.position = position;
@@ -656,6 +708,7 @@ namespace Mountain
         {
             if (Crashed) return;
             EndGrind();
+            Rumble.Shake(0.8f, 0.5f, 0.45f);
             var velocity = lastVelocity;        // from before whatever stopped them
             CrashSpeed = new Vector2(velocity.x, velocity.z).magnitude;
             var start = new FallStart
@@ -674,7 +727,8 @@ namespace Mountain
                 Seed = Random.Range(int.MinValue, int.MaxValue)
             };
             var pose = StandingPose();
-            snow.Use(Body.position, Grounded);
+            if (Kind is MoveKind.Horse or MoveKind.Sled) capsule.radius = bodyRadius;
+            snow.Use(Body.position, Grounded, groundMask, capsule);
             Fall.Begin(pose, start, snow);
             fallFrom = fallTarget = Body.position;
             Body.useGravity = false;        // the fall says where the body goes
@@ -702,6 +756,7 @@ namespace Mountain
             if (!Crashed) return false;
             Fall.Cancel();
             Body.useGravity = true;
+            capsule.radius = RadiusFor(Kind);
             return true;
         }
 
@@ -721,6 +776,7 @@ namespace Mountain
             Edge = YawRate = Tuck = SlipSpeed = Throttle = BrakeAmount = 0f;
             Climbing = false;
             WingOpen = false;
+            FlightBank = FlightPitch = FlightBankRate = FlightPitchRate = 0f;
             stroker.Reset();
             Braking = Pushing = Herringbone = Grabbing = false;
             FlipRate = lastFlipRate = 0f;
@@ -753,7 +809,7 @@ namespace Mountain
                 {
                     var hit = groundHits[i];
                     if (hit.collider == capsule || hit.distance <= 0f || hit.distance >= nearest) continue;
-                    if (hit.collider.GetComponentInParent<Obstacle>() || hit.collider.GetComponent<Barrier>()) continue;
+                    if (hit.collider.GetComponentInParent<Obstacle>() || hit.collider.GetComponentInParent<Barrier>()) continue;
                     if (hit.normal.y < 0.4f) continue;     // too steep to stand on
                     nearest = hit.distance;
                     found = hit.normal;
@@ -799,6 +855,7 @@ namespace Mountain
                 LastAirTime = airTime;
                 float impact = Mathf.Max(0f, -Vector3.Dot(lastVelocity, GroundNormal));
                 if (airTime > 0.2f) Landed?.Invoke(impact);
+                if (airTime > 0.4f && impact > 6f) Rumble.Shake(Mathf.InverseLerp(6f, 14f, impact) * 0.6f, 0.2f, 0.15f);
                 if (!Crashed)
                 {
                     if (IsSliding) Land();
@@ -889,7 +946,11 @@ namespace Mountain
             var normal = GroundNormal;
             Heading = Fall.Heading;
             if (!Fall.KeptGear) SetMode(walkMode);
-            else ResetMotionState();
+            else
+            {
+                capsule.radius = RadiusFor(Kind);
+                ResetMotionState();
+            }
             Body.useGravity = true;
             Body.linearVelocity = Vector3.zero;
             ResetGroundState(true);
@@ -904,12 +965,17 @@ namespace Mountain
         {
             bool level;
             float height;
+            LayerMask mask;
+            Collider riderCapsule;
+            readonly RaycastHit[] hits = new RaycastHit[8];
             public Collider Under { get; private set; }
 
-            public void Use(Vector3 feet, bool standing)
+            public void Use(Vector3 feet, bool standing, LayerMask groundMask, Collider self)
             {
                 Under = null;
                 height = feet.y;
+                mask = groundMask;
+                riderCapsule = self;
                 level = standing && feet.y - MountainShape.Height(feet.x, feet.z) > 0.6f;
             }
 
@@ -917,9 +983,30 @@ namespace Mountain
             {
                 if (level)
                 {
-                    y = height;
-                    normal = Vector3.up;
-                    return;
+                    // Hold the deck/floor height only while solid ground remains underneath.
+                    int count = Physics.RaycastNonAlloc(new Vector3(at.x, height + 1.5f, at.z), Vector3.down, hits, 2.5f, mask,
+                                                        QueryTriggerInteraction.Ignore);
+                    float best = float.MaxValue;
+                    Collider found = null;
+                    for (int i = 0; i < count; i++)
+                    {
+                        var h = hits[i];
+                        if (h.collider == riderCapsule || h.distance >= best) continue;
+                        if (h.collider.GetComponentInParent<Obstacle>() || h.collider.GetComponentInParent<Barrier>()) continue;
+                        if (h.normal.y < 0.4f) continue;
+                        if (Mathf.Abs(h.point.y - height) <= 0.6f)
+                        {
+                            best = h.distance;
+                            found = h.collider;
+                        }
+                    }
+                    if (found)
+                    {
+                        Under = found;
+                        y = height;
+                        normal = Vector3.up;
+                        return;
+                    }
                 }
                 if (SnowSurface.Raycast(new Vector3(at.x, at.y + 2.5f, at.z), Vector3.down, out var hit, 14f))
                 {

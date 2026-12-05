@@ -6,6 +6,6 @@ namespace Mountain
     static class SmoothFrames
     {
         [RuntimeInitializeOnLoadMethod]
-        static void Apply() => QualitySettings.vSyncCount = 1;
+        static void Apply() => GameSettings.ApplyFrames();      // in step with the screen unless the settings say otherwise
     }
 }

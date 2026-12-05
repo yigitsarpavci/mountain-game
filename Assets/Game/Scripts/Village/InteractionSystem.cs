@@ -61,7 +61,7 @@ namespace Mountain
         {
             if (!casino || !casino.room) return;
             bool inside = casino.room.Contains(rider.transform.position, 0.3f);
-            if (inCasino && !inside && Wallet.Chips > 0) Say($"Çıkarken fişlerin bozduruldu: +{Wallet.CashOut():N0}");
+            if (inCasino && !inside && Wallet.Chips > 0) Say($"Çıkarken fişlerin bozduruldu: +{UiKit.FormatNumber(Wallet.CashOut())}");
             inCasino = inside;
         }
 
@@ -79,6 +79,14 @@ namespace Mountain
         {
             Message = text;
             MessageAt = Time.time;
+        }
+
+        /// <summary>Closes any shop, café or casino panel (the pause menu opening over it).</summary>
+        public static void CloseMenus()
+        {
+            if (!MenuOpen) return;
+            var system = FindAnyObjectByType<InteractionSystem>();
+            if (system) system.Show(Screen_.None);
         }
 
         public void Show(Screen_ screen)
@@ -107,6 +115,8 @@ namespace Mountain
                 CasinoStation.Active = null;
                 if (Open == Screen_.Casino) Show(Screen_.None);
             }
+            // The pause menu has the keys; the press that closed it is not a "use" as well.
+            if (GameMenu.IsOpen || GameMenu.ClosedFrame == Time.frameCount) return;
             var keys = Keyboard.current;
             var pad = Gamepad.current;
             bool use = (keys != null && keys.fKey.wasPressedThisFrame) || (pad != null && pad.buttonEast.wasPressedThisFrame);
@@ -124,7 +134,9 @@ namespace Mountain
             if (Open != Screen_.None)
             {
                 Prompt = "";
-                bool walkedOff = Counter && (rider.transform.position - Counter.yours.position).sqrMagnitude > 9f;
+                bool walkedOff = Counter
+                    ? (rider.transform.position - Counter.yours.position).sqrMagnitude > 9f
+                    : !rider.Sitting && Nearby && (rider.transform.position - Nearby.transform.position).sqrMagnitude > 16f;
                 if (use || close || walkedOff || MapView.IsOpen)
                 {
                     if (startPressed) ClosedByStartFrame = Time.frameCount;
@@ -181,11 +193,11 @@ namespace Mountain
         public static string PromptAt(Interactable place, bool casinoBar) => place.kind switch
         {
             PlaceKind.Seat or PlaceKind.CafeSeat => $"F: {place.title} (otur)",
-            PlaceKind.FoodStand => $"F: {place.title} (ayaküstü bir şeyler al)",
+            PlaceKind.FoodStand => $"F: {place.title} (yiyecek ve içecek)",
             PlaceKind.Bar => casinoBar ? $"F: {place.title} (ücretsiz içki al)" : $"F: {place.title} (bir şey iç)",
             PlaceKind.CasinoSeat => $"F: {place.title} (otur ve oyna)",
             PlaceKind.Cashier => "F: Kasa (fiş al / bozdur)",
-            PlaceKind.Heli => "F: helikoptere bin (heli-ski: pist dışı zirveye)",
+            PlaceKind.Heli => "F: helikoptere bin (Heli-ski: pist dışı zirve uçuşu)",
             _ => $"F: {place.title} (kıyafetlere bak)"
         };
 
@@ -202,6 +214,7 @@ namespace Mountain
             float nearest = float.MaxValue;
             foreach (var place in places)
             {
+                if (!place) continue;
                 float d = (place.transform.position - rider.transform.position).sqrMagnitude;
                 if (d < place.reach * place.reach && d < nearest)
                 {
@@ -239,14 +252,17 @@ namespace Mountain
         public void Use(Interactable place)
         {
             Nearby = place;
+            if (place.IsSeat && NetSession.SomeoneAt(place.transform.position, 0.45f)) { Say("Bu koltuk dolu"); return; }
             if (place.kind == PlaceKind.CasinoSeat)
             {
+                if (!place.station) return;
                 rider.SitDown(place.transform.position, place.transform.eulerAngles.y, RiderMotor.StandUpOffsetFor(place.kind));
                 CasinoStation.Active = place.station;
                 Show(Screen_.Casino);
             }
             else if (place.kind == PlaceKind.Cashier)
             {
+                if (!place.cashier) return;
                 Counter = CashierStation.Watching = place.cashier;
                 Show(Screen_.Casino);
             }
@@ -271,12 +287,12 @@ namespace Mountain
         {
             if (price > 0 && Wallet.Coins < price)
             {
-                Say("Yeterli kar paran yok. Biraz numara yapıp kazanabilirsin.");
+                Say("Kar paranız yetersiz. Pistte numara yaparak kazanabilirsiniz.");
                 return false;
             }
             if (!rider.StartEmote(emote))
             {
-                Say("Bunun için yürüyor ya da oturuyor olmalısın.");
+                Say("Bunun için yaya veya oturur durumda olmalısınız.");
                 return false;
             }
             Wallet.Spend(price);
@@ -291,7 +307,7 @@ namespace Mountain
                           : keys.uKey.wasPressedThisFrame ? Emote.Cigarette : null;
             if (wanted == null) return;
             if (rider.Emote == wanted) rider.StopEmote();
-            else if (!rider.StartEmote(wanted.Value)) Say("Bunun için yürüyor ya da oturuyor olmalısın.");
+            else if (!rider.StartEmote(wanted.Value)) Say("Bunun için yaya veya oturur durumda olmalısınız.");
         }
 
         /// <summary>Converts trick points above <paramref name="paidScore"/> into coins (10 pts = 1 coin), carrying any remainder.</summary>

@@ -19,7 +19,7 @@ namespace Mountain
         {
             public Transform card;
             public int value;
-            public bool up;
+            public bool up, heard;
             public float start, turned = -10f;
             public Vector3 from, to;
             public Quaternion facing;
@@ -35,10 +35,11 @@ namespace Mountain
         public static float Offset(int place, int count, float spacing) => (place - (count - 1) * 0.5f) * spacing;
 
         /// <param name="value">0..51, as in PokerHand.</param>
-        public void Put(int hand, int place, int count, int value, bool faceUp, float spacing = 0.165f)
+        /// <param name="shift">How far along the spot's right the whole hand is moved (a split hand sits to one side).</param>
+        public void Put(int hand, int place, int count, int value, bool faceUp, float spacing = 0.165f, float shift = 0f)
         {
             var spot = hands[hand];
-            var to = spot.position + spot.right * Offset(place, count, spacing) + Vector3.up * (0.004f + place * 0.0015f);
+            var to = spot.position + spot.right * (Offset(place, count, spacing) + shift) + Vector3.up * (0.004f + place * 0.0015f);
             if (!laid.TryGetValue((hand, place), out var item) || item.value != value)
             {
                 if (item != null) Destroy(item.card.gameObject);
@@ -48,11 +49,22 @@ namespace Mountain
                 item.card.gameObject.SetActive(false);
                 laid[(hand, place)] = item;
             }
-            else if (item.up != faceUp)
+            else
             {
-                item.up = faceUp;
-                item.turned = Time.time;
-                busyUntil = Mathf.Max(busyUntil, Time.time + 0.32f);
+                if (item.up != faceUp)
+                {
+                    item.up = faceUp;
+                    item.turned = Time.time;
+                    busyUntil = Mathf.Max(busyUntil, Time.time + 0.32f);
+                    floor.Sound(CasinoSounds.Kind.Flip, to, 0.8f);
+                }
+                // A card that has landed and must now lie elsewhere (a hand made room, or was split) slides over.
+                if (item.heard && (to - item.to).sqrMagnitude > 1e-6f)
+                {
+                    item.from = item.card.position;
+                    item.start = Time.time;
+                    busyUntil = Mathf.Max(busyUntil, Time.time + DealTime);
+                }
             }
             item.to = to;
             item.facing = spot.rotation;
@@ -60,11 +72,13 @@ namespace Mountain
 
         public void Chips(int spot, int amount)
         {
+            if (spot >= chipSpots.Length) return;
             bool has = stacks.TryGetValue(spot, out var current);
             if (has && current.amount == amount) return;
             if (has && current.stack) Destroy(current.stack.gameObject);
             if (amount <= 0) { stacks.Remove(spot); return; }
             stacks[spot] = (floor.Stack(chipSpots[spot].position, amount), amount);
+            floor.Sound(CasinoSounds.Kind.Chips, chipSpots[spot].position, 0.8f);
         }
 
         /// <summary>The bet on a spot is taken to the winner (or the house).</summary>
@@ -73,6 +87,7 @@ namespace Mountain
             if (!stacks.TryGetValue(spot, out var current)) return;
             stacks.Remove(spot);
             if (current.stack) floor.Sweep(current.stack, to);
+            floor.Sound(CasinoSounds.Kind.Chip, to, 0.7f, 0.25f);
         }
 
         public void Clear()
@@ -90,6 +105,11 @@ namespace Mountain
             {
                 if (Time.time < item.start) continue;
                 if (!item.card.gameObject.activeSelf) item.card.gameObject.SetActive(true);
+                if (!item.heard)
+                {
+                    item.heard = true;
+                    floor.Sound(CasinoSounds.Kind.Card, item.to, 0.8f, DealTime * 0.6f);
+                }
                 float t = Mathf.SmoothStep(0f, 1f, (Time.time - item.start) / DealTime);
                 var at = Vector3.Lerp(item.from, item.to, t) + Vector3.up * (Mathf.Sin(t * Mathf.PI) * 0.12f);
                 // A card shows its back (turned over) until it is face up.

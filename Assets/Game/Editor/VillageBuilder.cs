@@ -81,17 +81,17 @@ namespace Mountain.EditorTools
 
             // Places that are only a front and a name. Their doors stay shut.
             House(new Vector3(-19f, 0f, -16f), 90f, 10f, 8f, 4.4f, Plaster("ClubWall", new Color(0.27f, 0.17f, 0.34f)),
-                  "DONAN FLAMİNGO", "Karaoke • Detone olan da alkışlanır", 4.6f);
+                  "BAR FLAMİNGO", "Karaoke • Canlı Müzik", 4.6f);
             House(new Vector3(19f, 0f, -28f), -90f, 9f, 7.5f, 4f, Plaster("SockWall", new Color(0.5f, 0.12f, 0.2f)),
-                  "KIVILCIM", "Çorap Dünyası • Kuru ayak garantisi", 4.6f);
+                  "KIVILCIM", "Dağ Tekstili • Termal Giyim", 4.6f);
             House(new Vector3(-19f, 0f, -33f), 90f, 8f, 7f, 3.8f, Plaster("BarberWall", new Color(0.62f, 0.68f, 0.64f)),
-                  "BERBER KASK SAÇI", "Kaskın bozduğunu biz yaparız", 4.6f);
+                  "BANSKO KUAFÖR", "Saç • Bakım", 4.6f);
             House(new Vector3(19f, 0f, -45f), -90f, 8f, 7f, 3.8f, Plaster("PharmacyWall", new Color(0.92f, 0.93f, 0.88f)),
-                  "KIRIK BATON ECZANESİ", "Buz • Bandaj • Teselli", 4.6f);
+                  "DAĞ ECZANESİ", "İlk Yardım • Güneş Koruyucu", 4.6f);
             House(new Vector3(-19f, 0f, 40f), 90f, 9f, 7f, 3.8f, Plaster("OfficeWall", new Color(0.76f, 0.6f, 0.4f)),
-                  "KAYIP ELDİVEN BÜROSU", "Tek eşli binlerce eldiven", 4.6f);
+                  "KAYIP EŞYA OFİSİ", "Her gün 09.00 - 17.00", 4.6f);
             House(new Vector3(19f, 0f, 40f), -90f, 9f, 7f, 3.8f, Plaster("SchoolWall", new Color(0.42f, 0.56f, 0.36f)),
-                  "KIRMIZI PİST TERAPİSİ", "Yanlış piste girenler için", 4.6f);
+                  "MASAJ & SPA", "Sporcu Masajı • Sauna", 4.6f);
 
             BackStreets(Plaster);
             Benches();
@@ -115,15 +115,15 @@ namespace Mountain.EditorTools
         {
             var places = new (Vector3 at, float yaw, float w, float d, float h, string name, string line, Color wall)[]
             {
-                (new(42f, 0f, 36f), -90f, 14f, 9f, 7.2f, "OTEL PİRİN", "Sıcak oda • Soğuk duş sürprizi", new(0.6f, 0.45f, 0.3f)),
-                (new(42f, 0f, 18f), -90f, 9f, 7.5f, 4f, "BANİTSA FIRINI", "Sabah 7'den kar bitene kadar", new(0.78f, 0.6f, 0.36f)),
-                (new(42f, 0f, -18f), -90f, 9f, 7.5f, 4f, "KAYAK OKULU", "Düşmeyi biz öğretiriz", new(0.16f, 0.34f, 0.52f)),
-                (new(42f, 0f, -34f), -90f, 10f, 7.5f, 4.2f, "UYKUCU PANDA HOSTEL", "12 kişilik oda, 14 kişi horluyor", new(0.24f, 0.42f, 0.34f)),
-                (new(-44f, 0f, 38f), 90f, 10f, 8f, 4.2f, "KUTUP PİZZA", "30 dakikada gelmezse soğumuştur", new(0.55f, 0.14f, 0.08f)),
-                (new(-44f, 0f, 20f), 90f, 9f, 7.5f, 4f, "SKİPASS GİŞESİ", "Kuyruk buradan başlar", new(0.3f, 0.3f, 0.34f)),
-                (new(-44f, 0f, 2f), 90f, 10f, 8f, 4.2f, "DONMUŞ PARMAK HAMAMI", "Çözülmeden çıkmak yok", new(0.62f, 0.56f, 0.48f)),
-                (new(-44f, 0f, -17f), 90f, 9f, 7.5f, 4f, "HEDİYELİK AYI", "Her boy peluş", new(0.4f, 0.24f, 0.4f)),
-                (new(-44f, 0f, -35f), 90f, 9f, 7.5f, 4f, "DAĞ KURTARMA", "112 • Kahvemiz de var", new(0.7f, 0.1f, 0.08f))
+                (new(42f, 0f, 36f), -90f, 14f, 9f, 7.2f, "OTEL PİRİN", "Konaklama • Kahvaltı", new(0.6f, 0.45f, 0.3f)),
+                (new(42f, 0f, 18f), -90f, 9f, 7.5f, 4f, "BANİTSA FIRINI", "Her gün 07.00'den itibaren", new(0.78f, 0.6f, 0.36f)),
+                (new(42f, 0f, -18f), -90f, 9f, 7.5f, 4f, "KAYAK OKULU", "Kayak ve Snowboard Dersleri", new(0.16f, 0.34f, 0.52f)),
+                (new(42f, 0f, -34f), -90f, 10f, 7.5f, 4.2f, "UYKUCU PANDA HOSTEL", "Ekonomik Konaklama", new(0.24f, 0.42f, 0.34f)),
+                (new(-44f, 0f, 38f), 90f, 10f, 8f, 4.2f, "KUTUP PİZZA", "Taş Fırın • Paket Servis", new(0.55f, 0.14f, 0.08f)),
+                (new(-44f, 0f, 20f), 90f, 9f, 7.5f, 4f, "SKİPASS GİŞESİ", "Günlük • Haftalık • Sezonluk", new(0.3f, 0.3f, 0.34f)),
+                (new(-44f, 0f, 2f), 90f, 10f, 8f, 4.2f, "TERMAL HAMAM", "Sauna • Buhar Odası", new(0.62f, 0.56f, 0.48f)),
+                (new(-44f, 0f, -17f), 90f, 9f, 7.5f, 4f, "HEDİYELİK EŞYA", "Bansko Hatıraları", new(0.4f, 0.24f, 0.4f)),
+                (new(-44f, 0f, -35f), 90f, 9f, 7.5f, 4f, "DAĞ KURTARMA", "Acil Durum: 112", new(0.7f, 0.1f, 0.08f))
             };
             foreach (var p in places)
                 House(p.at, p.yaw, p.w, p.d, p.h, plaster("Back" + p.name.Replace(" ", ""), p.wall), p.name, p.line, 3.2f);
@@ -691,6 +691,7 @@ namespace Mountain.EditorTools
                 foreach (float z in new[] { 1.6f, 3.1f, 4.6f })
                 {
                     Tiled(cafe, beam, new Vector3(x, 0.28f, front + z), new Vector3(0.4f, 0.45f, 0.9f));
+                    Solid(cafe, "Planter", new Vector3(x, 0.5f, front + z), new Vector3(0.4f, 1f, 0.9f));
                     Fir(cafe, new Vector3(x, 0.46f, front + z), 0.75f);
                 }
                 Lamp(cafe, new Vector3(x, 0f, front + 6.3f), 2.5f);
@@ -703,6 +704,7 @@ namespace Mountain.EditorTools
                 var centre = new Vector3(x, 0f, front + (x == 0f ? 5f : 3f));
                 PrototypeSceneBuilder.Part(PrimitiveType.Cylinder, cafe, timber, centre + Vector3.up * 0.74f, new Vector3(1.05f, 0.035f, 1.05f));
                 Box(cafe, post, centre + Vector3.up * 0.37f, new Vector3(0.09f, 0.74f, 0.09f));
+                Solid(cafe, "Table", centre + Vector3.up * 0.4f, new Vector3(0.95f, 0.8f, 0.95f));
                 Rod(cafe, iron, centre + Vector3.up * 0.04f, 0.55f, 0.06f, Quaternion.identity);
                 Mug(cafe, centre + new Vector3(0.2f, 0.775f, 0.1f));
                 Mug(cafe, centre + new Vector3(-0.22f, 0.775f, -0.14f));
@@ -825,6 +827,7 @@ namespace Mountain.EditorTools
         {
             Tiled(parent, ledge, foot + Vector3.up * 0.12f, new Vector3(0.34f, 0.24f, 0.34f));
             Box(parent, post, foot + Vector3.up * (tall * 0.5f), new Vector3(0.11f, tall, 0.11f));
+            Solid(parent, "Lamp Post", foot + Vector3.up * (tall * 0.5f), new Vector3(0.34f, tall, 0.34f));
             Box(parent, iron, foot + Vector3.up * (tall + 0.02f), new Vector3(0.3f, 0.05f, 0.3f));
             Box(parent, lampGlow, foot + Vector3.up * (tall + 0.2f), new Vector3(0.23f, 0.3f, 0.23f));
             foreach (float x in new[] { -0.125f, 0.125f })
@@ -891,6 +894,7 @@ namespace Mountain.EditorTools
             {
                 float inward = -Mathf.Sign(x);
                 Tiled(arch, masonry, new Vector3(x, 0.4f, 0f), new Vector3(0.75f, 0.8f, 0.75f));
+                Solid(arch, "Arch Foot", new Vector3(x, 1.2f, 0f), new Vector3(0.75f, 2.4f, 0.75f));
                 Box(arch, snow, new Vector3(x, 0.85f, 0f), new Vector3(0.7f, 0.1f, 0.7f));
                 Rail(arch, beam, new Vector3(x, 3.5f, 0f), new Vector3(x + inward * 1.45f, 4.9f, 0f), 0.2f);
                 Box(arch, iron, new Vector3(x + inward * 1.9f, 4.7f, 0f), new Vector3(0.025f, 0.35f, 0.025f));
@@ -940,6 +944,7 @@ namespace Mountain.EditorTools
         static void Snowman(Vector3 position, float yaw)
         {
             var man = Child(root, "Snowman", position, yaw);
+            Solid(man, "Body", new Vector3(0f, 0.9f, 0f), new Vector3(0.9f, 1.8f, 0.9f));
             PrototypeSceneBuilder.Part(PrimitiveType.Sphere, man, snow, new Vector3(0f, 0.45f, 0f), Vector3.one * 1f);
             PrototypeSceneBuilder.Part(PrimitiveType.Sphere, man, snow, new Vector3(0f, 1.12f, 0f), Vector3.one * 0.68f);
             PrototypeSceneBuilder.Part(PrimitiveType.Sphere, man, snow, new Vector3(0f, 1.63f, 0f), Vector3.one * 0.45f);

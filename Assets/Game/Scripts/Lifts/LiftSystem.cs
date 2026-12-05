@@ -104,19 +104,21 @@ namespace Mountain
 
         void Update()
         {
-            rider.HoldingForLift = (waiting && !LiftLayout.OnSnowAllTheWay(waiting.Kind)) || (riding && !LiftLayout.OnSnowAllTheWay(riding.Kind));
+            // The helicopter carries like a cabin (no lift line of its own): the gear is held too.
+            rider.HoldingForLift = (waiting && !LiftLayout.OnSnowAllTheWay(waiting.Kind)) || (riding && !LiftLayout.OnSnowAllTheWay(riding.Kind))
+                                   || (!riding && !waiting && rider.Carried && rider.CarriedBy == LiftKind.Gondola);
             rider.BarAmount = riding && !boardingCabin ? riding.BarLowered(carrier) : 0f;
             if (riding) { UpdateRide(); return; }
             if (waiting) { UpdateWait(); return; }
 
             Prompt = "";
-            if (rider.Crashed || rider.Busy) return;
+            if (rider.Crashed || rider.Busy || rider.Carried) return;
             if (!FindStation(out var line, out bool fromTop)) return;
             if (rider.IsDriving || rider.Kind == MoveKind.Sled)
             {
                 // Which key gets off depends on what is being ridden.
                 if (NewWords(line, -100 - (int)rider.Kind))
-                    promptText = ControlHints.GetOffFor(rider.Kind, line.Title);
+                    promptText = ControlHints.GetOffForLift(rider.Kind, line.Title);
                 Prompt = promptText;
                 return;
             }
@@ -140,6 +142,7 @@ namespace Mountain
                     CancelBoarding();
                     Teleport(from, downward);
                 }
+                else if (LiftInput.BoardPressed()) CancelBoarding();
                 return;
             }
             int whole = Mathf.CeilToInt(seconds);
@@ -190,7 +193,7 @@ namespace Mountain
                 return;
             }
             walkTimer += dt;
-            var spot = waiting.SeatAt(BoardPoint);
+            var spot = waiting.SeatAt(BoardPoint) + Party.LiftSeat(waiting.Kind, waiting.Loop.HeadingAt(BoardPoint));
             var forward = waiting.Loop.HeadingAt(BoardPoint);
             // Most of the time to walk there; the rest to stand ready, looking ahead.
             float there = Mathf.SmoothStep(0f, 1f, walkTimer / (walkLength * 0.72f));
@@ -211,7 +214,8 @@ namespace Mountain
         void UpdateRide()
         {
             bool snow = LiftLayout.OnSnowAllTheWay(riding.Kind);
-            Prompt = snow ? ControlHints.RideDrag : ControlHints.RideHanging;
+            Prompt = snow ? ControlHints.RideDrag
+                : riding.Kind == LiftKind.Gondola ? ControlHints.RideCabin : ControlHints.RideHanging;
             riding.Rate = !boardingCabin && LiftInput.Hurry() ? HurryFactor : 1f;
             if (LiftInput.ViewPressed())
             {
@@ -231,7 +235,7 @@ namespace Mountain
         /// <summary>Asks to board: the rider waits at the gate until a carrier comes round.</summary>
         public void Board(LiftLine line, bool fromTop)
         {
-            if (riding || walkingToChair || rider.IsDriving || rider.Crashed || rider.Kind == MoveKind.Sled) return;
+            if (riding || walkingToChair || rider.IsDriving || rider.Crashed || rider.Kind == MoveKind.Sled || rider.Carried || rider.Sitting) return;
             waiting = line;
             downward = fromTop;
         }
@@ -250,6 +254,7 @@ namespace Mountain
             var station = downward ? LiftLayout.BottomStation(lift) : LiftLayout.TopStation(lift);
             var side = Vector3.Cross(Vector3.up, direction);
             var p = station + side * 8.5f + direction * (downward ? 6f : -1f);
+            p += direction * Party.Beside(1.2f);
             p.y = MountainShape.Height(p.x, p.z) + 0.1f;
             var face = downward ? -direction : direction;
             return (p, Mathf.Atan2(face.x, face.z) * Mathf.Rad2Deg);
@@ -273,6 +278,9 @@ namespace Mountain
 
         void Finish()
         {
+            rider.LiftSeat = Vector3.zero;
+            rider.DragSide = 0f;
+            if (riding) riding.PassengerSeat = Vector3.zero;
             boardingCabin = false;
             riding.Rate = 1f;
             riding.SetPassenger(-1, null);
@@ -291,6 +299,9 @@ namespace Mountain
                     if (!waiting) return;
                 }
                 int arrived = waiting.Arriving(BoardPoint, Time.fixedDeltaTime);
+                // Platters carry one: friends take different ones.
+                if (arrived >= 0 && waiting.Kind == LiftKind.Platter && Party.Slot >= 0 && arrived % Mathf.Max(1, Party.Count) != Party.Slot % Mathf.Max(1, Party.Count))
+                    arrived = -1;
                 if (arrived >= 0)
                 {
                     // Checked again here: the rider may have travelled away since the last frame.
@@ -383,6 +394,12 @@ namespace Mountain
             var p = riding.Loop.Path.PointAt(distance) + Vector3.down * LiftLayout.DropFor(riding.Kind)
                     + LiftLayout.BesideRope(riding.Kind, heading)
                     - heading * LiftLayout.DragTrail(riding.Kind);
+            // A place of one's own on a carrier shared with friends.
+            var seat = Party.LiftSeat(riding.Kind, heading);
+            p += seat;
+            rider.LiftSeat = seat;
+            rider.DragSide = riding.Kind == LiftKind.TBar ? Party.Side(Party.Slot) : 0f;
+            riding.PassengerSeat = seat;
             if (LiftLayout.OnSnowAllTheWay(riding.Kind)) p.y = MountainShape.Height(p.x, p.z);
             return p;
         }
