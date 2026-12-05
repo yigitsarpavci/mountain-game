@@ -25,11 +25,30 @@ namespace Mountain
         public static int PointsTotal { get => (int)Get("points"); private set => Set("points", value); }
         public static int BestRunPoints { get => (int)Get("bestPoints"); private set => Set("bestPoints", value); }
         public static float PlayTime { get => Get("playTime"); private set => Set("playTime", value); }
-        public static float TimeIn(MoveKind kind) => Get("time." + kind);
-        public static float DistanceIn(MoveKind kind) => Get("distance." + kind);
+        public static float TimeIn(MoveKind kind) => Get(TimeKeys[(int)kind]);
+        public static float DistanceIn(MoveKind kind) => Get(DistanceKeys[(int)kind]);
 
-        static float Get(string key) => PlayerPrefs.GetFloat(Prefix + key, 0f);
-        static void Set(string key, float value) { PlayerPrefs.SetFloat(Prefix + key, value); dirty = true; }
+        // Names are put together once: several are asked for every frame.
+        static readonly string[] TimeKeys = Named("time."), DistanceKeys = Named("distance.");
+        static readonly System.Collections.Generic.Dictionary<string, string> full = new();
+
+        static string[] Named(string what)
+        {
+            int count = 0;
+            foreach (MoveKind kind in System.Enum.GetValues(typeof(MoveKind))) count = Mathf.Max(count, (int)kind + 1);
+            var names = new string[count];
+            for (int i = 0; i < count; i++) names[i] = what + (MoveKind)i;
+            return names;
+        }
+
+        static string Full(string key)
+        {
+            if (!full.TryGetValue(key, out var name)) full[key] = name = Prefix + key;
+            return name;
+        }
+
+        static float Get(string key) => PlayerPrefs.GetFloat(Full(key), 0f);
+        static void Set(string key, float value) { PlayerPrefs.SetFloat(Full(key), value); dirty = true; }
         static void Add(string key, float amount) => Set(key, Get(key) + amount);
         static bool dirty;
 
@@ -98,8 +117,8 @@ namespace Mountain
             if (!rider.Carried && !teleported)
             {
                 var kind = rider.Kind;
-                Add("time." + kind, Time.deltaTime);
-                Add("distance." + kind, new Vector2(step.x, step.z).magnitude);
+                Add(TimeKeys[(int)kind], Time.deltaTime);
+                Add(DistanceKeys[(int)kind], new Vector2(step.x, step.z).magnitude);
                 if (step.y < 0f && kind != MoveKind.Walk) Descent += -step.y;
                 // Only riding speed counts: a teleport or a fall can spike the body's velocity for a frame.
                 if (!rider.Crashed && rider.Grounded && kind != MoveKind.Walk && rider.SpeedKmh > TopSpeedKmh

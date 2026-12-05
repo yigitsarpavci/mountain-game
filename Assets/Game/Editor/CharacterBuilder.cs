@@ -682,10 +682,12 @@ namespace Mountain.EditorTools
 
             // A ski boot: a curved lower shell, a cuff leaning forward, sole, lugs and buckles.
             // The boot's origin is a little below and ahead of the ankle; +z is the toe.
-            float[] shellTop = { -0.005f, 0.045f, 0.012f, -0.026f, -0.042f };
+            float[] shellTop = { -0.005f, 0.048f, 0.024f, 0f, -0.016f };
             float[] shellWidth = { 0.056f, 0.07f, 0.071f, 0.066f, 0.05f };
-            const float heel = -0.135f, toe = 0.205f, sole = -0.07f;
+            const float heel = -0.135f, toe = 0.188f, sole = -0.07f;
             float Along(float z) => (z - heel) / (toe - heel) * (shellTop.Length - 1);
+            float ShellHalf(float z, float t) => (Spline(Along(z), shellTop) - sole) * 0.5f * Mathf.Lerp(0.45f, 1f, Ends(t, 0.16f));
+            float ShellWide(float z, float t) => Spline(Along(z), shellWidth) * Mathf.Lerp(0.5f, 1f, Ends(t, 0.16f));
             Transform Boot(string name, float outside)
             {
                 var boot = Group(name, body);
@@ -693,32 +695,50 @@ namespace Mountain.EditorTools
                 for (int i = 0; i < line.Length; i++)
                 {
                     float z = Mathf.Lerp(heel, toe, i / (line.Length - 1f));
-                    line[i] = new Vector3(0f, (Spline(Along(z), shellTop) + sole) * 0.5f, z);
+                    // The toe and heel come in blunt, but always down onto the sole: a shell that
+                    // lifted off it at the ends left the boot standing on a blade, like a skate.
+                    line[i] = new Vector3(0f, sole + ShellHalf(z, i / (line.Length - 1f)), z);
                 }
                 Piece("Shell", boot, Loft($"{name} Shell", line, N(16, 10, 6), t =>
                 {
                     float z = Mathf.Lerp(heel, toe, t);
-                    return new Vector2(Spline(Along(z), shellWidth), (Spline(Along(z), shellTop) - sole) * 0.5f) * Ends(t, 0.12f);
+                    return new Vector2(ShellWide(z, t), ShellHalf(z, t));
                 }, Vector3.right, squareness: 1.5f), boots);
                 Piece("Cuff", boot, Loft("Cuff", Curve(N(8, 4, 3), new Vector3(0f, -0.035f, -0.045f), new Vector3(0f, 0.155f, -0.012f)), N(16, 10, 6),
                     t => new Vector2(Mathf.Lerp(0.066f, 0.07f, t), Mathf.Lerp(0.076f, 0.079f, t)), Vector3.right, squareness: 1.3f), boots);
-                Piece("Sole", boot, Loft("Sole", Curve(N(10, 6, 4), new Vector3(0f, sole + 0.004f, heel - 0.006f), new Vector3(0f, sole + 0.004f, toe + 0.006f)), N(12, 8, 4),
-                    t => new Vector2(0.071f * Mathf.Lerp(0.85f, 1f, Mathf.Sin(t * Mathf.PI)), 0.008f) * Ends(t, 0.05f), Vector3.right, squareness: 2.5f), gear);
+                // A thick, moulded sole following the shell's outline.
+                Piece("Sole", boot, Loft("Sole", Curve(N(14, 8, 4), new Vector3(0f, sole + 0.008f, heel - 0.004f), new Vector3(0f, sole + 0.008f, toe + 0.004f)), N(12, 8, 4),
+                    t => new Vector2(ShellWide(Mathf.Lerp(heel, toe, t), t) + 0.003f, 0.012f),
+                    Vector3.right, squareness: 2.2f), gear);
                 if (!far)
                 {
-                    Make("Heel Lug", boot, PrimitiveType.Cube, gear, new Vector3(0f, sole + 0.01f, heel - 0.012f), new Vector3(0.09f, 0.022f, 0.026f));
-                    Make("Toe Lug", boot, PrimitiveType.Cube, gear, new Vector3(0f, sole + 0.012f, toe + 0.005f), new Vector3(0.085f, 0.018f, 0.024f));
-                    foreach (float z in new[] { 0.035f, 0.11f })
+                    foreach (float z in new[] { 0.035f, 0.105f })
                     {
-                        float top = Spline(Along(z), shellTop), slope = (Spline(Along(z + 0.01f), shellTop) - Spline(Along(z - 0.01f), shellTop)) / 0.02f;
-                        var tilt = Quaternion.Euler(-Mathf.Atan(slope) * Mathf.Rad2Deg, 0f, 0f);
-                        float width = Spline(Along(z), shellWidth);
-                        Make("Strap", boot, PrimitiveType.Cube, accent, new Vector3(0f, top + 0.001f, z), new Vector3(width * 2f + 0.006f, 0.01f, 0.02f))
-                            .localRotation = tilt;
-                        Make("Lever", boot, PrimitiveType.Cube, metal, new Vector3(outside * (width + 0.004f), top - 0.016f, z), new Vector3(0.012f, 0.03f, 0.034f))
-                            .localRotation = tilt;
+                        float t = (z - heel) / (toe - heel), width = Spline(Along(z), shellWidth), half = ShellHalf(z, t);
+                        // A buckle strap lying over the arch of the shell, from side to side.
+                        var over = new Vector3[N(12, 8, 0)];
+                        var outward = new Vector3[over.Length];
+                        for (int i = 0; i < over.Length; i++)
+                        {
+                            float a = Mathf.Lerp(8f, 172f, i / (over.Length - 1f)) * Mathf.Deg2Rad;
+                            float x = Mathf.Sign(Mathf.Cos(a)) * Mathf.Pow(Mathf.Abs(Mathf.Cos(a)), 1f / 1.5f), y = Mathf.Pow(Mathf.Sin(a), 1f / 1.5f);
+                            over[i] = new Vector3(x * (width + 0.002f), sole + half + y * (half + 0.002f), z);
+                            outward[i] = new Vector3(x / width, y / half, 0f).normalized;
+                        }
+                        Piece("Strap", boot, Loft("Boot Strap", over, N(6, 4, 0), _ => new Vector2(0.01f, 0.0035f), Vector3.zero, outward, 3f), accent);
+                        Make("Lever", boot, PrimitiveType.Cube, metal, new Vector3(outside * (width + 0.001f), sole + half * 1.45f, z), new Vector3(0.012f, 0.024f, 0.032f));
                     }
-                    Make("Power Strap", boot, PrimitiveType.Cube, accent, new Vector3(0f, 0.14f, 0.066f), new Vector3(0.12f, 0.03f, 0.012f));
+                    // The power strap wraps the top of the cuff.
+                    var wrap = new Vector3[N(24, 14, 0) + 1];
+                    var away = new Vector3[wrap.Length];
+                    for (int i = 0; i < wrap.Length; i++)
+                    {
+                        float a = i / (wrap.Length - 1f) * Mathf.PI * 2f, c = Mathf.Cos(a), s = Mathf.Sin(a);
+                        wrap[i] = new Vector3(Mathf.Sign(c) * Mathf.Pow(Mathf.Abs(c), 1f / 1.3f) * 0.0715f, 0.133f,
+                                              -0.0155f + Mathf.Sign(s) * Mathf.Pow(Mathf.Abs(s), 1f / 1.3f) * 0.0805f);
+                        away[i] = new Vector3(c, 0f, s);
+                    }
+                    Piece("Power Strap", boot, Loft("Power Strap", wrap, N(6, 4, 0), _ => new Vector2(0.015f, 0.003f), Vector3.zero, away, 3f, false), accent);
                 }
                 Merge(boot, name);
                 return boot;
@@ -902,21 +922,45 @@ namespace Mountain.EditorTools
             // against it.
             var pack = Group("Backpack", body);
             animator.backpack = pack;
-            Piece("Bag", pack, Loft("Bag", Curve(N(14, 8, 5), new Vector3(0f, -0.165f, -0.004f), new Vector3(0f, 0.175f, -0.004f)), N(16, 10, 6),
-                t => new Vector2(Mathf.Lerp(0.118f, 0.104f, t), Mathf.Lerp(0.058f, 0.048f, t)) * Ends(t, 0.16f),
-                Vector3.right, squareness: 1.7f), accent);
+            // Fuller at the foot, narrower and rounder at the top.
+            Piece("Bag", pack, Loft("Bag", Curve(N(18, 8, 5), new Vector3(0f, -0.18f, -0.006f), new Vector3(0f, -0.02f, -0.012f), new Vector3(0f, 0.175f, 0f)), N(20, 10, 6),
+                t => new Vector2(Mathf.Lerp(0.122f, 0.1f, t * t), Mathf.Lerp(0.062f, 0.046f, t)) * Ends(t, 0.17f),
+                Vector3.right, squareness: 1.65f), accent);
             if (!far)
             {
-                Piece("Pocket", pack, Loft("Pack Pocket", Curve(N(10, 6, 0), new Vector3(0f, -0.15f, -0.05f), new Vector3(0f, 0.02f, -0.052f)), N(14, 8, 0),
-                    t => new Vector2(0.085f, 0.02f) * Ends(t, 0.2f), Vector3.right, squareness: 1.8f), gear);
-                Make("Pocket Zip", pack, PrimitiveType.Cube, metal, new Vector3(0.03f, 0.008f, -0.07f), new Vector3(0.012f, 0.022f, 0.004f));
-                Piece("Handle", pack, Loft("Handle", Curve(N(10, 6, 0), new Vector3(-0.035f, 0.16f, 0.005f), new Vector3(0f, 0.2f, 0.005f), new Vector3(0.035f, 0.16f, 0.005f)), N(6, 4, 0),
+                // The padded panel against the back, and a darker base that takes the wear.
+                Piece("Back Panel", pack, Loft("Back Panel", Curve(N(10, 6, 0), new Vector3(0f, -0.155f, 0.046f), new Vector3(0f, 0.14f, 0.038f)), N(14, 8, 0),
+                    t => new Vector2(0.088f, 0.016f) * Ends(t, 0.2f), Vector3.right, squareness: 1.8f), gear);
+                Piece("Base", pack, Loft("Pack Base", Curve(N(6, 4, 0), new Vector3(0f, -0.187f, -0.008f), new Vector3(0f, -0.128f, -0.009f)), N(20, 10, 0),
+                    t => new Vector2(0.123f, 0.065f) * Mathf.Lerp(0.72f, 1f, Mathf.Sqrt(t)), Vector3.right, squareness: 1.65f, caps: true), gear);
+                // The lid, buckled down over the top.
+                Piece("Lid", pack, Loft("Pack Lid", Curve(N(12, 8, 0), new Vector3(0f, 0.128f, -0.058f), new Vector3(0f, 0.19f, -0.034f), new Vector3(0f, 0.188f, 0.022f), new Vector3(0f, 0.15f, 0.036f)), N(14, 8, 0),
+                    t => new Vector2(0.092f, 0.011f) * Ends(t, 0.14f), Vector3.right, squareness: 1.9f), accent);
+                Piece("Pocket", pack, Loft("Pack Pocket", Curve(N(10, 6, 0), new Vector3(0f, -0.125f, -0.064f), new Vector3(0f, 0.055f, -0.062f)), N(14, 8, 0),
+                    t => new Vector2(0.078f, 0.022f) * Ends(t, 0.22f), Vector3.right, squareness: 1.8f), accent);
+                Piece("Zip", pack, Loft("Pack Zip", Curve(N(14, 8, 0), new Vector3(-0.062f, -0.01f, -0.081f), new Vector3(0f, 0.032f, -0.087f), new Vector3(0.062f, -0.01f, -0.081f)), N(6, 4, 0),
+                    _ => new Vector2(0.0028f, 0.0028f), Vector3.forward, squareness: 2f, caps: true), gear);
+                Make("Zip Pull", pack, PrimitiveType.Cube, metal, new Vector3(0.064f, -0.024f, -0.083f), new Vector3(0.007f, 0.024f, 0.004f));
+                // Two straps down from the lid to the base, each with its buckle.
+                foreach (float x in new[] { -0.05f, 0.05f })
+                {
+                    Piece("Lid Strap", pack, Loft("Lid Strap", Curve(N(14, 8, 0), new Vector3(x, 0.15f, -0.066f), new Vector3(x, 0.07f, -0.083f), new Vector3(x, -0.07f, -0.089f), new Vector3(x, -0.15f, -0.07f)), N(6, 4, 0),
+                        _ => new Vector2(0.0085f, 0.0025f), Vector3.right, squareness: 3f, caps: true), gear);
+                    Make("Lid Buckle", pack, PrimitiveType.Cube, gear, new Vector3(x, 0.084f, -0.087f), new Vector3(0.027f, 0.022f, 0.009f));
+                }
+                foreach (float s2 in new[] { -1f, 1f })
+                {
+                    // A stretch pocket on each side and a compression strap across it.
+                    Piece("Side Pocket", pack, Loft("Side Pocket", Curve(N(8, 6, 0), new Vector3(s2 * 0.108f, -0.14f, -0.012f), new Vector3(s2 * 0.105f, -0.025f, -0.012f)), N(10, 6, 0),
+                        t => new Vector2(0.017f, 0.038f) * Ends(t, 0.18f), Vector3.right, squareness: 1.8f), gear);
+                    Piece("Side Strap", pack, Loft("Side Strap", Curve(N(10, 6, 0), new Vector3(s2 * 0.092f, 0.07f, -0.056f), new Vector3(s2 * 0.116f, 0.062f, -0.01f), new Vector3(s2 * 0.092f, 0.07f, 0.04f)), N(6, 4, 0),
+                        _ => new Vector2(0.002f, 0.008f), Vector3.right, squareness: 3f, caps: true), gear);
+                }
+                Piece("Handle", pack, Loft("Handle", Curve(N(10, 6, 0), new Vector3(-0.034f, 0.168f, 0.026f), new Vector3(0f, 0.215f, 0.03f), new Vector3(0.034f, 0.168f, 0.026f)), N(6, 4, 0),
                     _ => new Vector2(0.004f, 0.01f), Vector3.forward, squareness: 2f, caps: true), gear);
-                foreach (float y in new[] { -0.08f, 0.07f })
-                    Make("Compression Strap", pack, PrimitiveType.Cube, gear, new Vector3(0f, y, -0.05f), new Vector3(0.24f, 0.016f, 0.08f));
             }
-            // The shoulder straps and chest strap are drawn on the jacket itself (see the torso's
-            // strips), so they bend and twist with it instead of cutting through it.
+            // The harness is part of the coat itself (SkinDresser.AddHarness), so it bends and
+            // twists with it instead of cutting through it.
             Merge(pack, "Backpack");
 
             // Things to hold: beer, a hot drink, food and a cigarette.

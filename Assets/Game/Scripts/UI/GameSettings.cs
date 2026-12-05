@@ -250,7 +250,17 @@ namespace Mountain
             loaded = false;
             Changed = null;
             copy = null;
+            Application.quitting -= PutBack;
+            Application.quitting += PutBack;
             Apply();
+        }
+
+        // The Editor keeps the quality settings after Play ends: leave them pointing at the real
+        // asset, not at a copy that is gone.
+        static void PutBack()
+        {
+            if (copy && QualitySettings.renderPipeline == copy) QualitySettings.renderPipeline = original;
+            copy = null;
         }
     }
 }

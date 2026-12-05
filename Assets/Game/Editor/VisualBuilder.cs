@@ -10,7 +10,7 @@ namespace Mountain.EditorTools
     /// <summary>The look: sky, picture processing, render quality, distant peaks and floodlights.</summary>
     static class VisualBuilder
     {
-        const int LightMapSize = 1024;
+        const int LightMapWide = 2048, LightMapDeep = 1024;
 
         public static Material MakeSky(string folder)
         {
@@ -30,26 +30,27 @@ namespace Mountain.EditorTools
         {
             snow.shader = Shader.Find("Mountain/Snow");
 
-            var values = new float[LightMapSize * LightMapSize];
-            float metres = MountainShape.HalfSize * 2f / LightMapSize;
-            int reach = Mathf.CeilToInt(PisteLighting.Reach / metres);
+            var area = MountainShape.Map;
+            var values = new float[LightMapWide * LightMapDeep];
+            float across = (area.MaxX - area.MinX) / LightMapWide, down = (area.MaxZ - area.MinZ) / LightMapDeep;
+            int reachX = Mathf.CeilToInt(PisteLighting.Reach / across), reachZ = Mathf.CeilToInt(PisteLighting.Reach / down);
             foreach (var (foot, aim) in posts)
             {
                 // The brightest spot is between the post and the middle of the run.
                 var centre = Vector3.Lerp(foot, aim, 0.7f);
-                int cx = Mathf.RoundToInt((centre.x + MountainShape.HalfSize) / metres);
-                int cz = Mathf.RoundToInt((centre.z + MountainShape.HalfSize) / metres);
-                for (int y = Mathf.Max(0, cz - reach); y < Mathf.Min(LightMapSize, cz + reach); y++)
-                for (int x = Mathf.Max(0, cx - reach); x < Mathf.Min(LightMapSize, cx + reach); x++)
+                int cx = Mathf.RoundToInt((centre.x - area.MinX) / across);
+                int cz = Mathf.RoundToInt((centre.z - area.MinZ) / down);
+                for (int y = Mathf.Max(0, cz - reachZ); y < Mathf.Min(LightMapDeep, cz + reachZ); y++)
+                for (int x = Mathf.Max(0, cx - reachX); x < Mathf.Min(LightMapWide, cx + reachX); x++)
                 {
-                    float dx = (x - cx) * metres, dz = (y - cz) * metres;
+                    float dx = (x - cx) * across, dz = (y - cz) * down;
                     float add = PisteLighting.Falloff(Mathf.Sqrt(dx * dx + dz * dz));
-                    int i = y * LightMapSize + x;
+                    int i = y * LightMapWide + x;
                     values[i] = Mathf.Min(1f, values[i] + add * 0.8f);
                 }
             }
 
-            var map = new Texture2D(LightMapSize, LightMapSize, TextureFormat.R8, true, true)
+            var map = new Texture2D(LightMapWide, LightMapDeep, TextureFormat.R8, true, true)
             {
                 name = "PisteLight", wrapMode = TextureWrapMode.Clamp
             };
@@ -62,7 +63,8 @@ namespace Mountain.EditorTools
             AssetDatabase.CreateAsset(map, path);
 
             snow.SetTexture("_PisteLight", map);
-            snow.SetFloat("_PisteLightArea", MountainShape.HalfSize);
+            // Where the picture lies on the ground: its corner, and one over its size.
+            snow.SetVector("_PisteLightRect", new Vector4(area.MinX, area.MinZ, 1f / (area.MaxX - area.MinX), 1f / (area.MaxZ - area.MinZ)));
             EditorUtility.SetDirty(snow);
         }
 
@@ -71,7 +73,7 @@ namespace Mountain.EditorTools
         {
             // The tracks keep their own shader, which sinks them into the snow as grooves.
             track.SetTexture("_PisteLight", snow.GetTexture("_PisteLight"));
-            track.SetFloat("_PisteLightArea", MountainShape.HalfSize);
+            track.SetVector("_PisteLightRect", snow.GetVector("_PisteLightRect"));
             EditorUtility.SetDirty(track);
         }
 
@@ -155,7 +157,7 @@ namespace Mountain.EditorTools
         /// <summary>Mountain ranges all round, so the world does not end at the edge of the map.</summary>
         public static void BuildDistantPeaks(string folder, Material rock)
         {
-            const int around = 900, rings = 40;
+            const int around = 1500, rings = 70;
             var vertices = new Vector3[around * rings];
             var triangles = new List<int>();
             for (int r = 0; r < rings; r++)
@@ -163,9 +165,12 @@ namespace Mountain.EditorTools
             {
                 float angle = a * Mathf.PI * 2f / around;
                 float t = r / (rings - 1f);
-                float radius = Mathf.Lerp(2250f, 3450f, t);
                 float cx = Mathf.Cos(angle), cz = Mathf.Sin(angle);
-                float x = cx * radius, z = cz * radius;
+                // Round the whole map, however wide: nearer north and south than east and west.
+                var land = MountainShape.Map;
+                float middle = (land.MinX + land.MaxX) * 0.5f;
+                float out_ = Mathf.Lerp(0f, 1700f, t);
+                float x = middle + cx * ((land.MaxX - land.MinX) * 0.5f + 1200f + out_), z = cz * (land.MaxZ + 1700f + out_);
                 // Some stretches of the horizon carry great massifs, others low saddles.
                 float massif = Mathf.SmoothStep(0.25f, 1f, Mathf.PerlinNoise(cx * 2.3f + 40f, cz * 2.3f + 40f) * 1.35f - 0.1f);
                 float ridges = Ridged(x / 760f + 31.7f, z / 760f + 17.2f);
@@ -174,8 +179,8 @@ namespace Mountain.EditorTools
                 float shape = Mathf.Max(front * 0.66f, back);
                 float foot = Mathf.Sin(Mathf.Clamp01(t * 1.04f) * Mathf.PI);
                 // The feet stay high enough to meet the far snow, so no summit seems to float.
-                float height = -820f + foot * 430f + shape * (90f + massif * 200f + ridges * 370f)
-                               + (Ridged(x / 190f + 3.3f, z / 190f + 71f) - 0.4f) * 55f * foot;
+                float height = -940f + foot * 520f + shape * (150f + massif * 380f + ridges * 620f)
+                               + (Ridged(x / 190f + 3.3f, z / 190f + 71f) - 0.4f) * 85f * foot;
                 vertices[r * around + a] = new Vector3(x, height, z);
             }
             for (int r = 0; r < rings - 1; r++)
@@ -267,7 +272,9 @@ namespace Mountain.EditorTools
             // map, a close-up slice of its own and soft edges bring that to about 2 cm near the rider.
             if (light) Shadows(light, 2048, 2, SoftShadowQuality.Low);
             if (!desktop) return;
-            Shadows(desktop, 2048, 3, SoftShadowQuality.Low);
+            // The widest filter: edges as soft as a real shadow's, with no steps in them.
+            Shadows(desktop, 2048, 3, SoftShadowQuality.High);
+            desktop.cascadeBorder = 0.2f;
             // Each cascade draws its shadow casters afresh. Three do: about 18, 54 and 150 m.
             desktop.shadowCascadeCount = 3;
             desktop.cascade3Split = new Vector2(0.12f, 0.36f);

@@ -13,7 +13,7 @@ namespace Mountain
 
         static MapDefinition map;
         static List<int>[] grid;        // which pistes pass near each square of the world
-        static int gridSide;
+        static int gridSide, gridDeep;
         static float villageHeight;
 
         public static MapDefinition Map
@@ -100,15 +100,16 @@ namespace Mountain
 
         static void BuildGrid()
         {
-            gridSide = Mathf.CeilToInt(map.HalfSize * 2f / Cell) + 1;
-            grid = new List<int>[gridSide * gridSide];
+            gridSide = Mathf.CeilToInt((map.MaxX - map.MinX) / Cell) + 1;
+            gridDeep = Mathf.CeilToInt((map.MaxZ - map.MinZ) / Cell) + 1;
+            grid = new List<int>[gridSide * gridDeep];
             for (int p = 0; p < map.Pistes.Length; p++)
             {
                 float reach = map.Pistes[p].HalfWidth + Shoulder;
                 foreach (var point in map.Pistes[p].Points)
                 {
-                    int x0 = Index(point.x - reach), x1 = Index(point.x + reach);
-                    int z0 = Index(point.y - reach), z1 = Index(point.y + reach);
+                    int x0 = Column(point.x - reach), x1 = Column(point.x + reach);
+                    int z0 = Row(point.y - reach), z1 = Row(point.y + reach);
                     for (int z = z0; z <= z1; z++)
                     for (int x = x0; x <= x1; x++)
                     {
@@ -119,7 +120,9 @@ namespace Mountain
             }
         }
 
-        static int Index(float v) => Mathf.Clamp((int)((v + map.HalfSize) / Cell), 0, gridSide - 1);
+        static int Column(float x) => Mathf.Clamp((int)((x - map.MinX) / Cell), 0, gridSide - 1);
+        static int Row(float z) => Mathf.Clamp((int)((z - map.MinZ) / Cell), 0, gridDeep - 1);
+        static List<int> Near(float x, float z) => grid[Row(z) * gridSide + Column(x)];
 
         /// <summary>Distance from a point to a run's centre line, looking only at nearby stretches.</summary>
         static float DistanceTo(Piste piste, float x, float z, float within)
@@ -145,10 +148,10 @@ namespace Mountain
         {
             _ = Map;
             weight = 0f;
-            if (x < -map.HalfSize || x > map.HalfSize || z < -map.HalfSize || z > map.HalfSize) return -1;
+            if (x < map.MinX || x > map.MaxX || z < map.MinZ || z > map.MaxZ) return -1;
             int best = -1;
             float bestDistance = float.MaxValue;
-            var near = grid[Index(z) * gridSide + Index(x)];
+            var near = Near(x, z);
             if (near == null) return -1;
             foreach (int p in near)
             {
@@ -187,7 +190,8 @@ namespace Mountain
             var downhill = new Vector2(map.Base(x + 3f, z) - map.Base(x - 3f, z), map.Base(x, z + 3f) - map.Base(x, z - 3f));
             if (downhill.sqrMagnitude < 0.04f) return 0f;
             downhill.Normalize();
-            float along = Mathf.Sqrt(x * x + z * z) * 0.35f - (x * downhill.x + z * downhill.y) * 0.65f;
+            var from = new Vector2(x, z) - map.SummitOf(x, z);
+            float along = from.magnitude * 0.35f - (from.x * downhill.x + from.y * downhill.y) * 0.65f;
             float wobble = Mathf.PerlinNoise(x * 0.04f, z * 0.04f) * 4f;
             return Mathf.Sin((along + wobble) * Mathf.PI * 2f / RollerLength) * RollerHeight * size * patch * onPiste;
         }
@@ -202,7 +206,7 @@ namespace Mountain
         /// </summary>
         static float Bench(float x, float z, float onPiste, int piste, float hill)
         {
-            var near = grid[Index(z) * gridSide + Index(x)];
+            var near = Near(x, z);
             if (near == null) return 0f;
             float total = 0f, sum = 0f, most = 0f;
             foreach (int p in near)

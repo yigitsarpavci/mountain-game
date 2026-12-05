@@ -11,6 +11,9 @@ namespace Mountain.EditorTools
         const int CellsPerChunk = 24, Finer = 4;        // 4 m cells; 1 m in the snow park
         const float ChunkMetres = 96f;
         const int ChunksPerBlock = 2;                   // drawn together, a block this many chunks each way
+        const int FarCells = 6;                         // 16 m cells, for ground seen from far off
+        const float GroundDetail = 430f;                // m: beyond this the coarse ground is drawn
+        const float Skirt = 5f;                         // m: hung under a block's edge, to hide the join
         const float MarkerCell = 96f, MarkersSeen = 420f;   // m: beyond that a 10 cm pole is lost in the haze
         static int ChunksX => Mathf.RoundToInt((MountainShape.Map.MaxX - MountainShape.Map.MinX) / ChunkMetres);
         static int ChunksZ => Mathf.RoundToInt((MountainShape.Map.MaxZ - MountainShape.Map.MinZ) / ChunkMetres);
@@ -73,26 +76,43 @@ namespace Mountain.EditorTools
                 stake.position = a + Vector3.up * 0.7f;
             }
 
-            var ring = new List<Vector2>();
+            var rings = new List<List<Vector2>>();
             float edge = map.Boundary + 1.5f;
-            if (map.Id == MapId.Zirve)
-                for (int i = 0; i < 960; i++)
+            var rounds = map.Rounds;
+            if (rounds.Length > 0)
+                foreach (var centre in rounds)
                 {
-                    float a = i * Mathf.PI * 2f / 960f;
-                    ring.Add(new Vector2(Mathf.Sin(a), Mathf.Cos(a)) * edge);
+                    var ring = new List<Vector2>();
+                    for (int i = 0; i < 960; i++)
+                    {
+                        float a = i * Mathf.PI * 2f / 960f;
+                        ring.Add(centre + new Vector2(Mathf.Sin(a), Mathf.Cos(a)) * edge);
+                    }
+                    rings.Add(ring);
                 }
             else
+            {
+                var ring = new List<Vector2>();
                 foreach (var (from, to) in new[] { (new Vector2(-edge, -edge), new Vector2(edge, -edge)), (new Vector2(edge, -edge), new Vector2(edge, edge)),
                                                    (new Vector2(edge, edge), new Vector2(-edge, edge)), (new Vector2(-edge, edge), new Vector2(-edge, -edge)) })
                     for (int i = 0; i < 300; i++) ring.Add(Vector2.Lerp(from, to, i / 300f));
+                rings.Add(ring);
+            }
 
-            for (int i = 0; i < ring.Count; i++)
+            for (int n = 0; n < rings.Count; n++)
+            for (int i = 0; i < rings[n].Count; i++)
             {
-                var p0 = ring[i];
-                var p1 = ring[(i + 1) % ring.Count];
+                var p0 = rings[n][i];
+                var p1 = rings[n][(i + 1) % rings[n].Count];
                 // Keep the heli-ski outlet open so skiers descend freely back into the resort.
                 if (heli != null && heli.SignedBoundaryDistance(p0.x, p0.y) < 0f && heli.SignedBoundaryDistance(p1.x, p1.y) < 0f)
                     continue;
+                // And no net across the saddle, where one mountain's ground runs into the next's.
+                bool across = false;
+                for (int other = 0; other < rounds.Length; other++)
+                    if (other != n && (p0 - rounds[other]).magnitude < map.Boundary && (p1 - rounds[other]).magnitude < map.Boundary)
+                        across = true;
+                if (across) continue;
                 AddSegment(p0, p1);
             }
 
@@ -107,12 +127,9 @@ namespace Mountain.EditorTools
                 for (int i = 1; i <= 90; i++) wedge.Add(WedgePoint(maxD, Mathf.Lerp(-maxPhi, maxPhi, i / 90f)));
                 for (int i = 1; i <= 140; i++) wedge.Add(WedgePoint(maxD * (1f - i / 140f), maxPhi));
 
-                bool InsideResort(Vector2 p) =>
-                    map.Id == MapId.Zirve ? p.magnitude < map.Boundary : Mathf.Max(Mathf.Abs(p.x), Mathf.Abs(p.y)) < map.Boundary;
-
                 for (int i = 0; i + 1 < wedge.Count; i++)
                 {
-                    if (InsideResort(wedge[i]) && InsideResort(wedge[i + 1])) continue;
+                    if (map.InResort(wedge[i]) && map.InResort(wedge[i + 1])) continue;
                     AddSegment(wedge[i], wedge[i + 1]);
                 }
             }
@@ -151,6 +168,7 @@ namespace Mountain.EditorTools
                 first = false;
             }
             var blocks = new Dictionary<(int, int), (List<CombineInstance> chunks, bool played)>();
+            var coarse = new Dictionary<(int, int), List<CombineInstance>>();
             var unused = new List<Mesh>();
             int snowLayer = LayerMask.NameToLayer(SnowSurface.LayerName);
 
@@ -201,6 +219,16 @@ namespace Mountain.EditorTools
                 if (!blocks.TryGetValue(key, out var block)) block = (new List<CombineInstance>(), false);
                 block.chunks.Add(new CombineInstance { mesh = mesh, transform = Matrix4x4.identity });
                 blocks[key] = (block.chunks, block.played || solid);
+                if (solid)
+                {
+                    if (!coarse.TryGetValue(key, out var plain)) coarse[key] = plain = new List<CombineInstance>();
+                    var rough = CoarseChunk(x0, z0, sizeX, sizeZ, textureTile);
+                    plain.Add(new CombineInstance { mesh = rough, transform = Matrix4x4.identity });
+                    plain.Add(new CombineInstance { mesh = SkirtFor(rough, cx, cz), transform = Matrix4x4.identity });
+                    var hung = SkirtFor(mesh, cx, cz);
+                    block.chunks.Add(new CombineInstance { mesh = hung, transform = Matrix4x4.identity });
+                    unused.Add(hung);
+                }
                 if (!solid) { unused.Add(mesh); continue; }
 
                 Keep(mesh);
@@ -222,8 +250,104 @@ namespace Mountain.EditorTools
                 renderer.sharedMaterial = snow;
                 // Country nobody can get near casts no shadow anyone would see.
                 if (!pair.Value.played) renderer.shadowCastingMode = ShadowCastingMode.Off;
+                if (!coarse.TryGetValue(pair.Key, out var plain)) continue;
+
+                // The same block drawn with far fewer corners, for when it is a long way off. The
+                // chunks of it that are coarse already (out past the boundary) are kept as they are.
+                foreach (var chunk in pair.Value.chunks)
+                    if (chunk.mesh.name != "Skirt" && chunk.mesh.vertexCount < (CellsPerChunk + 1) * (CellsPerChunk + 1)) plain.Add(chunk);
+                var far = new Mesh { name = mesh.name + " far", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+                far.CombineMeshes(plain.ToArray(), true, false);
+                far.RecalculateBounds();
+                Keep(far);
+                var distant = new GameObject(far.name) { layer = snowLayer };
+                distant.transform.SetParent(parent, false);
+                distant.AddComponent<MeshFilter>().sharedMesh = far;
+                var drawn = distant.AddComponent<MeshRenderer>();
+                drawn.sharedMaterial = snow;
+                drawn.shadowCastingMode = ShadowCastingMode.Off;
+                StaticMerger.Cull(mesh.bounds, new Renderer[] { renderer }, GroundDetail, new Renderer[] { drawn });
             }
+            foreach (var list in coarse.Values)
+                foreach (var chunk in list)
+                    if (chunk.mesh && !AssetDatabase.Contains(chunk.mesh) && !unused.Contains(chunk.mesh)) Object.DestroyImmediate(chunk.mesh);
             foreach (var mesh in unused) Object.DestroyImmediate(mesh);
+        }
+
+        /// <summary>A chunk of snow with few corners.</summary>
+        static Mesh CoarseChunk(float x0, float z0, float sizeX, float sizeZ, float textureTile)
+        {
+            const int side = FarCells + 1;
+            var vertices = new Vector3[side * side];
+            var normals = new Vector3[side * side];
+            var uvs = new Vector2[side * side];
+            var groom = new Vector2[side * side];
+            var triangles = new List<int>();
+            for (int r = 0; r < side; r++)
+            for (int c = 0; c < side; c++)
+            {
+                float x = x0 + c * sizeX / FarCells, z = z0 + r * sizeZ / FarCells;
+                int i = r * side + c;
+                vertices[i] = new Vector3(x, MountainShape.Height(x, z), z);
+                normals[i] = MountainShape.Normal(x, z, 4f);
+                uvs[i] = new Vector2(x, z) / textureTile;
+                groom[i] = MountainShape.Grooming(x, z);
+            }
+            for (int r = 0; r < FarCells; r++)
+            for (int c = 0; c < FarCells; c++)
+            {
+                int i = r * side + c;
+                triangles.AddRange(new[] { i, i + side, i + 1, i + 1, i + side, i + side + 1 });
+            }
+            var mesh = new Mesh { name = "Coarse", vertices = vertices, normals = normals, uv = uvs, uv2 = groom, triangles = triangles.ToArray() };
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        /// <summary>
+        /// A little curtain of snow hung from the sides of a chunk that lie on its block's edge,
+        /// so that no sky shows through where finely and coarsely drawn blocks meet.
+        /// </summary>
+        static Mesh SkirtFor(Mesh chunk, int cx, int cz)
+        {
+            var from = chunk.vertices;
+            var fromNormals = chunk.normals;
+            var fromUvs = chunk.uv;
+            var fromGroom = chunk.uv2;
+            int side = Mathf.RoundToInt(Mathf.Sqrt(from.Length)), last = side - 1;
+            var vertices = new List<Vector3>();
+            var normals = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var groom = new List<Vector2>();
+            var triangles = new List<int>();
+            void Hang(int start, int step)
+            {
+                int first = vertices.Count;
+                for (int k = 0; k < side; k++)
+                {
+                    int i = start + k * step;
+                    foreach (float drop in new[] { 0f, Skirt })
+                    {
+                        vertices.Add(from[i] + Vector3.down * drop);
+                        normals.Add(fromNormals[i]);
+                        uvs.Add(fromUvs[i]);
+                        groom.Add(fromGroom[i]);
+                    }
+                }
+                for (int k = 0; k < last; k++)
+                {
+                    int a = first + k * 2, c = a + 1, b = a + 2, d = a + 3;
+                    // Both ways round: a join may be looked at from either side.
+                    triangles.AddRange(new[] { a, b, c, b, d, c, a, c, b, b, c, d });
+                }
+            }
+            if (cx % ChunksPerBlock == 0) Hang(0, side);
+            if (cx % ChunksPerBlock == ChunksPerBlock - 1) Hang(last, side);
+            if (cz % ChunksPerBlock == 0) Hang(0, 1);
+            if (cz % ChunksPerBlock == ChunksPerBlock - 1) Hang(last * side, 1);
+            var mesh = new Mesh { name = "Skirt", vertices = vertices.ToArray(), normals = normals.ToArray(), uv = uvs.ToArray(), uv2 = groom.ToArray(), triangles = triangles.ToArray() };
+            mesh.RecalculateBounds();
+            return mesh;
         }
 
         /// <summary>Whether a piste, lift or the village needs this ground.</summary>
@@ -279,11 +403,13 @@ namespace Mountain.EditorTools
             }
 
             float reach = MountainShape.PlayEdge + 25f;
-            float maxX = reach + MountainShape.Map.EastExtra;
+            float minX = -reach - MountainShape.Map.WestExtra, maxX = reach + MountainShape.Map.EastExtra;
+            // A wider map holds more wood.
+            float wider = (maxX - minX) / (maxX + reach);
             // Woods: clumps of many trees, mostly one kind each, bigger and denser lower down.
-            for (int clump = 0; clump < 4200 && placed < 5500; clump++)
+            for (int clump = 0; clump < 4200 * wider && placed < 5500 * wider; clump++)
             {
-                float cx = Range(-reach, maxX), cz = Range(-reach, reach);
+                float cx = Range(minX, maxX), cz = Range(-reach, reach);
                 float lushness = Mathf.PerlinNoise(cx * 0.0075f + 5.1f, cz * 0.0075f + 9.4f);
                 if (lushness < 0.42f) continue;
                 int trees = Mathf.RoundToInt(Mathf.Lerp(3f, 24f, Mathf.InverseLerp(0.42f, 0.75f, lushness)) * Range(0.6f, 1.3f));
@@ -300,8 +426,8 @@ namespace Mountain.EditorTools
                 }
             }
             // Loners and saplings between the woods.
-            for (int i = 0; i < 3900 && placed < 6300; i++)
-                Plant(Range(-reach, maxX), Range(-reach, reach), random.NextDouble() < 0.4 ? Range(0.28f, 0.55f) : Range(0.7f, 1.25f), random.Next(3));
+            for (int i = 0; i < 3900 * wider && placed < 6300 * wider; i++)
+                Plant(Range(minX, maxX), Range(-reach, reach), random.NextDouble() < 0.4 ? Range(0.28f, 0.55f) : Range(0.7f, 1.25f), random.Next(3));
         }
 
         public static void BuildRocks(string folder, Material stone)
@@ -313,15 +439,16 @@ namespace Mountain.EditorTools
 
             int placed = 0;
             float reach = MountainShape.PlayEdge - 30f;
-            float maxX = reach + MountainShape.Map.EastExtra;
-            for (int attempt = 0; attempt < 26000 && placed < 430; attempt++)
+            float minX = -reach - MountainShape.Map.WestExtra, maxX = reach + MountainShape.Map.EastExtra;
+            float wider = (maxX - minX) / (maxX + reach);
+            for (int attempt = 0; attempt < 26000 * wider && placed < 430 * wider; attempt++)
             {
-                float x = Range(-reach, maxX), z = Range(-reach, reach);
+                float x = Range(minX, maxX), z = Range(-reach, reach);
                 if (new Vector2(x - MountainShape.Map.Spawn.x, z - MountainShape.Map.Spawn.y).sqrMagnitude < 3600f) continue;
                 // Outcrops: a large boulder with a few smaller ones tumbled beside it.
                 int group = random.NextDouble() < 0.45 ? random.Next(2, 5) : 1;
                 float size = Range(0.9f, 3f);
-                for (int i = 0; i < group && placed < 330; i++)
+                for (int i = 0; i < group && placed < 330 * wider; i++)
                 {
                     float s = i == 0 ? size : size * Range(0.25f, 0.55f);
                     var at = i == 0 ? new Vector2(x, z)
@@ -500,7 +627,8 @@ namespace Mountain.EditorTools
                 root.SetParent(parent);
                 root.position = new Vector3(at.x, MountainShape.Height(at.x, at.z), at.z);
                 PrototypeSceneBuilder.Part(PrimitiveType.Cylinder, root, pole, new Vector3(0f, 0.9f, 0f), new Vector3(0.08f, 0.9f, 0.08f));
-                PrototypeSceneBuilder.Part(PrimitiveType.Cube, root, flag, new Vector3(0.35f, 1.55f, 0f), new Vector3(0.7f, 0.45f, 0.05f));
+                var cloth = PrototypeSceneBuilder.Part(PrimitiveType.Cube, root, FlagCloth.Of(flag), new Vector3(0.35f, 1.55f, 0f), new Vector3(0.7f, 0.45f, 0.05f));
+                cloth.GetComponent<MeshFilter>().sharedMesh = FlagCloth.Unit();
             }
         }
 

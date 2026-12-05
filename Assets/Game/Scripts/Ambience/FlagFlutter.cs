@@ -52,8 +52,11 @@ namespace Mountain
             return Quaternion.Euler(0f, yaw, -sag);
         }
 
+        static readonly int WindId = Shader.PropertyToID("_FlagWind");
+
         void Update()
         {
+            Shader.SetGlobalVector(WindId, Breeze.Wind);        // the cloth itself ripples in the shader
             if (cloths == null) return;
             if (!view) view = Camera.main;
             if (!view) return;

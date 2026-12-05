@@ -401,6 +401,30 @@ namespace Mountain
 
         Camera cachedCam;
 
+        // The room's people and tables: their parts are many and small, and from further off
+        // than this not one can be made out through the door, m.
+        const float PeopleSeen = 70f;
+        Renderer[] within;
+        bool unseen;
+
+        void ShowRoom()
+        {
+            if (!cachedCam || !room) return;
+            bool far = (cachedCam.transform.position - room.transform.position).sqrMagnitude > PeopleSeen * PeopleSeen;
+            // Looked up again each time it empties of eyes, so whoever came in meanwhile is caught.
+            if (far == unseen) return;
+            unseen = far;
+            if (far)
+            {
+                var found = new List<Renderer>();
+                foreach (var figure in GetComponentsInChildren<Puppet>(true)) found.AddRange(figure.GetComponentsInChildren<Renderer>(true));
+                foreach (var table in GetComponentsInChildren<CasinoStation>(true)) found.AddRange(table.GetComponentsInChildren<Renderer>(true));
+                within = found.ToArray();
+            }
+            foreach (var drawn in within)
+                if (drawn) drawn.forceRenderingOff = far;
+        }
+
         void Update()
         {
             float now = Time.time;
@@ -424,6 +448,7 @@ namespace Mountain
 
             // The people are only worth moving while someone is inside (or right at the door of) the casino.
             if (!cachedCam) cachedCam = Camera.main;
+            ShowRoom();
             bool seen = cachedCam && room && room.Contains(cachedCam.transform.position, 4f);
             Hum(seen && room.Contains(cachedCam.transform.position), seen);
             if (staff == null) return;

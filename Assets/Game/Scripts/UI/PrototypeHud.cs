@@ -164,10 +164,14 @@ namespace Mountain
             bool village = (new Vector2(position.x, position.z) - map.Village).magnitude < map.VillageRadius + 10f;
             inVillage = village;
             bool start = map.Id == MapId.Zirve && new Vector2(position.x, position.z).magnitude < 40f;
-            bool onRun = !village && !start && piste >= 0 && onPiste > 0.5f;
+            string summit = null;
+            foreach (var other in map.Summits)
+                if ((new Vector2(position.x, position.z) - other.at).magnitude < 40f) summit = other.name;
+            bool onRun = !village && !start && summit == null && piste >= 0 && onPiste > 0.5f;
             string place;
             if (village) place = "Çarşı";
             else if (start) place = "Zirve";
+            else if (summit != null) place = summit;
             else if (onRun)
             {
                 string raw = MountainShape.Pistes[piste].Name;

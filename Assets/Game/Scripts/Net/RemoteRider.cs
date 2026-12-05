@@ -25,7 +25,7 @@ namespace Mountain
         readonly AtvVisual[] wheeled = new AtvVisual[3];
         HorseVisual horse;
         WingVisual wing;
-        byte outfit, palette;
+        byte outfit, palette, skis, board;
 
         public RemoteRider(ulong id) { Id = id; }
 
@@ -51,12 +51,14 @@ namespace Mountain
             if (!holder && !Build()) return;
             if (!holder.gameObject.activeSelf) { holder.gameObject.SetActive(true); puppet.Snap(); worn = false; }
 
-            if (!worn || outfit != last.Outfit || palette != last.Palette)
+            if (!worn || outfit != last.Outfit || palette != last.Palette || skis != last.SkiDesign || board != last.BoardDesign)
             {
                 worn = true;
                 outfit = last.Outfit;
                 palette = last.Palette;
-                puppet.look.Mirror(outfit, palette);
+                skis = last.SkiDesign;
+                board = last.BoardDesign;
+                puppet.look.Mirror(outfit, palette, skis, board);
             }
 
             // Glide on at their velocity and ease out what is left of the error, so a fast skier
@@ -155,7 +157,9 @@ namespace Mountain
                 var copy = Object.Instantiate(heli.craft.gameObject, holder);
                 copy.name = "Their Helicopter";
                 foreach (var part in copy.GetComponentsInChildren<Collider>(true)) Object.Destroy(part);
-                foreach (var part in copy.GetComponentsInChildren<AudioSource>(true)) Object.Destroy(part);
+                // My helicopter's sounds come along in the copy, each on a part of its own: theirs gets its own.
+                foreach (var part in copy.GetComponentsInChildren<AudioSource>(true))
+                    if (part && part.gameObject != copy) Object.Destroy(part.gameObject);
                 foreach (var part in copy.GetComponentsInChildren<Light>(true)) part.enabled = false;
                 craft = copy.transform;
                 rotorNoise = Voice3D.Make("Their Rotor", craft, new Vector3(0f, 2f, 0f), SoundBank.Get("rotor"), 110f, true, true);
@@ -215,7 +219,8 @@ namespace Mountain
         }
 
         public string Describe() => !known ? "nothing yet"
-            : $"map={last.Map} at {last.Position:F1} {last.Kind} drawn={(Figure ? Figure.transform.position.ToString("F1") : "no")}";
+            : $"map={last.Map} at {last.Position:F1} {last.Kind} drawn={(Figure ? Figure.transform.position.ToString("F1") : "no")}"
+              + (Figure ? $" clothes={Figure.look.Current}/{Figure.look.Palette} skis={Figure.look.SkiDesign} board={Figure.look.BoardDesign}" : "");
 
         public void Destroy()
         {

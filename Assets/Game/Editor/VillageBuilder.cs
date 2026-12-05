@@ -857,7 +857,7 @@ namespace Mountain.EditorTools
         static void Bunting(Transform parent, Vector3 from, Vector3 to, float sag)
         {
             var cloth = new[] { red, snow, shutters[3], shutters[2], shutters[1] };
-            var flag = Prism(new[] { new Vector2(-0.17f, 0f), new Vector2(0.17f, 0f), new Vector2(0f, -0.34f) }, 0.015f);
+            var flag = FlagCloth.Pennant();
             int count = Mathf.Max(4, Mathf.RoundToInt(Vector3.Distance(from, to) / 0.55f));
             var facing = Quaternion.Euler(0f, Mathf.Atan2(to.x - from.x, to.z - from.z) * Mathf.Rad2Deg, 0f);
             var last = from;
@@ -865,8 +865,9 @@ namespace Mountain.EditorTools
             {
                 float t = i / (float)count;
                 var at = Vector3.Lerp(from, to, t) + Vector3.down * (Mathf.Sin(t * Mathf.PI) * sag);
-                Rail(parent, iron, last, at, 0.015f);
-                if (i < count) Shape(parent, cloth[i % cloth.Length], flag, at, facing, Vector3.one);
+                Rail(parent, iron, last, at, 0.028f);       // thick enough to be seen holding them up
+                // Its face across the cord, so the top edge lies along it.
+                if (i < count) Shape(parent, FlagCloth.Of(cloth[i % cloth.Length]), flag, at, facing * Quaternion.Euler(0f, 90f, 0f), Vector3.one);
                 last = at;
             }
         }
@@ -904,7 +905,8 @@ namespace Mountain.EditorTools
                 Box(arch, post, new Vector3(x, 7.3f, 0f), new Vector3(0.08f, 2f, 0.08f));
                 var bands = bansko ? new[] { snow, shutters[1], red } : new[] { red, snow, red };
                 for (int i = 0; i < 3; i++)
-                    Box(arch, bands[i], new Vector3(x + inward * 0.62f, 8.1f - i * 0.24f, 0f), new Vector3(1.15f, 0.24f, 0.03f));
+                    Shape(arch, FlagCloth.Of(bands[i]), FlagCloth.Sheet($"Arch Band {i}", 0f, 1.15f, -0.12f, 0.12f, 1.15f),
+                          new Vector3(x + inward * 0.035f, 8.1f - i * 0.24f, 0f), Quaternion.Euler(0f, inward > 0f ? 0f : 180f, 0f), Vector3.one);
             }
             Tiled(arch, beam, new Vector3(0f, 4.8f, 0f), new Vector3(19.3f, 0.16f, 0.38f));
             Tiled(arch, beam, new Vector3(0f, 6.42f, 0f), new Vector3(19.5f, 0.16f, 0.5f));

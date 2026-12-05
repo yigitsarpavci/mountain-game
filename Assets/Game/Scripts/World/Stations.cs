@@ -10,7 +10,9 @@ namespace Mountain
     {
         public static int FirstLift => MountainShape.Pistes.Length + 1;
         public static int VillageIndex => FirstLift + MountainShape.Lifts.Length;
-        public static int Count => VillageIndex + 1;
+        public static int Count => VillageIndex + 1 + MountainShape.Map.Summits.Length;
+        /// <summary>The station on one of the map's further summits.</summary>
+        public static int SummitIndex(int which) => VillageIndex + 1 + which;
 
         static float MidPoint(int piste) => Mathf.Min(250f, MountainShape.Pistes[piste].Length * 0.4f);
 
@@ -18,7 +20,8 @@ namespace Mountain
             index <= 0 ? MountainShape.Map.SpawnName :
             index < FirstLift ? MountainShape.Pistes[index - 1].Name :
             index < VillageIndex ? MountainShape.Lifts[index - FirstLift].Name :
-            "Çarşı";
+            index == VillageIndex ? "Çarşı" :
+            MountainShape.Map.Summits[Mathf.Min(index, Count - 1) - VillageIndex - 1].name;
 
         static MapDefinition knownFor;
         static (Vector3 position, float heading)?[] known;
@@ -32,7 +35,7 @@ namespace Mountain
                 knownFor = map;
                 known = new (Vector3, float)?[Count];
             }
-            index = Mathf.Clamp(index, 0, VillageIndex);
+            index = Mathf.Clamp(index, 0, Count - 1);
             // A lift's gate means building its whole loop, and the map asks every frame.
             return known[index] ??= Find(map, index);
         }
@@ -60,6 +63,12 @@ namespace Mountain
                 point = gate + outward * 1.6f;
                 point.y = MountainShape.Height(point.x, point.z);
                 heading = Mathf.Atan2(-outward.x, -outward.z) * Mathf.Rad2Deg;
+            }
+            else if (index > VillageIndex)
+            {
+                var summit = map.Summits[index - VillageIndex - 1];
+                point = MountainShape.OnSnow(summit.at);
+                heading = summit.heading;
             }
             else
             {

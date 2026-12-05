@@ -16,6 +16,7 @@ namespace Mountain
             for (int p = 0; p < MountainShape.Pistes.Length; p++)
             {
                 var piste = MountainShape.Pistes[p];
+                if (!piste.Lit) continue;
                 int index = 0;
                 for (float s = 30f; s < piste.Length - 15f; s += Spacing, index++)
                 {

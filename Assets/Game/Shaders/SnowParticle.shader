@@ -8,7 +8,7 @@ Shader "Mountain/SnowParticle"
         _BaseMap ("Sprite", 2D) = "white" {}
         _BaseColor ("Tint", Color) = (0.97, 0.985, 1, 1)
         [NoScaleOffset] _PisteLight ("Floodlight map", 2D) = "black" {}
-        _PisteLightArea ("Map half size (m)", Float) = 768
+        _PisteLightRect ("Floodlight map: corner, one over size", Vector) = (-768, -768, 0.00065, 0.00065)
         _LampColor ("Floodlight colour", Color) = (1, 0.86, 0.62, 1)
     }
     SubShader
@@ -37,7 +37,7 @@ Shader "Mountain/SnowParticle"
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseMap_ST;
                 half4 _BaseColor;
-                float _PisteLightArea;
+                float4 _PisteLightRect;
                 half4 _LampColor;
             CBUFFER_END
 
@@ -98,7 +98,7 @@ Shader "Mountain/SnowParticle"
 
                 if (_MountainNight > 0.01)
                 {
-                    float2 mapUV = i.worldXZ / (_PisteLightArea * 2.0) + 0.5;
+                    float2 mapUV = (i.worldXZ - _PisteLightRect.xy) * _PisteLightRect.zw;
                     half lamps = SAMPLE_TEXTURE2D(_PisteLight, sampler_PisteLight, mapUV).r;
                     colour += _LampColor.rgb * (lamps * (half)_MountainNight * 0.85h) * i.color.rgb;
                 }

@@ -14,7 +14,7 @@ Shader "Mountain/Snow"
         _Grain ("Grain", Range(0, 2)) = 1.0
         _Glitter ("Glitter", Range(0, 4)) = 1.35
         [NoScaleOffset] _PisteLight ("Floodlight map", 2D) = "black" {}
-        _PisteLightArea ("Map half size (m)", Float) = 768
+        _PisteLightRect ("Floodlight map: corner, one over size", Vector) = (-768, -768, 0.00065, 0.00065)
         _LampColor ("Floodlight colour", Color) = (1, 0.86, 0.62, 1)
     }
     SubShader
@@ -54,7 +54,7 @@ Shader "Mountain/Snow"
                 half _Corduroy;
                 half _Grain;
                 half _Glitter;
-                float _PisteLightArea;
+                float4 _PisteLightRect;
                 half4 _LampColor;
             CBUFFER_END
 
@@ -276,7 +276,7 @@ Shader "Mountain/Snow"
                 surface.alpha = 1;
 
                 // Night floodlit pistes.
-                float2 mapUV = wp / (_PisteLightArea * 2.0) + 0.5;
+                float2 mapUV = (wp - _PisteLightRect.xy) * _PisteLightRect.zw;
                 half lamps = SAMPLE_TEXTURE2D(_PisteLight, sampler_PisteLight, mapUV).r;
                 surface.emission = albedo * _LampColor.rgb * (lamps * (half)_MountainNight * 0.95h);
 

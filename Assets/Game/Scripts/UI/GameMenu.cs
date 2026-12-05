@@ -15,9 +15,9 @@ namespace Mountain
     /// window is open; time stops and the keys and mouse belong to the menu.
     /// </summary>
     [DefaultExecutionOrder(-50)]     // sees Esc before the map or a village window closes on it
-    public class GameMenu : MonoBehaviour
+    public partial class GameMenu : MonoBehaviour
     {
-        public enum Page { Closed, Start, Pause, Settings, Stats, Online }
+        public enum Page { Closed, Start, Pause, Settings, Stats, Online, Wardrobe }
 
         /// <summary>Set by tests and tools: never show the start menu.</summary>
         public static bool SkipStartMenu;
@@ -48,6 +48,7 @@ namespace Mountain
         Font font;
         RectTransform panel;
         Transform edge;
+        Image backdrop;
         GameObject root;
         readonly List<Action> refreshers = new();
         NetSession.Phase shownPhase;
@@ -84,6 +85,7 @@ namespace Mountain
         void OnDestroy()
         {
             if (instance != this) return;
+            WardrobeStage.Close();
             if (page != Page.Closed) Resume();
             instance = null;
         }
@@ -119,6 +121,7 @@ namespace Mountain
             else if (esc || padBack || (padStart && page == Page.Pause))
             {
                 if (page == Page.Settings || page == Page.Stats || page == Page.Online) Show(back);
+                else if (page == Page.Wardrobe) LeaveWardrobe();
                 else if (page == Page.Pause) Close();
                 else if (page == Page.Start && startFromPause) Show(Page.Pause);
             }
@@ -208,6 +211,15 @@ namespace Mountain
             if (target == Page.Start) startFromPause = page == Page.Pause;
             page = target;
             root.SetActive(target != Page.Closed);
+            if (target != Page.Wardrobe) WardrobeStage.Close();
+            // The wardrobe stands to the left and leaves the rider in plain view; other pages sit in the middle.
+            bool aside = target == Page.Wardrobe;
+            if (panel)
+            {
+                panel.anchorMin = panel.anchorMax = panel.pivot = new Vector2(aside ? 0f : 0.5f, 0.5f);
+                panel.anchoredPosition = new Vector2(aside ? 48f : 0f, 0f);
+            }
+            if (backdrop) backdrop.enabled = !aside;
             if (target == Page.Closed) return;
             Cursor.visible = true;
             Cursor.lockState = CursorLockMode.None;
@@ -235,7 +247,10 @@ namespace Mountain
                     Title("Mountain", 64);
                     Note(GameSettings.T("Açık dağ: kayak, snowboard, lift, köy", "An open mountain: skis, board, lifts, village"));
                     string here = SceneManager.GetActiveScene().name;
-                    first = MenuButton(GameSettings.T($"{here}'{Locative(here)} başla", $"Start at {here}"), Close);
+                    bool been = GameSave.Load(here, out _);
+                    first = MenuButton(been ? GameSettings.T("Kaldığın yerden devam et", "Carry on where you were")
+                                            : GameSettings.T($"{here}'{Locative(here)} başla", $"Start at {here}"), Close);
+                    if (been) MenuButton(GameSettings.T("Zirveden yeniden başla", "Start over at the top"), () => { Close(); SaveKeeper.StartAfresh(); });
                     string other = here == "Zirve" ? "Bansko" : "Zirve";
                     if (Application.CanStreamedLevelBeLoaded(other))
                         MenuButton(GameSettings.T($"{other} haritası", $"{other} map"), () => { Close(); SceneManager.LoadScene(other); });
@@ -250,6 +265,7 @@ namespace Mountain
                     MenuButton(GameSettings.T("Ayarlar", "Settings"), () => Show(Page.Settings));
                     MenuButton(GameSettings.T("Arkadaşlarla oyna", "Play with friends"), () => Show(Page.Online));
                     MenuButton(GameSettings.T("İstatistikler", "Statistics"), () => Show(Page.Stats));
+                    MenuButton(GameSettings.T("Gardırop", "Wardrobe"), () => { wardrobeFromShop = false; wardrobeSays = ""; Show(Page.Wardrobe); });
                     MenuButton(GameSettings.T("Harita", "Map"), () => { Close(); MapView.OpenIfClosed(); });
                     MenuButton(GameSettings.T("Kontroller", "Controls"), () => { Close(); helpFromPause = true; PrototypeHud.OpenHelp(); });
                     MenuButton(GameSettings.T("Başlangıca dön", "Respawn"), () => { Close(); FindAnyObjectByType<RiderMotor>()?.Respawn(); });
@@ -304,6 +320,9 @@ namespace Mountain
                     break;
                 case Page.Online:
                     first = BuildOnline();
+                    break;
+                case Page.Wardrobe:
+                    first = BuildWardrobe();
                     break;
                 case Page.Stats:
                     BuildStats();
@@ -470,6 +489,7 @@ namespace Mountain
             root.AddComponent<GraphicRaycaster>();
 
             var shade = Box("Shade", root.transform, Shade);
+            backdrop = shade;
             shade.sprite = null;            // the backdrop reaches into the corners
             Stretch(shade.rectTransform);
 

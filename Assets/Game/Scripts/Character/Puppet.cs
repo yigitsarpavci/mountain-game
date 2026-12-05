@@ -36,6 +36,40 @@ namespace Mountain
                 if (drawn) drawn.shadowCastingMode = on ? UnityEngine.Rendering.ShadowCastingMode.On : UnityEngine.Rendering.ShadowCastingMode.Off;
         }
 
+        Renderer[] fine;            // buckles, eyes and the like: too small to make out from a way off
+        bool fineShown = true;
+        const float FineSize = 0.24f;           // m, across the part's box
+
+        static bool IsFine(Renderer drawn)
+        {
+            var mesh = drawn is SkinnedMeshRenderer skinned ? skinned.sharedMesh
+                     : drawn.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
+            return mesh && Vector3.Scale(mesh.bounds.size, drawn.transform.lossyScale).magnitude < FineSize;
+        }
+
+        void FindFine()
+        {
+            if (fine != null) return;
+            var found = new System.Collections.Generic.List<Renderer>();
+            foreach (var drawn in GetComponentsInChildren<Renderer>(true))
+                if (IsFine(drawn))
+                {
+                    drawn.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;      // no shadow worth the draw
+                    found.Add(drawn);
+                }
+            fine = found.ToArray();
+        }
+
+        /// <summary>Draws the small parts only while the figure is near enough for them to show.</summary>
+        public void SetFine(bool on)
+        {
+            if (on == fineShown) return;
+            fineShown = on;
+            FindFine();
+            foreach (var drawn in fine)
+                if (drawn) drawn.forceRenderingOff = !on;
+        }
+
         /// <summary>What the figure looks like it is doing right now (after easing).</summary>
         public PoseInput Current => pose;
 
@@ -46,6 +80,7 @@ namespace Mountain
             copy.name = "Puppet";
             copy.gameObject.SetActive(true);
             copy.Dress(figure, jacket, pants, accent);
+            copy.FindFine();
             return copy;
         }
 
@@ -111,6 +146,8 @@ namespace Mountain
             p.Sit = F(from.Sit, to.Sit); p.Bar = F(from.Bar, to.Bar); p.Climb = F(from.Climb, to.Climb);
             p.Wing = F(from.Wing, to.Wing); p.Grab = F(from.Grab, to.Grab);
             p.Look = F(from.Look, to.Look);
+            p.Act = F(from.Act, to.Act);
+            if (to.Gesture == Gesture.None) p.Gesture = from.Gesture;      // lowering the arms again
             p.Lag = Vector3.Lerp(from.Lag, to.Lag, k);
             p.HandLag = Vector3.Lerp(from.HandLag, to.HandLag, k);
             if (from.Grip.sqrMagnitude > 1e-6f && to.Grip.sqrMagnitude > 1e-6f)

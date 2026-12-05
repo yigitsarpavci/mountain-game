@@ -8,7 +8,7 @@ namespace Mountain
     {
         /// <summary>Metres from the centre to the edge of the resort map.</summary>
         public static float Extent => MountainShape.HalfSize - 70f;
-        public static float MinX => -Extent;
+        public static float MinX => -Extent - MountainShape.Map.WestExtra;
         public static float MaxX => Extent + MountainShape.Map.EastExtra;
         public static float MinZ => -Extent;
         public static float MaxZ => Extent;
@@ -524,6 +524,8 @@ namespace Mountain
                             bool on = inPeriod < dashPx;
                             float step = on ? Mathf.Min(segLen - walked, dashPx - inPeriod)
                                             : Mathf.Min(segLen - walked, period - inPeriod);
+                            // Rounding can leave a sliver of a dash that is too small to move on from.
+                            step = Mathf.Max(step, 0.01f);
                             if (on && step > 0.1f)
                             {
                                 var s0 = Vector2.Lerp(prev, curr, walked / segLen);

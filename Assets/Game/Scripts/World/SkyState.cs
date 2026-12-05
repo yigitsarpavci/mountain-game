@@ -47,7 +47,7 @@ namespace Mountain
             };
 
             s.SunIntensity *= light;
-            s.ShadowStrength = light * light;
+            s.ShadowStrength = light * light;                // under cloud they all but vanish
             s.Sky = Greyed(s.Sky, grey);
             s.Ambient = Greyed(s.Ambient, grey * 0.6f);
             s.FogStart = fogStart;

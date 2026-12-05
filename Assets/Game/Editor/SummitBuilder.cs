@@ -41,7 +41,7 @@ namespace Mountain.EditorTools
         static Material beam, boards, stone, shingle, snow, steel, iron, dark, windowGlow, lampGlow;
         static Material glass, orangeNet, rescueRed, yellow, solar, planks;
         static Material[] accentColours;
-        static Mesh cyl8, cyl10, snowDome, octaGem, flagWave;
+        static Mesh cyl8, cyl10, snowDome, octaGem;
 
         // ---------------------------------------------------------------- pure layout & validation
 
@@ -496,6 +496,30 @@ namespace Mountain.EditorTools
                 }
                 seed += 13;
             }
+            if (MountainShape.Map is ZirveMap) BuildAkdoruk(root, crowd, seed);
+        }
+
+        /// <summary>What stands on Akdoruk's top: a warming hut, a weather mast and a place to look out from.</summary>
+        static void BuildAkdoruk(Transform root, NpcCrowd crowd, int seed)
+        {
+            // By bearing and metres from the summit, between the lifts' top stations and the runs' starts.
+            (Vector3 foot, float yaw) Spot(float bearing, float metres, float radius)
+            {
+                var way = new Vector2(Mathf.Sin(bearing * Mathf.Deg2Rad), Mathf.Cos(bearing * Mathf.Deg2Rad));
+                var at = ZirveMap.AkPeak + way * metres;
+                Occupancy.Claim(at, radius + 1.4f);
+                return (MountainShape.OnSnow(at), bearing + 180f);       // facing in, to whoever arrives
+            }
+            var hut = Spot(297f, 17f, 3.6f);
+            BuildHut(root, "Akdoruk Hut", hut.foot, hut.yaw, true, "AKDORUK", "2640 m");
+            var mast = Spot(125f, 14f, 1.2f);
+            BuildWeatherMast(root, "Akdoruk Mast", mast.foot, mast.yaw);
+            var board = Spot(45f, 13f, 1.6f);
+            BuildInfoBoard(root, "Akdoruk Board", board.foot, board.yaw, "AKDORUK 2640 m", "Boğaz pisti: kolay iniş\nDiğerleri ileri düzey");
+            var bench = Spot(215f, 15f, 1.5f);
+            BuildBench(root, "Akdoruk Bench", bench.foot, bench.yaw + 180f, "Manzara", true, crowd, seed);
+            var flag = Spot(0f, 0f, 0.8f);
+            BuildFlag(root, "Akdoruk Flag", flag.foot, 40f, 1);
         }
 
         // ---------------------------------------------------------------- materials & shared meshes
@@ -538,7 +562,6 @@ namespace Mountain.EditorTools
             cyl10 = MakeCylinder(10);
             snowDome = MakeDome(12, 4);
             octaGem = MakeOctahedron();
-            flagWave = MakeWavingFlag(1.45f, 0.84f, 0.034f, 5);
         }
 
         static Material PisteMapMaterial(Vector2 markerWorld)
@@ -1232,9 +1255,12 @@ namespace Mountain.EditorTools
             // Thick 3D sculpted waving flag banner (visible cleanly from both sides).
             var mat = variant % 4 == 0 ? rescueRed : variant % 4 == 1 ? accentColours[0]
                     : variant % 4 == 2 ? yellow : accentColours[3];
-            Shape(pole, mat, flagWave, new Vector3(0.04f, height - 0.52f, 0f), Quaternion.identity, Vector3.one);
+            var hoist = new Vector3(0.04f, height - 0.52f, 0f);
+            Shape(pole, FlagCloth.Of(mat), FlagCloth.Sheet("Summit Flag", 0f, 1.45f, -0.42f, 0.42f, 1.45f), hoist, Quaternion.identity, Vector3.one);
             // Contrasting stripe band along the top/middle of the banner for alpine resort identity.
-            Box(pole, snow, new Vector3(0.36f, height - 0.52f, 0.014f), new Vector3(0.42f, 0.18f, 0.056f));
+            foreach (float face in new[] { -1f, 1f })
+                Shape(pole, FlagCloth.Of(snow), FlagCloth.Sheet(face < 0f ? "Summit Band Back" : "Summit Band Front", 0.16f, 0.58f, -0.09f, 0.09f, 1.45f, face * 0.006f),
+                      hoist, Quaternion.identity, Vector3.one);
 
             SolidBox(pole, "Pole Bounds", new Vector3(0f, 1.3f, 0f), new Vector3(0.28f, 2.6f, 0.28f), obstacle: true);
         }
@@ -1411,58 +1437,6 @@ namespace Mountain.EditorTools
         }
 
         /// <summary>A closed 3D waving banner extending along +X from the pole, with solid thickness along Z.</summary>
-        static Mesh MakeWavingFlag(float length, float height, float thickness, int segments)
-        {
-            var verts = new List<Vector3>();
-            var tris = new List<int>();
-            float hh = height * 0.5f, ht = thickness * 0.5f;
-
-            void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d)
-            {
-                int s = verts.Count;
-                verts.Add(a); verts.Add(b); verts.Add(c); verts.Add(d);
-                tris.AddRange(new[] { s, s + 1, s + 2, s, s + 2, s + 3 });
-            }
-
-            Vector3 Wave(float t, float y, float zOff)
-            {
-                float x = t * length;
-                float z = Mathf.Sin(t * Mathf.PI * 2.1f) * 0.085f * t + zOff;
-                float droop = -t * t * 0.08f;
-                return new Vector3(x, y + droop, z);
-            }
-
-            for (int i = 0; i < segments; i++)
-            {
-                float t0 = i / (float)segments, t1 = (i + 1) / (float)segments;
-                var fBL = Wave(t0, -hh, ht);  var fTL = Wave(t0, hh, ht);
-                var fTR = Wave(t1, hh, ht);   var fBR = Wave(t1, -hh, ht);
-                var bBL = Wave(t0, -hh, -ht); var bTL = Wave(t0, hh, -ht);
-                var bTR = Wave(t1, hh, -ht);  var bBR = Wave(t1, -hh, -ht);
-
-                // Front (+Z), Back (-Z), Top (+Y), Bottom (-Y) with outward clockwise winding.
-                Quad(fBR, fTR, fTL, fBL);
-                Quad(bBL, bTL, bTR, bBR);
-                Quad(fTL, fTR, bTR, bTL);
-                Quad(bBL, bBR, fBR, fBL);
-            }
-            // Pole-side and fly-end caps.
-            Quad(Wave(0f, -hh, ht), Wave(0f, hh, ht), Wave(0f, hh, -ht), Wave(0f, -hh, -ht));
-            Quad(Wave(1f, -hh, -ht), Wave(1f, hh, -ht), Wave(1f, hh, ht), Wave(1f, -hh, ht));
-
-            var uvs = new Vector2[verts.Count];
-            for (int i = 0; i < verts.Count; i++)
-                uvs[i] = new Vector2(Mathf.Clamp01(verts[i].x / length), Mathf.Clamp01(verts[i].y / height + 0.5f));
-
-            var mesh = new Mesh { name = "SummitFlagWave" };
-            mesh.SetVertices(verts);
-            mesh.SetUVs(0, uvs);
-            mesh.SetTriangles(tris, 0);
-            mesh.RecalculateNormals();
-            mesh.RecalculateBounds();
-            return mesh;
-        }
-
         /// <summary>
         /// A thick 6-sided display slab whose +Z front face maps UVs directly (u=0 left / +X,
         /// u=1 right / -X, v=0 bottom / -Y, v=1 top / +Y) so MapData textures read upright.

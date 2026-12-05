@@ -498,6 +498,9 @@ namespace Mountain.EditorTools
             // Recompute smooth garment normals across the jacket (keeping crisp underside/zipper creases).
             RecomputeGarmentNormals(jacketPart, toMeshRot);
 
+            // The backpack's harness, laid on the finished coat and skinned with it.
+            AddHarness(jacketPart, jacketTriSubmesh, female, neckPos, neckCentreZ, toMeshRot);
+
             // ================================================================
             // 4. ASSEMBLE FINAL 5-SUBMESH SKINNED ASSET
             // ================================================================
@@ -1118,6 +1121,184 @@ namespace Mountain.EditorTools
         }
 
         /// <summary>Cuts a clean vertical front centre zipper down the jacket, collar and skirt.</summary>
+        /// <summary>
+        /// The backpack's harness: two padded shoulder straps from the bag over the shoulders,
+        /// down the chest and back round under the arms, a chest strap and a hip belt with their
+        /// buckles. Each point is found on the finished coat and takes the coat's own weights,
+        /// so the straps lie on it however the body bends.
+        /// </summary>
+        static void AddHarness(PartMesh pm, List<int> tags, bool female, Vector3 neckPos, float neckCentreZ, Matrix4x4 toMesh)
+        {
+            const int Dark = 4, Trim = 3;
+            int coat = pm.tris.Count;               // only the coat is looked for, never straps already laid
+
+            bool Hit(Vector3 from, Vector3 dir, out Vector3 at, out Vector3 normal, out BoneWeight weight)
+            {
+                float best = float.MaxValue, bu = 0f, bv = 0f;
+                int found = -1;
+                for (int t = 0; t < coat; t += 3)
+                {
+                    Vector3 a = pm.place[pm.tris[t]], e1 = pm.place[pm.tris[t + 1]] - a, e2 = pm.place[pm.tris[t + 2]] - a;
+                    var p = Vector3.Cross(dir, e2);
+                    float det = Vector3.Dot(e1, p);
+                    if (Mathf.Abs(det) < 1e-10f) continue;
+                    var s = from - a;
+                    float u = Vector3.Dot(s, p) / det;
+                    if (u < -1e-4f || u > 1.0001f) continue;
+                    var q = Vector3.Cross(s, e1);
+                    float v = Vector3.Dot(dir, q) / det;
+                    if (v < -1e-4f || u + v > 1.0001f) continue;
+                    float d = Vector3.Dot(e2, q) / det;
+                    if (d <= 0f || d >= best) continue;
+                    best = d; found = t; bu = u; bv = v;
+                }
+                at = normal = default;
+                weight = default;
+                if (found < 0) return false;
+                int i = pm.tris[found], j = pm.tris[found + 1], k = pm.tris[found + 2];
+                at = from + dir * best;
+                normal = Vector3.Cross(pm.place[j] - pm.place[i], pm.place[k] - pm.place[i]).normalized;
+                if (Vector3.Dot(normal, dir) > 0f) normal = -normal;
+                float uv = bu + bv;
+                weight = uv > 1e-4f ? Blend(Blend(pm.weights[j], pm.weights[k], bv / uv), pm.weights[i], Mathf.Clamp01(1f - uv)) : pm.weights[i];
+                return true;
+            }
+
+            // A ribbon along rays (each a target on the body and the way out from it).
+            void Ribbon(List<(Vector3 inside, Vector3 outward)> path, float width, float thick, int submesh, bool closed = false)
+            {
+                var at = new List<Vector3>();
+                var up = new List<Vector3>();
+                var weights = new List<BoneWeight>();
+                foreach (var (inside, outward) in path)
+                    if (Hit(inside + outward * 0.6f, -outward, out var p, out _, out var w))
+                    {
+                        at.Add(p); up.Add(outward); weights.Add(w);
+                    }
+                if (at.Count < 3) return;
+                // Quilting is bridged, not followed: a strap under tension runs smooth.
+                for (int pass = 0; pass < 3; pass++)
+                {
+                    var was = at.ToArray();
+                    for (int i = 0; i < at.Count; i++)
+                    {
+                        if (!closed && (i == 0 || i == at.Count - 1)) continue;
+                        var mean = (was[(i + at.Count - 1) % at.Count] + was[(i + 1) % at.Count]) * 0.5f;
+                        float rise = Vector3.Dot(mean - was[i], up[i]);
+                        if (rise > 0f) at[i] = was[i] + up[i] * rise;
+                    }
+                }
+                int first = -1, last = -1;
+                for (int i = 0; i < at.Count; i++)
+                {
+                    int before = closed ? (i + at.Count - 1) % at.Count : Mathf.Max(0, i - 1);
+                    int after = closed ? (i + 1) % at.Count : Mathf.Min(at.Count - 1, i + 1);
+                    var along = (at[after] - at[before]).normalized;
+                    var outward = Vector3.ProjectOnPlane(up[i], along).normalized;
+                    var across = Vector3.Cross(outward, along).normalized;
+                    var corners = new Vector3[4];
+                    var cornerWeights = new BoneWeight[4];
+                    for (int side = 0; side < 2; side++)
+                    {
+                        var edge = at[i] + across * (width * (side == 0 ? -0.5f : 0.5f));
+                        var w = weights[i];
+                        if (Hit(edge + outward * 0.12f, -outward, out var onCoat, out _, out var there) && (onCoat - edge).magnitude < 0.045f)
+                        {
+                            edge = onCoat;
+                            w = there;
+                        }
+                        corners[side == 0 ? 0 : 3] = edge + outward * 0.002f;
+                        corners[side == 0 ? 1 : 2] = edge + outward * (0.004f + thick);
+                        cornerWeights[side == 0 ? 0 : 3] = cornerWeights[side == 0 ? 1 : 2] = w;
+                    }
+                    // Each face has vertices of its own, so the strap's edges stay crisp.
+                    int start = pm.verts.Count;
+                    void Put(int corner, Vector3 n)
+                    {
+                        pm.place.Add(corners[corner]);
+                        pm.verts.Add(toMesh.MultiplyPoint3x4(corners[corner]));
+                        pm.norms.Add(toMesh.MultiplyVector(n).normalized);
+                        pm.uvs.Add(Vector2.zero);
+                        pm.weights.Add(cornerWeights[corner]);
+                    }
+                    Put(0, -across); Put(1, -across);
+                    Put(1, outward); Put(2, outward);
+                    Put(2, across); Put(3, across);
+                    if (first < 0) first = start;
+                    if (last >= 0)
+                        for (int face = 0; face < 3; face++)
+                            AddOrientedQuad(pm, tags, last + face * 2, last + face * 2 + 1, start + face * 2 + 1, start + face * 2,
+                                            face == 0 ? -across : face == 1 ? outward : across, toMesh, submesh);
+                    last = start;
+                }
+                if (closed)
+                    for (int face = 0; face < 3; face++)
+                    {
+                        var n = Vector3.Normalize(toMesh.inverse.MultiplyVector(pm.norms[first + face * 2]));
+                        AddOrientedQuad(pm, tags, last + face * 2, last + face * 2 + 1, first + face * 2 + 1, first + face * 2, n, toMesh, submesh);
+                    }
+            }
+
+            var forward = Vector3.forward;
+            float shoulderX = female ? 0.083f : 0.098f, lowX = female ? 0.12f : 0.14f;
+            float arch = neckPos.y - 0.14f, chest = neckPos.y - (female ? 0.135f : 0.15f), low = JacketWaist + 0.13f;
+            float middle = neckCentreZ - 0.02f;
+            Vector3 Round(float degrees) => new(Mathf.Sin(degrees * Mathf.Deg2Rad), 0f, Mathf.Cos(degrees * Mathf.Deg2Rad));
+
+            foreach (float side in new[] { -1f, 1f })
+            {
+                var strap = new List<(Vector3, Vector3)>();
+                // Up the front of the chest, drawing in towards the neck.
+                for (int i = 0; i < 12; i++)
+                {
+                    float t = i / 12f;
+                    float y = Mathf.Lerp(low, arch, t);
+                    float x = side * Mathf.Lerp(lowX, shoulderX, Mathf.SmoothStep(0f, 1f, t));
+                    strap.Add((new Vector3(x, y, middle), forward));
+                }
+                // Over the top of the shoulder and down onto the back, into the bag.
+                for (int i = 0; i <= 18; i++)
+                {
+                    float a = Mathf.Lerp(0f, 168f, i / 18f) * Mathf.Deg2Rad;
+                    strap.Add((new Vector3(side * shoulderX, arch, middle), new Vector3(0f, Mathf.Sin(a), Mathf.Cos(a))));
+                }
+                Ribbon(strap, 0.046f, 0.006f, Dark);
+
+                // From the strap's lower end round under the arm to the foot of the bag.
+                var under = new List<(Vector3, Vector3)>();
+                float from = Mathf.Atan2(lowX, 0.115f) * Mathf.Rad2Deg;
+                for (int i = 0; i <= 14; i++)
+                {
+                    float t = i / 14f;
+                    under.Add((new Vector3(0f, low - 0.045f * t, middle), Round(side * Mathf.Lerp(from, 158f, t))));
+                }
+                Ribbon(under, 0.022f, 0.003f, Dark);
+
+                // The strap's adjuster, where the two meet.
+                var adjuster = new List<(Vector3, Vector3)>();
+                for (int i = 0; i < 3; i++) adjuster.Add((new Vector3(side * lowX, low + 0.004f + i * 0.012f, middle), forward));
+                Ribbon(adjuster, 0.036f, 0.012f, Dark);
+            }
+
+            // The chest strap and its buckle.
+            float across0 = Mathf.Lerp(shoulderX, lowX, Mathf.Clamp01((arch - chest) / (arch - low)));
+            var sternum = new List<(Vector3, Vector3)>();
+            for (int i = 0; i <= 14; i++) sternum.Add((new Vector3(Mathf.Lerp(-across0, across0, i / 14f), chest, middle), forward));
+            Ribbon(sternum, 0.017f, 0.006f, Dark);
+            var clasp = new List<(Vector3, Vector3)>();
+            for (int i = 0; i < 3; i++) clasp.Add((new Vector3(-0.019f + i * 0.019f, chest, middle), forward));
+            Ribbon(clasp, 0.028f, 0.014f, Trim);
+
+            // The hip belt, all the way round, and its buckle in front.
+            float waist = JacketWaist + 0.035f;
+            var belt = new List<(Vector3, Vector3)>();
+            for (int i = 0; i < 48; i++) belt.Add((new Vector3(0f, waist, -0.02f), Round(i * 7.5f)));
+            Ribbon(belt, 0.036f, 0.004f, Dark, true);
+            var buckle = new List<(Vector3, Vector3)>();
+            for (int i = 0; i < 3; i++) buckle.Add((new Vector3(-0.028f + i * 0.028f, waist, -0.02f), forward));
+            Ribbon(buckle, 0.044f, 0.012f, Trim);
+        }
+
         static void CutFrontZipper(PartMesh pm, ref List<int> triSubmesh, Matrix4x4 toMesh)
         {
             // Cut along x = -ZipHalfWidth and x = +ZipHalfWidth on the front (z > 0), preserving submesh tags.

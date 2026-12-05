@@ -28,6 +28,14 @@ namespace Mountain
         Material sky, originalSky, flakeSheet;
         float pending;
 
+        /// <summary>Changes the hour and the weather at once, with no slow turning from the old.</summary>
+        public void Set(TimeOfDay hour, Weather sky)
+        {
+            time = hour;
+            weather = sky;
+            Current = SkyState.Compose(time, weather);
+        }
+
         void Start()
         {
             Current = SkyState.Compose(time, weather);
@@ -114,7 +122,8 @@ namespace Mountain
             sun.color = s.Sun;
             sun.intensity = s.SunIntensity;
             // Moonlight casts only a faint shadow, nothing like the sun's.
-            sun.shadowStrength = s.ShadowStrength * Mathf.Lerp(1f, 0.18f, s.Night);
+            // Never wholly black: the snow all round throws light back up into every shadow.
+            sun.shadowStrength = s.ShadowStrength * Mathf.Lerp(0.88f, 0.18f, s.Night);
             // Beams of sunlight need a sun and a clear sky.
             SunShaftsFeature.Strength = Mathf.InverseLerp(0.45f, 1f, s.ShadowStrength) * (1f - s.Night);
             sun.transform.rotation = Quaternion.Euler(s.SunElevation, s.SunAzimuth, 0f);

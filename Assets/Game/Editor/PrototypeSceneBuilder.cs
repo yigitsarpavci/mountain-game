@@ -812,7 +812,7 @@ namespace Mountain.EditorTools
             var cam = go.AddComponent<Camera>();
             cam.clearFlags = CameraClearFlags.Skybox;
             cam.backgroundColor = RenderSettings.fogColor;
-            cam.farClipPlane = 4600f;
+            cam.farClipPlane = 9000f;
             go.AddComponent<AudioListener>();
             go.AddComponent<FollowCamera>().target = rider;
             var streaks = go.AddComponent<SpeedStreaks>();

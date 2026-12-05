@@ -245,6 +245,9 @@ namespace Mountain
             _ => "Bağlantı"
         };
 
+        // px in the overview, north-east: clear of the gondola's foot.
+        static readonly Vector2 VillageShift = new(6.4f, -6.4f);
+
         /// <summary>Converts a local village offset (matching VillageBuilder) to world XZ.</summary>
         public static Vector2 VillageWorldXZ(MapDefinition map, Vector2 localXZ)
         {
@@ -319,6 +322,32 @@ namespace Mountain
                 placedLabelUvs.Add(uv);
             }
 
+            for (int i = 0; i < map.Summits.Length; i++)
+            {
+                int station = Stations.SummitIndex(i);
+                var at = Stations.Get(station).position;
+                float alt = map.Altitude(at.y);
+                RecordAlt(alt);
+                var uv = MapData.ToMap(at);
+                landmarks.Add(new MapLandmarkInfo
+                {
+                    Kind = MapLandmarkKind.Summit,
+                    StationIndex = station,
+                    Name = map.Summits[i].name,
+                    ShortLabel = map.Summits[i].name,
+                    Subtitle = "Zirve İstasyonu",
+                    Altitude = alt,
+                    Metric1Label = "Rakım",
+                    Metric1Value = FormatMetres(alt),
+                    Metric2Label = "Bölge",
+                    Metric2Value = map.Name,
+                    AltitudeText = $"Rakım: {FormatMetres(alt)}",
+                    ActionHint = "Işınlanmak için tıkla",
+                    Uv = uv
+                });
+                placedLabelUvs.Add(uv);
+            }
+
             // Village (Çarşı)
             int villageStation = Stations.VillageIndex;
             float villageAlt = map.Altitude(MountainShape.VillageHeight);
@@ -340,9 +369,10 @@ namespace Mountain
                 AltitudeText = $"Rakım: {FormatMetres(villageAlt)}",
                 ActionHint = "Işınlanmak için tıkla",
                 Uv = villageUv,
-                // On Bansko the gondola bottom sits just south of the village; nudge the village icon slightly north in overview.
-                OverviewSpreadDir = spawnIsVillage ? new Vector2(0f, -1f) : Vector2.zero,
-                OverviewSpreadPx = spawnIsVillage ? 8f : 0f
+                // A gondola's foot sits beside the village (south of it on Bansko, south-west on Zirve):
+                // nudge the village icon away from it in the overview.
+                OverviewSpreadDir = spawnIsVillage ? new Vector2(0f, -1f) : VillageShift.normalized,
+                OverviewSpreadPx = spawnIsVillage ? 8f : VillageShift.magnitude
             });
             placedLabelUvs.Add(villageUv);
 
@@ -450,6 +480,16 @@ namespace Mountain
                 });
                 placedLabelUvs.Add(dropUv);
             }
+
+            // Where the village icon was moved off the gondola, what stands round it moves too.
+            if (!spawnIsVillage)
+                foreach (var mark in landmarks)
+                    if (mark.Kind is MapLandmarkKind.Casino or MapLandmarkKind.Cafe or MapLandmarkKind.Helipad)
+                    {
+                        var spread = mark.OverviewSpreadDir * mark.OverviewSpreadPx + VillageShift;
+                        mark.OverviewSpreadDir = spread.normalized;
+                        mark.OverviewSpreadPx = spread.magnitude;
+                    }
 
             catalog.Landmarks = landmarks.ToArray();
 

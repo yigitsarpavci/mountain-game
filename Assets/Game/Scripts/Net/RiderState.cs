@@ -24,7 +24,7 @@ namespace Mountain
         public bool Grounded, WingOpen, CarryOnBack;
         public MoveKind Carry;              // skis or board in the hand or on the back (Walk: none)
         public Emote Prop;
-        public byte Outfit, Palette;
+        public byte Outfit, Palette, SkiDesign, BoardDesign;
         public float Throttle, Edge, YawRate, Heading, FlightBank, FlightPitch;
         public FallFrame Fall;              // only while crashed
         public bool Heli;                   // aboard their helicopter
@@ -59,6 +59,7 @@ namespace Mountain
                 Prop = rider.Emote,
                 Outfit = look ? (byte)look.Current : (byte)0,
                 Palette = look ? (byte)look.Palette : (byte)0,
+                SkiDesign = look ? (byte)look.SkiDesign : (byte)0, BoardDesign = look ? (byte)look.BoardDesign : (byte)0,
                 Throttle = rider.Throttle, Edge = rider.Edge, YawRate = still ? 0f : rider.YawRate, Heading = rider.Heading,
                 FlightBank = rider.FlightBank, FlightPitch = rider.FlightPitch
             };
@@ -99,6 +100,8 @@ namespace Mountain
             w.WriteValueSafe((byte)Prop);
             w.WriteValueSafe(Outfit);
             w.WriteValueSafe(Palette);
+            w.WriteValueSafe(SkiDesign);
+            w.WriteValueSafe(BoardDesign);
             w.WriteValueSafe(Throttle); w.WriteValueSafe(Edge); w.WriteValueSafe(YawRate);
             w.WriteValueSafe(Heading); w.WriteValueSafe(FlightBank); w.WriteValueSafe(FlightPitch);
             if (Crashed) WriteFall(w, Fall);
@@ -140,6 +143,8 @@ namespace Mountain
             s.Prop = (Emote)prop;
             r.ReadValueSafe(out s.Outfit);
             r.ReadValueSafe(out s.Palette);
+            r.ReadValueSafe(out s.SkiDesign);
+            r.ReadValueSafe(out s.BoardDesign);
             r.ReadValueSafe(out s.Throttle); r.ReadValueSafe(out s.Edge); r.ReadValueSafe(out s.YawRate);
             r.ReadValueSafe(out s.Heading); r.ReadValueSafe(out s.FlightBank); r.ReadValueSafe(out s.FlightPitch);
             if (s.Crashed) s.Fall = ReadFall(r);

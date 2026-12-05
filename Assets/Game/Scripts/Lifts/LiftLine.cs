@@ -12,6 +12,12 @@ namespace Mountain
 
         // How far off passengers are drawn, and how near they must be to cast shadows, m.
         const float ShowPeopleWithin = 300f, PassengerShadowsWithin = 30f;
+        // Beyond these a cabin, or a chair or drag, is a speck: not drawn, and only now and then moved, m.
+        const float CabinsSeen = 850f, ChairsSeen = 520f;
+        const int FarMovedEvery = 8;            // frames
+
+        Renderer[][] carrierDrawn;
+        bool[] hidden;
 
         float clock;
         GameObject[] people;        // other passengers, by carrier (null = empty)
@@ -50,8 +56,11 @@ namespace Mountain
             doorOpen = new float[carriers.Length];
             barAngle = new float[carriers.Length];
             swaying = new float[carriers.Length];
+            carrierDrawn = new Renderer[carriers.Length][];
+            hidden = new bool[carriers.Length];
             for (int i = 0; i < carriers.Length; i++)
             {
+                carrierDrawn[i] = carriers[i].GetComponentsInChildren<Renderer>(true);
                 bars[i] = carriers[i].Find("Bar");
                 barAngle[i] = BarRaised;
                 if (Kind != LiftKind.Gondola) continue;
@@ -257,10 +266,23 @@ namespace Mountain
             bool drag = LiftLayout.OnSnowAllTheWay(Kind);
             if (!cachedCam) cachedCam = Camera.main;
             var eye = cachedCam ? cachedCam.transform.position : Vector3.zero;
+            float seen = Kind == LiftKind.Gondola ? CabinsSeen : ChairsSeen;
+            int frame = Time.frameCount;
             for (int i = 0; i < carriers.Length; i++)
             {
+                if (hidden != null && hidden[i] && i != ridden && (frame + i) % FarMovedEvery != 0) continue;
                 float d = DistanceOf(i, now);
                 var at = Loop.Path.PointAt(d);
+                if (hidden != null && eye != Vector3.zero)
+                {
+                    bool hide = i != ridden && !DistanceCuller.IsNear((at - eye).sqrMagnitude, seen, !hidden[i]);
+                    if (hide != hidden[i])
+                    {
+                        hidden[i] = hide;
+                        foreach (var drawn in carrierDrawn[i])
+                            if (drawn) drawn.forceRenderingOff = hide;
+                    }
+                }
                 var heading = Loop.HeadingAt(d);
                 var rotation = Quaternion.LookRotation(heading);
                 if (i == ridden && passenger && Kind != LiftKind.RopeTow)      // a rope stays where it is

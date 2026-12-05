@@ -11,7 +11,7 @@ Shader "Mountain/SnowTrack"
         _Smoothness ("Compressed smoothness", Range(0, 1)) = 0.36
         _GrooveDepth ("Groove depth", Range(0, 2)) = 1.0
         [NoScaleOffset] _PisteLight ("Floodlight map", 2D) = "black" {}
-        _PisteLightArea ("Map half size (m)", Float) = 768
+        _PisteLightRect ("Floodlight map: corner, one over size", Vector) = (-768, -768, 0.00065, 0.00065)
         _LampColor ("Floodlight colour", Color) = (1, 0.86, 0.62, 1)
     }
     SubShader
@@ -52,7 +52,7 @@ Shader "Mountain/SnowTrack"
                 half4 _ShadowTint;
                 half _Smoothness;
                 half _GrooveDepth;
-                float _PisteLightArea;
+                float4 _PisteLightRect;
                 half4 _LampColor;
             CBUFFER_END
 
@@ -182,7 +182,7 @@ Shader "Mountain/SnowTrack"
                 surface.alpha = alpha;
 
                 // Night floodlights light ski grooves just like the surrounding snow.
-                float2 mapUV = i.positionWS.xz / (_PisteLightArea * 2.0) + 0.5;
+                float2 mapUV = (i.positionWS.xz - _PisteLightRect.xy) * _PisteLightRect.zw;
                 half lamps = SAMPLE_TEXTURE2D(_PisteLight, sampler_PisteLight, mapUV).r;
                 surface.emission = albedo * _LampColor.rgb * (lamps * (half)_MountainNight * 0.95h);
 

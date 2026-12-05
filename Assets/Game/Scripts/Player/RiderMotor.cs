@@ -576,6 +576,9 @@ namespace Mountain
             SetMode(walkMode);
         }
 
+        /// <summary>The points you had when you left.</summary>
+        public void RestoreScore(int points) => Score = Mathf.Max(0, points);
+
         /// <summary>Resets the accumulated score (e.g. when starting a new game).</summary>
         public void ResetScore()
         {

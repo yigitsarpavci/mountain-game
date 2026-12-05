@@ -55,6 +55,8 @@ namespace Mountain
         public float DragSide;      // -1 left of T-bar, +1 right of T-bar, 0 solo (which hand holds the pole)
         public float Uphill;        // degrees of uphill slope under the skis on a drag lift, to stand upright
         public float Still;         // 0..1, standing about rather than going anywhere
+        public Gesture Gesture;     // something done with the arms in passing
+        public float Act;           // 0..1, how far into the gesture
         public float Idle;          // radians, a slow clock for weight shifts and glances (wraps at RiderPoser.IdleWrap)
     }
 
@@ -186,7 +188,7 @@ namespace Mountain
     /// Procedural animation: computes every joint from a few numbers, with no animation files.
     /// It is a pure function, so it can be tested.
     /// </summary>
-    public static class RiderPoser
+    public static partial class RiderPoser
     {
         public const float Thigh = 0.45f, Shin = 0.45f, UpperArm = 0.31f, ForeArm = 0.31f;
         public const float Torso = 0.52f, AnkleHeight = 0.15f;
@@ -220,6 +222,7 @@ namespace Mountain
             Glance(ref pose, i);
             Hillside(ref pose, i);
             if (i.Hold > 0.01f) HandToMouth(ref pose, i);
+            if (i.Act > 0.01f && i.Gesture != Gesture.None) Gesturing(ref pose, i);
             if (i.Skiing && !i.Board && i.Sit < 0.5f && i.Rope < 0.5f && i.Climb < 0.5f)
             {
                 pose.PoleTipL = KeepPole(pose.HandL, ClearBody(pose.HandL, pose.PoleTipL, -1f, pose));

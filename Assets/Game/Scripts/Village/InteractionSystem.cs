@@ -11,7 +11,7 @@ namespace Mountain
     [DefaultExecutionOrder(-4)]
     public class InteractionSystem : MonoBehaviour
     {
-        public enum Screen_ { None, Cafe, Food, Bar, Casino, Shop }
+        public enum Screen_ { None, Cafe, Food, Bar, Casino }
 
         public RiderMotor rider;
         public HeliSki heli;
@@ -268,13 +268,14 @@ namespace Mountain
             }
             else if (place.IsSeat) rider.SitDown(place.transform.position, place.transform.eulerAngles.y, RiderMotor.StandUpOffsetFor(place.kind));
             else if (place.kind == PlaceKind.Heli) { if (HeliReady(heli, HeliSki.Ends().pad)) heli.Board(); }
+            else if (place.kind == PlaceKind.Shop) GameMenu.OpenWardrobe();
             else
             {
                 atCasinoBar = IsCasinoBar(place, casino);
                 Show(place.kind switch
                 {
                     PlaceKind.FoodStand => Screen_.Food, PlaceKind.Bar => Screen_.Bar,
-                    _ => Screen_.Shop
+                    _ => Screen_.None
                 });
             }
         }

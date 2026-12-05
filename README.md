@@ -2,9 +2,9 @@
 
 [![Play in Browser](https://img.shields.io/badge/Play%20in%20Browser-itch.io-FA5C5C?logo=itchdotio&logoColor=white)](https://yigitsarpavci.itch.io/mountain-game)
 [![Unity](https://img.shields.io/badge/Engine-Unity%206%20(URP)-000000?logo=unity&logoColor=white)](#build--run)
-[![EditMode Tests](https://img.shields.io/badge/Tests-481%20EditMode-brightgreen)](#tests--builds)
+[![EditMode Tests](https://img.shields.io/badge/Tests-511%20EditMode-brightgreen)](#tests--builds)
 
-An open-world alpine sports game built in **Unity 6 (URP)** with **C#** and custom **HLSL** shaders. Ski or snowboard down two full mountains (30 pistes and link trails served by 20 lifts of five types), drop into off-piste heli-ski bowls, and unwind in a base village with a lodge lounge and mini-games. Maps, models, textures and audio are all generated from code. A single-player desktop game: it runs on macOS, and the same project builds for other desktop systems.
+An open-world alpine sports game built in **Unity 6 (URP)** with **C#** and custom **HLSL** shaders. Ski or snowboard across two large maps (41 pistes and link trails served by 25 lifts of five types), drop into off-piste heli-ski bowls, and unwind in a base village with a lodge lounge and mini-games. Maps, models and textures are generated from code; sounds are CC0 recordings. A desktop game, alone or with friends online: it runs on macOS, and the same project builds for other desktop systems.
 
 ## Play
 
@@ -41,7 +41,7 @@ An open-world alpine sports game built in **Unity 6 (URP)** with **C#** and cust
 
 ## Maps
 
-- **Zirve Mountain:** A single-peak alpine mountain you can descend in any direction. Features **14 pistes and link trails**, **8 lifts**, a **Snow Park** (jumps, rails, halfpipe), and an off-piste **heli-ski mountain** to the east with powder snow, chutes, and an open bowl feeding back into the Valley Chairlift.
+- **Zirve Mountain:** Two peaks joined by a saddle: Zirve, and the far bigger **Akdoruk** (about 600 m of descent) to the west, each skiable in every direction. Features **25 pistes and link trails**, **13 lifts**, a **Snow Park** (jumps, rails, halfpipe), and an off-piste **heli-ski mountain** to the east with powder snow, chutes, and an open bowl feeding back into the Valley Chairlift.
 - **Bansko:** A stylized map inspired by Bansko, Bulgaria. Uses real piste names but is **not to scale** and is not an official trail map. Features **16 pistes and link trails**, **12 lifts**, and an off-piste **heli-ski mountain** to the east.
 
 Switch between maps anytime using the button inside the interactive map (`M`).
@@ -69,13 +69,14 @@ Switch between maps anytime using the button inside the interactive map (`M`).
 - Four times of day (sunrise, day, sunset, night) and five weather presets (clear, cloudy, snowfall, blizzard, fog) that dynamically affect wind and snow friction.
 - Night-lit pistes, sun lens flare, custom HLSL snow/sky/lamp/sign shaders.
 - Persistent ski, foot, tire, and hoof tracks; snow spray particles; bendable piste flags; trail gates, junction signs, and click-to-teleport map.
-- Autonomous NPCs skiing on pistes, walking in the village, sitting, and riding lifts with obstacle avoidance around buildings, poles, and benches.
+- Autonomous NPCs: skiers who ski in company and rest at the edge of a run, villagers who queue, eat, drink, sit and wave, and lift riders, all with obstacle avoidance.
+- Recorded sounds that carry as far as the real thing; your place, score, time of day and weather are saved.
 
 **Base Village**
-- Café, kiosk, bar, and ski shop (buy outfit colorways; male and female character models); sit on benches, café tables, or by the fire.
+- Café, kiosk, bar, and ski shop with a wardrobe (outfit colorways, ski and snowboard designs; male and female character models); sit on benches, café tables, or by the fire.
 - Ice rink, clock tower, and humorous storefront signage.
 - Enterable lodge lounge with mini-games (4 slot machines, single-zero roulette, blackjack, 3-opponent Texas Hold'em, chip cashier, and table drink service). *In-game currency only—earned via tricks (1/10 of score), with no real-money transactions or cash-out.*
-- Models, textures, and procedural audio are generated from code.
+- Models and textures are generated from code. Sound recordings and their sources are listed in `Assets/Game/Audio/SOURCES.md`.
 
 ---
 
@@ -130,7 +131,7 @@ Left stick steer, `RT`/`LT` throttle/brake, `LB` sprint/flip/lift boost, `RB` gr
 | `Assets/Game/Scripts/Air` | Speed-riding wing aerodynamics, heli-ski |
 | `Assets/Game/Scripts/Village`, `Casino` | Village interactions, wallet, mini-game rules |
 | `Assets/Game/Scripts/Npc` | Autonomous NPC skiers, pedestrians, and lift riders |
-| `Assets/Game/Scripts/Effects`, `UI`, `Input`, `Cam` | Tracks, procedural audio, IMGUI HUD/map, input, camera |
+| `Assets/Game/Scripts/Effects`, `UI`, `Input`, `Cam` | Tracks, audio, IMGUI HUD/map, input, camera |
 | `Assets/Game/Editor` | Procedural scene builders and build pipelines |
 | `Assets/Game/Shaders` | Custom HLSL/URP shaders (`Snow`, `SnowTrack`, `SnowParticle`, `MountainSky`, `DistantPeaks`, `LampGlow`, `SignText`) |
 | `Assets/Game/Tests` | EditMode unit tests |
