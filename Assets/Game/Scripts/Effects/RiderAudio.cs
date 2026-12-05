@@ -216,9 +216,9 @@ namespace Mountain
             bool onSnow = !motor.Carried || LiftLayout.OnSnowAllTheWay(motor.CarriedBy);
             bool sliding = motor.IsSliding && motor.Grounded && onSnow && !motor.Crashed && speed > 0.5f && !motor.Grinding;
             float skidding = Mathf.Clamp01(motor.SlipSpeed * 0.3f + (motor.Braking ? 0.7f : 0f));
-            float scrape = Mathf.Clamp01(0.25f + Mathf.Abs(motor.Edge) * 0.4f + skidding * 0.7f);
+            float scrape = Mathf.Clamp01(0.25f + Mathf.Abs(motor.Edge) * 0.4f + skidding * 0.7f + motor.Snow.Ice * 0.3f);   // ice rasps
             float amount = sliding ? Mathf.InverseLerp(0.5f, 14f, speed) * scrape * snowVolume : 0f;
-            float soft = Mathf.Max(offPiste, Mathf.InverseLerp(1.05f, 1.3f, motor.SnowFrictionScale));
+            float soft = Mathf.Max(Mathf.Max(offPiste, motor.Snow.Soft), Mathf.InverseLerp(1.05f, 1.3f, motor.SnowFrictionScale));
             // The snow is never even.
             float chatter = 0.85f + 0.3f * Mathf.PerlinNoise(now * (1f + speed * 0.2f), 9.7f);
             // A board is deeper than two skis, and a sledge deeper still.

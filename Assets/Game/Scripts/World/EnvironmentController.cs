@@ -21,7 +21,9 @@ namespace Mountain
         static readonly int NightId = Shader.PropertyToID("_MountainNight"), HorizonId = Shader.PropertyToID("_Horizon"),
             ZenithId = Shader.PropertyToID("_Zenith"), SunColourId = Shader.PropertyToID("_SunColor"),
             SunDirectionId = Shader.PropertyToID("_SunDirection"), SunStrengthId = Shader.PropertyToID("_SunStrength"),
-            StarsId = Shader.PropertyToID("_Stars");
+            StarsId = Shader.PropertyToID("_Stars"), SunMixId = Shader.PropertyToID("_TerrainSunMix"),
+            TerrainShadowId = Shader.PropertyToID("_TerrainShadowStrength"), SunLocalId = Shader.PropertyToID("_SunLocalScale");
+        float localSun = -1f;      // how much of the sun gets past the ridges to the rider, eased
 
         ParticleSystem snowfall, sparkles;
         float sparklePending;
@@ -124,8 +126,17 @@ namespace Mountain
             // Moonlight casts only a faint shadow, nothing like the sun's.
             // Never wholly black: the snow all round throws light back up into every shadow.
             sun.shadowStrength = s.ShadowStrength * Mathf.Lerp(0.88f, 0.18f, s.Night);
+            // In the shade of a far ridge, what the near shadows cannot reach: the sun on the
+            // rider and everything near them is dimmed, and the snow shaders are told by how much.
+            var here = rider ? rider.transform.position : view ? view.transform.position : Vector3.zero;
+            float shaded = Mathf.Lerp(1f, TerrainShade.SunAt(here, s.Hour), sun.shadowStrength);
+            localSun = localSun < 0f ? shaded : Mathf.MoveTowards(localSun, shaded, 1.8f * Time.deltaTime);
+            sun.intensity *= localSun;
+            Shader.SetGlobalVector(SunMixId, s.Hour);
+            Shader.SetGlobalFloat(TerrainShadowId, sun.shadowStrength);
+            Shader.SetGlobalFloat(SunLocalId, localSun);
             // Beams of sunlight need a sun and a clear sky.
-            SunShaftsFeature.Strength = Mathf.InverseLerp(0.45f, 1f, s.ShadowStrength) * (1f - s.Night);
+            SunShaftsFeature.Strength = Mathf.InverseLerp(0.45f, 1f, s.ShadowStrength) * (1f - s.Night) * localSun;
             sun.transform.rotation = Quaternion.Euler(s.SunElevation, s.SunAzimuth, 0f);
             // Light from above is bluer and stronger than light bounced off the ground.
             RenderSettings.ambientSkyColor = s.Ambient * 1.12f;
@@ -135,7 +146,7 @@ namespace Mountain
             if (flare)
             {
                 // The flare sits in the sun's direction, so it needs a clear sky and a sun.
-                float clear = Mathf.InverseLerp(0.45f, 1f, s.ShadowStrength) * (1f - s.Night);
+                float clear = Mathf.InverseLerp(0.45f, 1f, s.ShadowStrength) * (1f - s.Night) * localSun;
                 flare.intensity = clear;
                 flare.enabled = clear > 0.02f;
             }
@@ -165,6 +176,7 @@ namespace Mountain
             rider.Wind = Breeze.Wind = Quaternion.Euler(0f, 40f + swing, 0f) * Vector3.forward
                                        * (s.WindSpeed * Breeze.Gust(Time.time));
             rider.SnowFrictionScale = s.SnowFriction;
+            rider.SnowHardness = s.SnowHardness;
         }
 
         /// <summary>

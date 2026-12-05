@@ -44,6 +44,7 @@ Shader "Mountain/Snow"
             TEXTURE2D(_SnowDriftMap); SAMPLER(sampler_SnowDriftMap);
             TEXTURE2D(_SnowGrainMap); SAMPLER(sampler_SnowGrainMap);
             TEXTURE2D(_PisteLight); SAMPLER(sampler_PisteLight);
+            #include "TerrainLight.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseMap_ST;
@@ -265,7 +266,8 @@ Shader "Mountain/Snow"
                 // Cool alpine sky bounce in shadows (disabled at night so floodlights stay warm).
                 half3 shadowShift = lerp(half3(1.0h, 1.0h, 1.0h), _ShadowTint.rgb * 1.14h, nightMask * 0.78h);
                 half3 cavityTint = lerp(half3(0.91h, 0.96h, 1.05h), half3(1.0h, 1.0h, 1.0h), cavityAO);
-                data.bakedGI = rawGI * shadowShift * cavityTint;
+                half2 terrain = TerrainLightAt(i.positionWS);
+                data.bakedGI = rawGI * shadowShift * cavityTint * TerrainSkyShade(terrain.y);
                 data.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(i.positionCS);
                 data.shadowMask = half4(1, 1, 1, 1);
 
@@ -294,7 +296,7 @@ Shader "Mountain/Snow"
                 Light sun = sunNow;
                 if (distanceToEye < shadowDetailDist) sun = GetMainLight(data.shadowCoord);
                 half rawNdotL = (half)dot(normal, sun.direction);
-                half sunVis = sun.shadowAttenuation * sun.distanceAttenuation * nightMask;
+                half sunVis = sun.shadowAttenuation * sun.distanceAttenuation * nightMask * terrain.x;
 
                 // Subtle subsurface wrap & forward-scatter glow in snow crystals.
                 half wrap = saturate((rawNdotL + 0.36h) / 1.36h) - saturate(rawNdotL);
@@ -322,6 +324,13 @@ Shader "Mountain/Snow"
                 }
 
                 half4 colour = UniversalFragmentPBR(data, surface);
+                // The far ridges' shade on the direct sun, which the lighting above knows nothing of.
+                {
+                    BRDFData brdf;
+                    half alpha = surface.alpha;
+                    InitializeBRDFData(surface.albedo, surface.metallic, surface.specular, surface.smoothness, alpha, brdf);
+                    colour.rgb = max(colour.rgb + LightingPhysicallyBased(brdf, sun, normal, viewDir) * (terrain.x - 1.0h), 0.0h);
+                }
 
                 // Gentle alpine aerial perspective on mid-to-far slopes before full linear fog.
                 half aerial = smoothstep(190.0h, 1350.0h, (half)distanceToEye) * 0.13h * nightMask;

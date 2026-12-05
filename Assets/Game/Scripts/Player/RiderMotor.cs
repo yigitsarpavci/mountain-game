@@ -135,6 +135,9 @@ namespace Mountain
         // Set by the weather.
         public Vector3 Wind { get; set; }
         public float SnowFrictionScale { get; set; } = 1f;
+        public float SnowHardness { get; set; } = 0.5f;
+        /// <summary>The snow under the skis as last felt: ice, softness, grip.</summary>
+        public SnowConditions.Feel Snow { get; set; } = new() { Grip = 1f, Friction = 1f };
 
         /// <summary>What is being eaten, drunk or smoked right now.</summary>
         public Emote Emote { get; private set; }

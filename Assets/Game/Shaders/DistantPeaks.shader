@@ -84,15 +84,19 @@ Shader "Mountain/DistantPeaks"
                 half nightMask = 1.0h - saturate((half)_MountainNight);
 
                 // Cheap craggy alpine strata & couloir breakup (no texture reads).
-                float2 p = i.positionWS.xz * 0.0055;
-                float n1 = Noise2(p);
-                float n2 = Noise2(p * 2.7 + float2(13.1, 7.4));
+                // Projected from all three sides, so steep faces are not streaked top to bottom.
+                float3 wp = i.positionWS * 0.0055;
+                float3 side = pow(abs(n), 4.0);
+                side /= side.x + side.y + side.z;
+                float n1 = Noise2(wp.zy) * side.x + Noise2(wp.xz) * side.y + Noise2(wp.xy) * side.z;
+                float n2 = Noise2(wp.zy * 2.7 + float2(13.1, 7.4)) * side.x + Noise2(wp.xz * 2.7 + float2(13.1, 7.4)) * side.y
+                         + Noise2(wp.xy * 2.7 + float2(13.1, 7.4)) * side.z;
                 float strata = Noise2(float2(i.positionWS.y * 0.022 + n1 * 1.4, (i.positionWS.x + i.positionWS.z) * 0.003));
                 float crag = (n1 - 0.5) * 0.34 + (n2 - 0.5) * 0.24;
                 float3 microN = normalize(n + float3(crag, (strata - 0.5) * 0.18, (n2 - 0.5) * 0.34));
 
                 // Snow clings to gentler slopes, gullies and high ridges; steep crags expose granite.
-                half elev = (half)saturate((i.positionWS.y + 420.0) / 760.0);
+                half elev = (half)saturate((i.positionWS.y + 300.0) / 1900.0);
                 half snowLine = smoothstep(0.5h, 0.72h, (half)microN.y + (half)(n1 - 0.5) * 0.26h + elev * 0.17h);
                 half3 rock = _RockColor.rgb * (0.82h + 0.36h * (half)strata);
                 half3 albedo = lerp(rock, _SnowColor.rgb, snowLine);
@@ -111,7 +115,9 @@ Shader "Mountain/DistantPeaks"
                 // Height-aware valley mist + aerial perspective before global fog.
                 half valleyMist = (half)(1.0 - smoothstep(_HazeHeight - _HazeSpan, _HazeHeight + _HazeSpan * 0.4, i.positionWS.y));
                 half baseAerial = lerp(0.46h, 0.26h, elev);
-                half haze = saturate(baseAerial + valleyMist * 0.18h) * (0.45h + 0.55h * nightMask);
+                // Air between: little for the near ranges, more for those far behind.
+                half far = (half)saturate(distance(i.positionWS, GetCameraPositionWS()) / 4200.0 + 0.2);
+                half haze = saturate(baseAerial + valleyMist * 0.18h) * (0.45h + 0.55h * nightMask) * far;
                 // The scene's fog is set for the mountain being skied and would swallow these
                 // whole. In clear air their own haze is enough; when the weather closes in
                 // (fog ending near), they go into it with everything else.

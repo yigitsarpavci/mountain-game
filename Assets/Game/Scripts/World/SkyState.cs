@@ -12,7 +12,9 @@ namespace Mountain
         public float SunIntensity, SunElevation, SunAzimuth, ShadowStrength;
         public float FogStart, FogEnd;
         public float SnowPerSecond, WindSpeed, SnowFriction;    // friction is a multiplier
+        public float SnowHardness;                              // 0 soft and wet .. 1 frozen hard
         public float Night;                                     // 0 day .. 1 night
+        public Vector4 Hour;                                    // how much of sunrise, day, sunset, night
 
         public static string Name(TimeOfDay time) => time switch
         {
@@ -55,6 +57,14 @@ namespace Mountain
             s.SnowPerSecond = snow;
             s.WindSpeed = wind;
             s.SnowFriction = friction;
+            // Frozen hard overnight and at dawn, softened by the sun through the day; under
+            // cloud it stays as it was, and falling snow lays a soft layer over everything.
+            float hardness = time switch { TimeOfDay.Sunrise => 0.78f, TimeOfDay.Day => 0.42f, TimeOfDay.Sunset => 0.22f, _ => 0.88f };
+            if (weather is Weather.Cloudy or Weather.Foggy) hardness = Mathf.Lerp(hardness, 0.6f, 0.5f);
+            if (weather is Weather.Snowing or Weather.Blizzard) hardness *= 0.35f;
+            s.SnowHardness = hardness;
+            s.Hour = time switch { TimeOfDay.Sunrise => new Vector4(1, 0, 0, 0), TimeOfDay.Day => new Vector4(0, 1, 0, 0),
+                                   TimeOfDay.Sunset => new Vector4(0, 0, 1, 0), _ => new Vector4(0, 0, 0, 1) };
             return s;
         }
 
@@ -83,7 +93,9 @@ namespace Mountain
             SnowPerSecond = Mathf.Lerp(a.SnowPerSecond, b.SnowPerSecond, t),
             WindSpeed = Mathf.Lerp(a.WindSpeed, b.WindSpeed, t),
             SnowFriction = Mathf.Lerp(a.SnowFriction, b.SnowFriction, t),
-            Night = Mathf.Lerp(a.Night, b.Night, t)
+            SnowHardness = Mathf.Lerp(a.SnowHardness, b.SnowHardness, t),
+            Night = Mathf.Lerp(a.Night, b.Night, t),
+            Hour = Vector4.Lerp(a.Hour, b.Hour, t)
         };
     }
 }

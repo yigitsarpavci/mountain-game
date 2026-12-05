@@ -155,33 +155,79 @@ namespace Mountain.EditorTools
         }
 
         /// <summary>Mountain ranges all round, so the world does not end at the edge of the map.</summary>
+        // The great ranges round the resort: from just past the edge of the map out this far.
+        const int PeakAround = 2000, PeakRings = 180;
+        const float PeakGap = 220f, PeakSpan = 3400f;
+        static float[] peakHeights;
+        static Vector2 peakMiddle;
+
+        /// <summary>How far from the middle of the map a direction leaves it, m.</summary>
+        static float ToEdge(float cx, float cz)
+        {
+            var land = MountainShape.Map;
+            float a = (land.MaxX - land.MinX) * 0.5f, b = (land.MaxZ - land.MinZ) * 0.5f;
+            return Mathf.Min(a / Mathf.Max(Mathf.Abs(cx), 1e-4f), b / Mathf.Max(Mathf.Abs(cz), 1e-4f));
+        }
+
+        /// <summary>Height of the ranges beyond the map at a point, or no value inside the map or past them.</summary>
+        public static float FarHeight(float x, float z)
+        {
+            if (peakHeights == null) return float.MinValue;
+            float dx = x - peakMiddle.x, dz = z - peakMiddle.y;
+            float d = Mathf.Sqrt(dx * dx + dz * dz);
+            if (d < 1f) return float.MinValue;
+            float t = (d - ToEdge(dx / d, dz / d) - PeakGap) / PeakSpan;
+            if (t < 0f || t > 1f) return float.MinValue;
+            float angle = Mathf.Atan2(dz, dx);
+            if (angle < 0f) angle += Mathf.PI * 2f;
+            float fa = angle / (Mathf.PI * 2f) * PeakAround, fr = t * (PeakRings - 1);
+            int a0 = (int)fa % PeakAround, a1 = (a0 + 1) % PeakAround, r0 = Mathf.Min((int)fr, PeakRings - 2);
+            float ta = fa - (int)fa, tr = fr - r0;
+            float h0 = Mathf.Lerp(peakHeights[r0 * PeakAround + a0], peakHeights[r0 * PeakAround + a1], ta);
+            float h1 = Mathf.Lerp(peakHeights[(r0 + 1) * PeakAround + a0], peakHeights[(r0 + 1) * PeakAround + a1], ta);
+            return Mathf.Lerp(h0, h1, tr);
+        }
+
+        /// <summary>
+        /// High ranges all round, starting right where the map ends: a first crest a kilometre
+        /// and more above the summits, and behind it four-thousanders, so the resort lies in a
+        /// deep valley among great mountains, as in the Alps.
+        /// </summary>
         public static void BuildDistantPeaks(string folder, Material rock)
         {
-            const int around = 1500, rings = 70;
+            const int around = PeakAround, rings = PeakRings;
+            var land = MountainShape.Map;
+            peakMiddle = new Vector2((land.MinX + land.MaxX) * 0.5f, (land.MinZ + land.MaxZ) * 0.5f);
             var vertices = new Vector3[around * rings];
+            peakHeights = new float[around * rings];
             var triangles = new List<int>();
-            for (int r = 0; r < rings; r++)
             for (int a = 0; a < around; a++)
             {
                 float angle = a * Mathf.PI * 2f / around;
-                float t = r / (rings - 1f);
                 float cx = Mathf.Cos(angle), cz = Mathf.Sin(angle);
-                // Round the whole map, however wide: nearer north and south than east and west.
-                var land = MountainShape.Map;
-                float middle = (land.MinX + land.MaxX) * 0.5f;
-                float out_ = Mathf.Lerp(0f, 1700f, t);
-                float x = middle + cx * ((land.MaxX - land.MinX) * 0.5f + 1200f + out_), z = cz * (land.MaxZ + 1700f + out_);
-                // Some stretches of the horizon carry great massifs, others low saddles.
-                float massif = Mathf.SmoothStep(0.25f, 1f, Mathf.PerlinNoise(cx * 2.3f + 40f, cz * 2.3f + 40f) * 1.35f - 0.1f);
-                float ridges = Ridged(x / 760f + 31.7f, z / 760f + 17.2f);
-                // Two crests, one behind the other, so near spurs stand against farther summits.
-                float front = Mathf.Exp(-Mathf.Pow((t - 0.3f) / 0.17f, 2f)), back = Mathf.Exp(-Mathf.Pow((t - 0.74f) / 0.2f, 2f));
-                float shape = Mathf.Max(front * 0.66f, back);
-                float foot = Mathf.Sin(Mathf.Clamp01(t * 1.04f) * Mathf.PI);
-                // The feet stay high enough to meet the far snow, so no summit seems to float.
-                float height = -940f + foot * 520f + shape * (150f + massif * 380f + ridges * 620f)
-                               + (Ridged(x / 190f + 3.3f, z / 190f + 71f) - 0.4f) * 85f * foot;
-                vertices[r * around + a] = new Vector3(x, height, z);
+                float edge = ToEdge(cx, cz);
+                // The feet start at the height the land has where the map ends, so nothing floats.
+                float foot = MountainShape.Height(peakMiddle.x + cx * (edge - 2f), peakMiddle.y + cz * (edge - 2f)) - 25f;
+                // Some stretches carry great massifs, others lower saddles.
+                float massif = Mathf.SmoothStep(0.2f, 1f, Mathf.PerlinNoise(cx * 2.3f + 40f, cz * 2.3f + 40f) * 1.35f - 0.1f);
+                for (int r = 0; r < rings; r++)
+                {
+                    float t = r / (rings - 1f);
+                    float reach = edge + PeakGap + t * PeakSpan;
+                    float x = peakMiddle.x + cx * reach, z = peakMiddle.y + cz * reach;
+                    float ridges = Ridged(x / 820f + 31.7f, z / 820f + 17.2f);
+                    // Two crests, one behind the other, so near spurs stand against farther summits.
+                    float front = Mathf.Exp(-Mathf.Pow((t - 0.3f) / 0.15f, 2f)), back = Mathf.Exp(-Mathf.Pow((t - 0.66f) / 0.19f, 2f));
+                    float shape = Mathf.Max(front * 0.55f, back);
+                    float rise = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0f, 0.22f, t));
+                    float fall = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(1f, 0.88f, t));
+                    float range = -150f + shape * (520f + massif * 650f + ridges * 950f)
+                                  + (Ridged(x / 230f + 3.3f, z / 230f + 71f) - 0.4f) * 220f * rise;
+                    float height = Mathf.Lerp(foot, range, rise);
+                    height = Mathf.Lerp(-900f, height, fall);
+                    vertices[r * around + a] = new Vector3(x, height, z);
+                    peakHeights[r * around + a] = height;
+                }
             }
             for (int r = 0; r < rings - 1; r++)
             for (int a = 0; a < around; a++)
@@ -280,6 +326,11 @@ namespace Mountain.EditorTools
             desktop.cascade3Split = new Vector2(0.12f, 0.36f);
             // Nothing here looks through itself, so no copy of the picture is needed.
             desktop.supportsCameraOpaqueTexture = false;
+            // The GPU Resident Drawer was measured here on 5 December: with the scenery already
+            // merged at build time it drew more batches and was slower (7.4 against 5.5 ms), so off.
+            var saved = new SerializedObject(desktop);
+            saved.FindProperty("m_GPUResidentDrawerMode").intValue = 0;
+            saved.ApplyModifiedPropertiesWithoutUndo();
         }
 
         /// <summary>

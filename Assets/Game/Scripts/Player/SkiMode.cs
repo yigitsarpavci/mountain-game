@@ -72,9 +72,19 @@ namespace Mountain
             bool wantsTuck = motor.Stroker.Tucking || wingRun;
             motor.Tuck = Mathf.MoveTowards(motor.Tuck, wantsTuck ? 1f : 0f, s.tuckRate * dt);
 
+            // What the snow is like here: corduroy, ice, untracked or heavy afternoon slush.
+            var pos = motor.transform.position;
+            float powder = MountainShape.Powder(pos.x, pos.z);
+            float groomed = MountainShape.Grooming(pos.x, pos.z).y;
+            float slope = Mathf.Acos(Mathf.Clamp01(normal.y)) * Mathf.Rad2Deg;
+            var snow = SnowConditions.At(groomed, powder, slope, motor.SnowHardness);
+            motor.Snow = snow;
+
             motor.Edge = SkiPhysics.UpdateEdge(motor.Edge, input.Steer, s.edgeEngageRate, s.edgeReleaseRate, dt);
             motor.YawRate = motor.Edge * SkiPhysics.GroundTurnRate(s, speed, motor.Braking)
-                            * (1f - s.tuckTurnPenalty * motor.Tuck);
+                            * (1f - s.tuckTurnPenalty * motor.Tuck)
+                            // On ice the edges hold a wider arc at speed; in soft snow they wash out.
+                            * Mathf.Lerp(1f, snow.Grip, Mathf.InverseLerp(4f, 15f, speed));
             motor.Heading += motor.YawRate * dt;
 
             var forward = motor.ForwardOn(normal);
@@ -83,16 +93,16 @@ namespace Mountain
             motor.SlipSpeed = Mathf.Abs(local.x);
 
             // Flat skis can drift a little sideways; set on edge, they bite.
-            float bite = motor.Braking ? s.brakeGrip : s.edgeGrip * SkiPhysics.EdgeBite(motor.Edge);
+            float bite = (motor.Braking ? s.brakeGrip : s.edgeGrip * SkiPhysics.EdgeBite(motor.Edge)) * snow.Grip;
             local = SkiPhysics.ApplyEdgeGrip(local, bite,
                                              motor.Braking ? 0f : SkiPhysics.SlipRetention(s, local.x), dt);
 
             float normalAccel = Mathf.Abs(Vector3.Dot(Physics.gravity, normal));
-            var pos = motor.transform.position;
-            float powder = MountainShape.Powder(pos.x, pos.z);
-            local.y = SkiPhysics.ApplyResistance(local.y, s.snowFriction * motor.SnowFrictionScale * (1f + 0.45f * powder), normalAccel,
+            local.y = SkiPhysics.ApplyResistance(local.y, s.snowFriction * motor.SnowFrictionScale * snow.Friction * (1f + 0.45f * powder), normalAccel,
                                                  Mathf.Lerp(s.dragUpright, s.dragTuck, motor.Tuck),
                                                  SkiPhysics.BrakeDeceleration(s, motor.BrakeAmount, speed), dt);
+
+            local.y = SnowConditions.Plough(local.y, snow.Plough, dt);
 
             // The shove comes while the stroke is seen to drive, not all the time it lasts.
             if (!motor.Stroker.Herringbone) local.y += s.pushAccel * power * motor.Stroker.Thrust * dt;

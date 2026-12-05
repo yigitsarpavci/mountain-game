@@ -45,6 +45,7 @@ Shader "Mountain/SnowTrack"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
             TEXTURE2D(_PisteLight); SAMPLER(sampler_PisteLight);
+            #include "TerrainLight.hlsl"
             TEXTURE2D(_SnowGrainMap); SAMPLER(sampler_SnowGrainMap);   // the loose snow, from SnowTextures
 
             CBUFFER_START(UnityPerMaterial)
@@ -171,7 +172,8 @@ Shader "Mountain/SnowTrack"
                 half3 rawGI = SampleSH(grooveN);
                 half3 cavityShift = lerp(half3(1.0h, 1.0h, 1.0h), _ShadowTint.rgb * 1.10h,
                                          nightMask * (0.45h + 0.55h * cavity));
-                data.bakedGI = rawGI * cavityShift * ao;
+                half2 terrain = TerrainLightAt(i.positionWS);
+                data.bakedGI = rawGI * cavityShift * ao * TerrainSkyShade(terrain.y);
                 data.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(i.positionCS);
                 data.shadowMask = half4(1, 1, 1, 1);
 
@@ -187,6 +189,13 @@ Shader "Mountain/SnowTrack"
                 surface.emission = albedo * _LampColor.rgb * (lamps * (half)_MountainNight * 0.95h);
 
                 half4 colour = UniversalFragmentPBR(data, surface);
+                {
+                    BRDFData brdf;
+                    half a = surface.alpha;
+                    InitializeBRDFData(surface.albedo, surface.metallic, surface.specular, surface.smoothness, a, brdf);
+                    Light sun = GetMainLight(data.shadowCoord);
+                    colour.rgb = max(colour.rgb + LightingPhysicallyBased(brdf, sun, grooveN, data.viewDirectionWS) * (terrain.x - 1.0h), 0.0h);
+                }
                 colour.rgb = MixFog(colour.rgb, data.fogCoord);
                 return half4(colour.rgb, alpha);
             }

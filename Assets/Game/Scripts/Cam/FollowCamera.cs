@@ -163,9 +163,14 @@ namespace Mountain
                 // A set view: your own eyes at a table, or the counter from beside it.
                 float k = 1f - Mathf.Exp(-5f * Time.deltaTime);
                 var at = Vector3.Lerp(transform.position, fixedEye.position, k);
-                transform.SetPositionAndRotation(at, Quaternion.Slerp(transform.rotation,
-                    Quaternion.LookRotation(fixedFocus.position - at), k));
-                cam.fieldOfView = Mathf.Lerp(cam.fieldOfView, 52f, k);
+                // With the game's panel over the lower half of the screen, look a little lower
+                // and wider, so the table sits in the half still in view.
+                bool panel = CasinoStation.Active && InteractionSystem.MenuOpen;
+                float tableFov = panel ? 60f : 52f;
+                var look = Quaternion.LookRotation(fixedFocus.position - at);
+                if (panel) look *= Quaternion.Euler(Mathf.Atan(0.5f * Mathf.Tan(tableFov * 0.5f * Mathf.Deg2Rad)) * Mathf.Rad2Deg, 0f, 0f);
+                transform.SetPositionAndRotation(at, Quaternion.Slerp(transform.rotation, look, k));
+                cam.fieldOfView = Mathf.Lerp(cam.fieldOfView, tableFov, k);
                 speedFeel = roll = 0f;
                 smoothOffset = at - focus;
                 return;

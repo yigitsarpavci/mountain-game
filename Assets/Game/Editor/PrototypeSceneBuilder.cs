@@ -68,6 +68,7 @@ namespace Mountain.EditorTools
             VisualBuilder.BuildDistantPeaks(Folder, peaks);
             VisualBuilder.SetUpQuality();
             WorldBuilder.BuildTerrain(Folder, snow, SnowTileMetres);
+            TerrainLightBaker.Build(Folder);
             Occupancy.Clear();
             foreach (var (foot, _) in posts) Occupancy.Claim(foot, 1.3f);
             WorldBuilder.BuildPisteMarkers(Folder, new[]
