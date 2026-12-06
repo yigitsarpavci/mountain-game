@@ -238,8 +238,8 @@ namespace Mountain.EditorTools
             plate.SetPositionAndRotation(foot + Vector3.up * 1.75f, turn);
             float yaw = turn.eulerAngles.y;
             float size = Mathf.Min(0.32f, width / Mathf.Max(3f, words.Length * 0.62f));
-            SignBuilder.Text(parent, words, plate.position - turn * Vector3.forward * 0.035f, yaw, size, ink);
-            SignBuilder.Text(parent, words, plate.position + turn * Vector3.forward * 0.035f, yaw + 180f, size, ink);
+            SignBuilder.Text(parent, words, plate.position - turn * Vector3.forward * 0.035f, yaw, size, width - 0.2f, ink);
+            SignBuilder.Text(parent, words, plate.position + turn * Vector3.forward * 0.035f, yaw + 180f, size, width - 0.2f, ink);
         }
 
 

@@ -5,6 +5,7 @@ namespace Mountain
     public class SkiMode : ILocomotionMode
     {
         readonly SkiSettings s;
+        float backTime;
 
         public MoveKind Kind { get; }
         public string DisplayName { get; }
@@ -86,6 +87,21 @@ namespace Mountain
                             // On ice the edges hold a wider arc at speed; in soft snow they wash out.
                             * Mathf.Lerp(1f, snow.Grip, Mathf.InverseLerp(4f, 15f, speed));
             motor.Heading += motor.YawRate * dt;
+
+            // On a board whichever way we slide is the front: sliding backwards for a moment
+            // turns the whole rider round to face the way of travel instead of riding switch.
+            if (Kind == MoveKind.Snowboard && speed > 3f
+                && Vector3.Dot(alongGround / speed, Quaternion.Euler(0f, motor.Heading, 0f) * Vector3.forward) < -0.6f)
+            {
+                backTime += dt;
+                if (backTime > 0.3f)
+                {
+                    motor.Heading += 180f;
+                    motor.Edge = -motor.Edge;
+                    backTime = 0f;
+                }
+            }
+            else backTime = 0f;
 
             var forward = motor.ForwardOn(normal);
             var right = Vector3.Cross(normal, forward);

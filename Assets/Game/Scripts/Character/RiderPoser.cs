@@ -1844,6 +1844,8 @@ namespace Mountain
             hipY = Mathf.Lerp(hipY, 0.68f, i.Tuck);
             hipY = Mathf.Lerp(hipY, 0.8f, Mathf.Max(i.Brake, i.Air));
             hipY = Mathf.Lerp(hipY, 0.7f, i.Grab);
+            // The faster it runs, the lower the rider sits, knees working.
+            hipY -= 0.07f * i.Speed * (1f - Mathf.Max(i.Air, i.Tuck));
 
             // Toe edge: hips press forward over the toes. Heel edge: sit back and fold forward.
             float hipZ = inclination * 0.38f - (carve < 0f ? 0.06f * -carve : 0f);
@@ -1879,7 +1881,7 @@ namespace Mountain
             float amount = Mathf.Abs(carve);
             // Pushing, the whole upper body faces down the board, the way it is going.
             float facing = Mathf.Lerp(-17f - 9f * amount, -48f, i.Push);
-            float opened = back * facing * (1f - i.Grab) * (1f - i.Brake * 0.6f);
+            float opened = back * (facing - carve * 16f) * (1f - i.Grab) * (1f - i.Brake * 0.6f);      // the chest leads into the turn
             var open = Quaternion.Euler(0f, opened, 0f);      // toward whichever end leads
             // The jacket and skinned chest turn with the shoulders (a turn about the vertical,
             // as Twist is); left at zero they stayed square across the board under opened arms.
@@ -1895,13 +1897,13 @@ namespace Mountain
             var rear = p.Hip + new Vector3(0.33f * back, 0.02f, 0.13f);
             if (carve > 0f)
             {
-                front += new Vector3(-0.04f * back, -0.12f, 0.12f) * amount;
-                rear += new Vector3(0f, -0.08f, 0.1f) * amount;
+                front += new Vector3(-0.06f * back, -0.18f, 0.2f) * amount;
+                rear += new Vector3(0f, -0.12f, 0.16f) * amount;
             }
             else
             {
-                front += new Vector3(-0.02f * back, 0.06f, 0.2f) * amount;
-                rear += new Vector3(0.08f * back, -0.2f, -0.12f) * amount;
+                front += new Vector3(-0.02f * back, 0.12f, 0.34f) * amount;
+                rear += new Vector3(0.14f * back, -0.26f, -0.22f) * amount;
             }
             var handL = back > 0f ? front : rear;
             var handR = back > 0f ? rear : front;
@@ -1936,7 +1938,7 @@ namespace Mountain
             p.PoleTipR = p.HandR;
             // The head looks over the front shoulder, down the hill: over the right one riding
             // switch, toward the end that now leads (it used to look back up the board).
-            p.Gaze = Turned(new Vector3(-0.85f * back, 0f, 0.5f).normalized);
+            p.Gaze = Turned(Quaternion.Euler(0f, carve * 28f * back, 0f) * new Vector3(-0.85f * back, 0f, 0.5f).normalized);
             p.StanceYaw = 90f + boardYaw;
 
             p.SkiYawL = boardYaw;

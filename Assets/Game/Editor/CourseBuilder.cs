@@ -91,8 +91,8 @@ namespace Mountain.EditorTools
             float size = Mathf.Min(0.9f, across.magnitude / Mathf.Max(4f, words.Length * 0.7f));
             var front = sheet.position - face * Vector3.forward * 0.06f;
             var back = sheet.position + face * Vector3.forward * 0.06f;
-            SignBuilder.Text(parent, words, front, yaw, size, Color.white);
-            SignBuilder.Text(parent, words, back, yaw + 180f, size, Color.white);
+            SignBuilder.Text(parent, words, front, yaw, size, across.magnitude - 0.4f, Color.white);
+            SignBuilder.Text(parent, words, back, yaw + 180f, size, across.magnitude - 0.4f, Color.white);
         }
     }
 }

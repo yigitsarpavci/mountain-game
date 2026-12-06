@@ -34,7 +34,8 @@ namespace Mountain
         string placePrompt = "";
         float savedAt;
         bool inCasino;
-        int lastScore;
+        int lastScore, pendingCoins;
+        float lastPayNotice;
 
         /// <summary>The cashier's window being used, if any.</summary>
         public CashierStation Counter { get; private set; }
@@ -44,7 +45,7 @@ namespace Mountain
             places = FindObjectsByType<Interactable>(FindObjectsInactive.Exclude);
             casino = FindAnyObjectByType<CasinoFloor>();
             games = GetComponent<CasinoMenu>();
-            lastScore = rider ? rider.Score : 0;
+            RiderMotor.PaidScore = rider ? rider.Score : 0;
             Wallet.CashOut();           // chips never leave the casino
         }
 
@@ -328,8 +329,17 @@ namespace Mountain
         void EarnFromTricks()
         {
             if (!rider) return;
-            int coins = ConvertTrickCoins(rider.Score, ref lastScore);
-            if (coins > 0) Wallet.Earn(coins);
+            int coins = ConvertTrickCoins(rider.Score, ref RiderMotor.PaidScore);
+            if (coins <= 0) return;
+            Wallet.Earn(coins);
+            pendingCoins += coins;
+            // Said once it adds up, so the payout is seen without flashing on every trick.
+            if (pendingCoins >= 5 && Time.unscaledTime - lastPayNotice > 2f)
+            {
+                Say($"+{pendingCoins} kar parası (puanlarınızın onda biri)");
+                pendingCoins = 0;
+                lastPayNotice = Time.unscaledTime;
+            }
         }
     }
 }

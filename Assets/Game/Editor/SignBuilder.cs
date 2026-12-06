@@ -287,8 +287,9 @@ namespace Mountain.EditorTools
             PrototypeSceneBuilder.Part(PrimitiveType.Cube, arm, colour, centre + new Vector3(far * (length * 0.5f + 0.01f), 0f, 0f),
                                        new Vector3(0.37f, 0.37f, 0.08f)).localRotation = Quaternion.Euler(0f, 0f, 45f);
             PrototypeSceneBuilder.Part(PrimitiveType.Cube, arm, colour, centre + new Vector3(0f, -0.235f, 0f), new Vector3(length, 0.06f, 0.092f));
-            Text(arm, pointsRight ? $"{label}  →" : $"←  {label}", centre + new Vector3(0f, 0f, -0.055f), 0f, 0.36f);
-            Text(arm, pointsRight ? $"←  {label}" : $"{label}  →", centre + new Vector3(0f, 0f, 0.055f), 180f, 0.36f);
+            float room = length - 0.75f;       // the pointed tip and the board's end take some
+            Text(arm, pointsRight ? $"{label}  →" : $"←  {label}", centre + new Vector3(0f, 0f, -0.055f), 0f, 0.36f, room);
+            Text(arm, pointsRight ? $"←  {label}" : $"{label}  →", centre + new Vector3(0f, 0f, 0.055f), 180f, 0.36f, room);
             y -= 0.62f;
         }
 
@@ -301,6 +302,30 @@ namespace Mountain.EditorTools
         }
 
         /// <summary>Cream lettering, readable when looking along the given local direction.</summary>
+        /// <summary>How wide the widest line of a text comes out at this letter size, m.</summary>
+        public static float WidthOf(string text, float size)
+        {
+            var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            float widest = 0f;
+            foreach (var line in text.Split('\n'))
+            {
+                font.RequestCharactersInTexture(line, 96, FontStyle.Bold);
+                float px = 0f;
+                foreach (char c in line)
+                    if (font.GetCharacterInfo(c, out var info, 96, FontStyle.Bold)) px += info.advance;
+                widest = Mathf.Max(widest, px);
+            }
+            return widest * size / 92.16f;
+        }
+
+        /// <summary>Cream lettering that is made smaller, if need be, to fit the board it is on.</summary>
+        public static void Text(Transform parent, string text, Vector3 position, float yaw, float size, float maxWidth, Color? colour = null)
+        {
+            float width = WidthOf(text, size);
+            if (maxWidth > 0f && width > maxWidth) size *= maxWidth / width;
+            Text(parent, text, position, yaw, size, colour);
+        }
+
         public static void Text(Transform parent, string text, Vector3 position, float yaw, float size, Color? colour = null)
         {
             var go = new GameObject("Text");
@@ -341,8 +366,8 @@ namespace Mountain.EditorTools
                                            new Vector3(0.12f, height + 0.12f, 0.15f));
             PrototypeSceneBuilder.Part(PrimitiveType.Capsule, root, cap, centre + new Vector3(0f, height * 0.5f + 0.09f, 0f),
                                        new Vector3(0.17f, width * 0.5f, 0.17f)).localRotation = Quaternion.Euler(0f, 0f, 90f);
-            Text(root, text, centre + new Vector3(0f, height * 0.08f, -0.065f), 0f, letter * 0.82f);
-            Text(root, text, centre + new Vector3(0f, height * 0.08f, 0.065f), 180f, letter * 0.82f);
+            Text(root, text, centre + new Vector3(0f, height * 0.08f, -0.065f), 0f, letter * 0.82f, width - 0.5f);
+            Text(root, text, centre + new Vector3(0f, height * 0.08f, 0.065f), 180f, letter * 0.82f, width - 0.5f);
         }
 
         static void Standing(Transform parent, Vector2 at, Vector3 forward, string text, Material colour,

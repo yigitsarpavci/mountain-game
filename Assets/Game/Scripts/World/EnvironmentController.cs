@@ -210,6 +210,15 @@ namespace Mountain
 
         void LateUpdate()
         {
+            // The lamp looks the way the rider is going, not the way the body faces: on a board the
+            // body stands sideways and riding switch it faces backwards, and the light went with it.
+            if (headlamp && rider)
+            {
+                var v = rider.Body ? rider.Body.linearVelocity : Vector3.zero;
+                var flat = new Vector3(v.x, 0f, v.z);
+                float yaw = flat.sqrMagnitude > 2f ? Mathf.Atan2(flat.x, flat.z) * Mathf.Rad2Deg : rider.Heading;
+                headlamp.transform.rotation = Quaternion.Euler(17f, yaw, 0f);
+            }
             // Under a roof nothing falls and nothing glitters.
             bool indoors = view && IndoorArea.At(view.transform.position, 0.3f);
             if (indoors && !wasIndoors)

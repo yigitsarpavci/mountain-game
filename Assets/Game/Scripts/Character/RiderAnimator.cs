@@ -799,7 +799,7 @@ namespace Mountain
                     if (skin && skin.gameObject.activeInHierarchy)
                     {
                         if (motor) skin.EnsureHeadlamp();
-                        skin.Follow(p, footL, footR, stance, chestStance, head, bootL, bootR, shoulderL, shoulderR, ownEyes);
+                        skin.Follow(p, footL, footR, stance, chestStance, head, bootL, bootR, shoulderL, shoulderR, ownEyes && !(motor && motor.Sitting && CasinoStation.Active));
                     }
 
             ShowProp(p);

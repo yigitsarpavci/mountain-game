@@ -171,7 +171,7 @@ namespace Mountain
         static int sessionScore;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        static void ClearSessionScore() => sessionScore = 0;
+        static void ClearSessionScore() => sessionScore = PaidScore = 0;
 
         public TrickTracker Tricks { get; } = new TrickTracker();
         public TrickResult LastTrick { get; private set; }
@@ -630,12 +630,20 @@ namespace Mountain
         }
 
         /// <summary>The points you had when you left.</summary>
-        public void RestoreScore(int points) => Score = Mathf.Max(0, points);
+        public void RestoreScore(int points)
+        {
+            Score = Mathf.Max(0, points);
+            PaidScore = Score;          // those points were paid for when they were won
+        }
+
+        /// <summary>How much of the score has already been paid out as snow coins.</summary>
+        public static int PaidScore;
 
         /// <summary>Resets the accumulated score (e.g. when starting a new game).</summary>
         public void ResetScore()
         {
             Score = 0;
+            PaidScore = 0;
             LastTrick = default;
             LastTrickAt = -100f;
         }

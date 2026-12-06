@@ -913,8 +913,8 @@ namespace Mountain.EditorTools
             Box(hut, beam, new Vector3(0f, signY + 0.46f, signZ), new Vector3(signW + 0.14f, 0.1f, 0.15f));
             Box(hut, beam, new Vector3(0f, signY - 0.46f, signZ), new Vector3(signW + 0.14f, 0.1f, 0.15f));
             Box(hut, snow, new Vector3(0f, signY + 0.54f, signZ), new Vector3(signW, 0.08f, 0.16f));
-            SignBuilder.Text(hut, title, new Vector3(0f, signY + 0.16f, signZ + 0.08f), 180f, Mathf.Min(0.42f, signW / (title.Length * 0.62f)));
-            SignBuilder.Text(hut, subtitle, new Vector3(0f, signY - 0.22f, signZ + 0.08f), 180f, Mathf.Min(0.22f, signW / (subtitle.Length * 0.56f)));
+            SignBuilder.Text(hut, title, new Vector3(0f, signY + 0.16f, signZ + 0.08f), 180f, Mathf.Min(0.42f, signW / (title.Length * 0.62f)), signW - 0.3f);
+            SignBuilder.Text(hut, subtitle, new Vector3(0f, signY - 0.22f, signZ + 0.08f), 180f, Mathf.Min(0.22f, signW / (subtitle.Length * 0.56f)), signW - 0.3f);
 
             // Single clean collider + camera blocker for the whole hut.
             // Down to the foot of the stone base, so nobody slips under a hut standing proud of its slope.
@@ -1091,14 +1091,14 @@ namespace Mountain.EditorTools
 
             // Header bar and bottom piste grade legend bars.
             Box(board, dark, new Vector3(0f, panelY + 0.82f, 0.085f), new Vector3(2.74f, 0.26f, 0.04f));
-            SignBuilder.Text(board, title, new Vector3(0f, panelY + 0.82f, 0.115f), 180f, 0.19f);
+            SignBuilder.Text(board, title, new Vector3(0f, panelY + 0.82f, 0.115f), 180f, 0.19f, 2.5f);
 
             Box(board, dark, new Vector3(0f, panelY - 0.79f, 0.085f), new Vector3(2.74f, 0.26f, 0.04f));
             float[] lx = { -1.16f, -0.52f, 0.22f, 0.86f };
             Material[] lc = { accentColours[0], accentColours[1], accentColours[5], accentColours[4] };
             for (int i = 0; i < 4; i++)
                 Box(board, lc[i], new Vector3(lx[i], panelY - 0.66f, 0.105f), new Vector3(0.46f, 0.045f, 0.025f));
-            SignBuilder.Text(board, subtitle, new Vector3(0f, panelY - 0.81f, 0.115f), 180f, 0.15f);
+            SignBuilder.Text(board, subtitle, new Vector3(0f, panelY - 0.81f, 0.115f), 180f, 0.15f, 2.5f);
 
             SolidBox(board, "Map Board Bounds", new Vector3(0f, postH * 0.5f, 0f), new Vector3(w + 0.45f, postH, 0.55f));
         }
@@ -1113,8 +1113,8 @@ namespace Mountain.EditorTools
             // Thick dark alpine notice slate inset inside the timber frame.
             Box(board, dark, new Vector3(0f, panelY, 0.08f), new Vector3(w - 0.26f, h - 0.24f, 0.04f));
             Box(board, accentColours[3], new Vector3(0f, panelY + h * 0.34f, 0.095f), new Vector3(w - 0.34f, 0.32f, 0.03f));
-            SignBuilder.Text(board, title, new Vector3(0f, panelY + h * 0.34f, 0.125f), 180f, 0.18f);
-            SignBuilder.Text(board, body, new Vector3(0f, panelY - 0.14f, 0.115f), 180f, 0.165f);
+            SignBuilder.Text(board, title, new Vector3(0f, panelY + h * 0.34f, 0.125f), 180f, 0.18f, w - 0.5f);
+            SignBuilder.Text(board, body, new Vector3(0f, panelY - 0.14f, 0.115f), 180f, 0.165f, w - 0.5f);
 
             // Physical open-status green beacon and red rescue badge on the frame.
             Box(board, accentColours[3], new Vector3(-w * 0.38f, panelY - 0.56f, 0.11f), new Vector3(0.12f, 0.12f, 0.03f));

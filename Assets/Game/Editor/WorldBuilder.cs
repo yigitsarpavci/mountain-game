@@ -441,7 +441,9 @@ namespace Mountain.EditorTools
 
         public static void BuildRocks(string folder, Material stone)
         {
-            var rock = SaveMesh(folder, "Rock", MakeRockMesh());
+            var fallback = SaveMesh(folder, "Rock", MakeRockMesh());
+            var scanned = RockModels.Load(folder);
+            var rocks = scanned.Length > 0 ? scanned : new[] { fallback };
             var parent = new GameObject("Rocks").transform;
             var random = new System.Random(23);
             float Range(float a, float b) => a + (float)random.NextDouble() * (b - a);
@@ -475,6 +477,7 @@ namespace Mountain.EditorTools
                     go.transform.rotation = Quaternion.FromToRotation(Vector3.up, slope)
                                             * Quaternion.Euler(Range(-10f, 10f), Range(0f, 360f), Range(-10f, 10f));
                     go.transform.localScale = new Vector3(s * Range(0.8f, 1.4f), s * Range(0.55f, 1f), s);
+                    var rock = rocks[random.Next(rocks.Length)];
                     go.AddComponent<MeshFilter>().sharedMesh = rock;
                     go.AddComponent<MeshRenderer>().sharedMaterial = stone;
                     var collider = go.AddComponent<MeshCollider>();
