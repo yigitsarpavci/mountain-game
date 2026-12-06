@@ -190,14 +190,15 @@ Shader "Mountain/Snow"
                 half grainWeight = _Grain * grainFade * (0.66h + 0.34h * offPiste);
                 half microGrain = (fineS.a - 0.5h) * _Grain * grainFade;
                 half hollow = saturate((0.46h - fineS.r) * 2.4h) * grainWeight;
-                half clodH = (clodS.r - 0.42h) * saturate((half)(1.0 - distanceToEye / 120.0)) * _Grain * offPiste;
+                // Untouched powder lies in soft pillows, not wind-packed clods: off the runs the lumps are low and round.
+                half clodH = (clodS.r - 0.42h) * saturate((half)(1.0 - distanceToEye / 120.0)) * _Grain * offPiste * 0.4h;
 
                 half macroFade = saturate((half)(1.0 - distanceToEye / 760.0)) * (0.36h + 0.64h * offPiste);
                 half midFade = saturate((half)(1.0 - distanceToEye / 145.0)) * (0.26h + 0.74h * offPiste);
                 half2 totalGrad = gradMacroWS * (0.40h * macroFade)
                                 + gradMidWS * (0.62h * midFade)
                                 + gradFineWS * (0.80h * grainWeight)
-                                + gradClodWS * (0.42h * saturate((half)(1.0 - distanceToEye / 95.0)) * _Grain * (0.15h + 0.85h * offPiste));
+                                + gradClodWS * (0.42h * saturate((half)(1.0 - distanceToEye / 95.0)) * _Grain * (0.15h + 0.3h * offPiste));
                 float3 detailSlope = float3(-totalGrad.x, 0.0, -totalGrad.y) * (float)(_Relief * 0.62h);
                 float3 normal = normalize(baseN + detailSlope - baseN * dot(baseN, detailSlope));
 
@@ -303,7 +304,7 @@ Shader "Mountain/Snow"
                 half fresnel = pow(max(1.0h - (half)saturate(dot(normal, viewDir)), 1e-4h), 4.0h);
                 half backScatter = pow(max((half)saturate(dot(viewDir, -sun.direction + normal * 0.45)), 1e-4h), 3.0h);
                 surface.emission += albedo * sun.color
-                                    * ((wrap * 0.13h + backScatter * (0.05h + 0.08h * offPiste) * (0.45h + 0.55h * fresnel)) * sunVis);
+                                    * ((wrap * (0.13h + 0.07h * offPiste) + backScatter * (0.05h + 0.14h * offPiste) * (0.45h + 0.55h * fresnel)) * sunVis);
                 surface.emission += rawGI * shadowShift * (fresnel * (0.05h + 0.05h * offPiste) * nightMask);
 
                 // Anti-aliased view-dependent crystal sparkle close to the camera.

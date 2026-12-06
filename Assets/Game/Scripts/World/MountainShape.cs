@@ -334,8 +334,26 @@ namespace Mountain
             return 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(map.VillageRadius, map.VillageRadius + 35f, d));
         }
 
-        /// <summary>0..1: deep untouched backcountry powder on the heli-ski mountain.</summary>
-        public static float Powder(float x, float z) => Map.Heli != null ? Map.Heli.Wild(x, z) : 0f;
+        /// <summary>
+        /// 0..1: how deep and untouched the snow is. Off the groomed runs it lies as powder
+        /// (knee deep, slower, spraying), outside the village; the heli mountain is all of it.
+        /// </summary>
+        public static float Powder(float x, float z)
+        {
+            float wild = Map.Heli != null ? Map.Heli.Wild(x, z) : 0f;
+            float offPiste = (1f - Mathf.Clamp01(Grooming(x, z).y)) * (1f - VillageWeight(x, z)) * OffPistePowder;
+            // Round the lift stations the snow is trodden flat by everyone waiting.
+            if (offPiste > 0f)
+                foreach (var lift in Map.Lifts)
+                {
+                    float near = Mathf.Min((lift.Bottom - new Vector2(x, z)).sqrMagnitude, (lift.Top - new Vector2(x, z)).sqrMagnitude);
+                    offPiste *= Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(20f * 20f, 45f * 45f, near));
+                }
+            return Mathf.Max(wild, offPiste);
+        }
+
+        /// <summary>How deep the powder lies beside the runs, against the heli mountain's 1.</summary>
+        public const float OffPistePowder = 0.75f;
 
         public static float Height(float x, float z)
         {
