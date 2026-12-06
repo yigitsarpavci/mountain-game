@@ -126,7 +126,8 @@ namespace Mountain.EditorTools
                 wood = MakeMaterial("StationWood", new Color(0.42f, 0.26f, 0.13f), 0.1f),
                 dark = dark,
                 glass = MakeGlass("CabinGlass", new Color(0.62f, 0.8f, 0.95f, 0.18f)),
-                seat = MakeMaterial("SnowCap", new Color(0.86f, 0.9f, 0.96f), 0.1f)
+                seat = MakeMaterial("SnowCap", new Color(0.86f, 0.9f, 0.96f), 0.1f),
+                pad = MakeMaterial("TowerPad", new Color(0.82f, 0.1f, 0.08f), 0.2f)
             });
 
             var seats = VillageBuilder.Build(Folder, MakeMaterial, out var casinoFloor);
@@ -150,6 +151,7 @@ namespace Mountain.EditorTools
             BuildOnlineFigure(casinoFloor.crowd.template, wing, suit.cloth, jacket, dark);
             BuildHeli(rider, flake, casinoFloor.crowd);
             SummitBuilder.Build(Folder, MakeMaterial, MakeGlass, MakePlanks(), casinoFloor.crowd);
+            PisteKitBuilder.Build(MakeMaterial, flake);
 
             // Mounted last, so woods and boulders keep clear of everything built above.
             WorldBuilder.BuildForest(Folder, bark, pine, MakeMaterial("SnowCap", new Color(0.86f, 0.9f, 0.96f), 0.1f));

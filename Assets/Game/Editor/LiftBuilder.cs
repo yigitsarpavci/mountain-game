@@ -8,7 +8,7 @@ namespace Mountain.EditorTools
     {
         public struct Look
         {
-            public Material steel, paint, wood, dark, glass, seat;
+            public Material steel, paint, wood, dark, glass, seat, pad;
         }
 
         public static void Build(RiderMotor rider, FollowCamera view, Look look)
@@ -107,6 +107,8 @@ namespace Mountain.EditorTools
                     var mast = Rod(parent, look.steel, OnSnow(top) + Vector3.down * 0.35f, top + Vector3.up * 0.3f, 0.5f);
                     mast.gameObject.AddComponent<BoxCollider>();
                     mast.gameObject.AddComponent<Obstacle>();
+                    // The thick foam pad round a tower's foot, as on every run a tower stands beside.
+                    if (look.pad) Rod(parent, look.pad, OnSnow(top) + Vector3.down * 0.1f, OnSnow(top) + Vector3.up * 2.2f, 0.95f);
                     Rod(parent, look.steel, top - side * 3f + Vector3.up * 0.2f, top + side * 3f + Vector3.up * 0.2f, 0.26f);
                 }
                 else
