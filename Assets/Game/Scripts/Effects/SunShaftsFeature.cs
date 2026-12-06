@@ -118,7 +118,7 @@ namespace Mountain
                 var b = graph.CreateTexture(desc);
 
                 Draw(graph, "Sun Shafts: sky", resources.cameraColor, resources.cameraDepthTexture, a, 0, 0f);
-                // Each smear reaches further than the last: together they cover the screen.
+                // Three smears of falling reach: together they cover the screen.
                 Draw(graph, "Sun Shafts: smear 1", a, TextureHandle.nullHandle, b, 1, 1f);
                 Draw(graph, "Sun Shafts: smear 2", b, TextureHandle.nullHandle, a, 1, 0.33f);
                 Draw(graph, "Sun Shafts: smear 3", a, TextureHandle.nullHandle, b, 1, 0.11f);
@@ -137,10 +137,13 @@ namespace Mountain
                 if (depth.IsValid()) builder.UseTexture(depth);
                 builder.SetRenderAttachment(target, 0);
                 builder.AllowPassCulling(false);
+                builder.AllowGlobalStateModification(true);
                 builder.SetRenderFunc(static (PassData d, RasterGraphContext context) =>
                 {
                     if (d.depth.IsValid()) d.material.SetTexture(DepthId, d.depth);
-                    d.material.SetFloat(StepId, d.step);
+                    // Recorded into the command list, so each smear keeps its own reach: all the
+                    // passes share one material, whose own values are only read when they run.
+                    context.cmd.SetGlobalFloat(StepId, d.step);
                     Blitter.BlitTexture(context.cmd, d.source, new Vector4(1f, 1f, 0f, 0f), d.material, d.shaderPass);
                 });
             }

@@ -333,6 +333,166 @@ namespace Mountain.EditorTools
             saved.ApplyModifiedPropertiesWithoutUndo();
         }
 
+        /// <summary>How one kind of material behaves under Mountain/Surface.</summary>
+        struct Look
+        {
+            public float size, relief, grain, variation, gloss, snow, through, scatter, sheen, cavity;
+            public Color scatterColour;
+        }
+
+        static Look Kind(float size = 0.5f, float relief = 0.06f, float grain = 0f, float variation = 0.04f,
+                         float gloss = 0.15f, float snow = 0f, float through = 0f, float scatter = 0f,
+                         float sheen = 0f, float cavity = 0f, Color? scatterColour = null) =>
+            new Look
+            {
+                size = size, relief = relief, grain = grain, variation = variation, gloss = gloss, snow = snow,
+                through = through, scatter = scatter, sheen = sheen, cavity = cavity,
+                scatterColour = scatterColour ?? new Color(1f, 0.45f, 0.35f)
+            };
+
+        /// <summary>
+        /// What each material is made of, by its name. Snow only settles on things that stand
+        /// outdoors; indoor wood (the casino) and worn gear stay clean. A small cover leaves a
+        /// patchy dusting on flat tops only (benches, tables, cabin roofs); a large one caps
+        /// boulders and ledges whole.
+        /// </summary>
+        static Look LookFor(string name)
+        {
+            bool Is(params string[] names) => System.Array.IndexOf(names, name) >= 0;
+            var ice = new Color(0.5f, 0.8f, 1f);
+            var cloth = new Color(1f, 1f, 1f);
+
+            // Trees: light through the needles, darker inside the crown, each wood its own green.
+            // Their snow is mostly modelled; this only dusts the boughs that face straight up.
+            if (Is("Pine", "FirGreen")) return Kind(variation: 0.35f, relief: 0f, gloss: 0.1f, snow: 0.25f, through: 0.6f, cavity: 0.6f);
+            if (Is("PineNeedles")) return Kind(variation: 0.25f, relief: 0f, through: 0.5f, cavity: 0.5f);
+            if (Is("SnowCap")) return Kind(size: 0.45f, relief: 0.3f, variation: 0.03f, gloss: 0.1f, scatter: 0.35f, scatterColour: ice);
+            if (Is("Bark", "LogBark")) return Kind(size: 0.45f, relief: 0.8f, grain: 0.7f, variation: 0.2f, gloss: 0.2f, cavity: 0.15f);
+
+            // Wood: grain running along the boards, boards a little unlike each other.
+            if (Is("StationWood", "ChaletBeam", "ChaletBoards", "SignPost"))
+                return Kind(size: 0.9f, relief: 0.45f, grain: 0.85f, variation: 0.18f, gloss: 0.35f, snow: 0.15f);
+            if (Is("CasinoWood", "CasinoTimber", "VillageDoor", "SignWood", "LogEnd", "Saddle"))
+                return Kind(size: 0.9f, relief: 0.35f, grain: 0.85f, variation: 0.12f, gloss: 0.3f);
+
+            // Stone and render: rough, mottled, snow on every ledge and boulder top.
+            if (Is("Stone")) return Kind(size: 1.4f, relief: 0.9f, variation: 0.3f, gloss: 0.3f, snow: 0.75f, cavity: 0.2f);
+            if (Is("ChaletStone")) return Kind(size: 0.9f, relief: 0.7f, variation: 0.2f, gloss: 0.3f, snow: 0.5f, cavity: 0.1f);
+            if (Is("ChaletLedge")) return Kind(size: 0.8f, relief: 0.3f, variation: 0.1f, gloss: 0.2f, snow: 0.8f);
+            if (Is("VillageRoof", "ChaletShingle")) return Kind(size: 0.5f, relief: 0.5f, grain: 0.4f, variation: 0.2f, gloss: 0.3f, snow: 0.5f);
+            if (name.StartsWith("Casino") && name.EndsWith("Wall")) return Kind(size: 0.8f, relief: 0.15f, variation: 0.06f);
+            if (name.EndsWith("Wall") || name.StartsWith("Back")) return Kind(size: 0.8f, relief: 0.25f, variation: 0.12f, gloss: 0.2f, snow: 0.5f);
+
+            // Steel: faint rolling marks and smudges in the gloss, snow on the cross-members.
+            if (Is("LiftSteel", "LampSteel", "WroughtIron")) return Kind(size: 0.35f, relief: 0.12f, variation: 0.06f, gloss: 0.45f, snow: 0.3f);
+            if (Is("RailSteel", "Buckle", "Pole", "CasinoGold")) return Kind(size: 0.35f, relief: 0.05f, variation: 0.03f, gloss: 0.35f);
+
+            // Painted things outdoors: a little weathered, snow on whatever is flat.
+            if (Is("Cabin", "CabinTeal", "StallRed", "RackYellow", "SummitYellow", "PadPaint")
+                || name.StartsWith("Marker") || name.StartsWith("Shutter")
+                || Is("SignBlue", "SignRed", "SignBlack", "SignOrange", "SignGreen"))
+                return Kind(size: 0.4f, relief: 0.1f, variation: 0.06f, gloss: 0.25f, snow: 0.2f);
+            // Vehicles, helmets and boots: smooth even paint and plastic.
+            if (Is("CarPaint", "SledPaint", "HeliRed", "HeliStripe", "WingA", "WingB", "Helmet", "HelmetF", "Boots", "SkiTop", "SkiBinding", "BoardTop",
+                   "RailPaint", "BoxTop"))     // park features are ridden clean
+                return Kind(relief: 0f, variation: 0.02f, gloss: 0.1f);
+
+            // Cloth: a soft sheen at the edges; worn clothes get no pattern, as it would slide over them.
+            if (Is("CasinoVelvet")) return Kind(size: 0.06f, relief: 0.2f, variation: 0.05f, sheen: 1f, scatter: 0.1f, scatterColour: cloth);
+            if (Is("CasinoFelt", "CasinoFeltRed", "CasinoCarpet", "TableRug", "LampShade"))
+                return Kind(size: 0.08f, relief: 0.2f, variation: 0.05f, sheen: 0.7f, scatter: 0.1f, scatterColour: cloth);
+            if (Is("Net")) return Kind(size: 0.15f, relief: 0.2f, variation: 0.05f, sheen: 0.4f, snow: 0.15f);
+            if (name.StartsWith("Npc") || Is("Jacket", "JacketF", "Pants", "PantsF", "Accent", "AccentF", "PilotSuit", "HeliLining"))
+                return Kind(relief: 0f, variation: 0.02f, gloss: 0.1f, sheen: 0.45f, scatter: 0.1f, scatterColour: cloth);
+
+            // Skin: light under it comes back out reddened, softening the shadow's edge.
+            if (Is("Skin", "SkinF", "BodySkin", "BodySkinF"))
+                return Kind(relief: 0f, variation: 0f, gloss: 0.1f, scatter: 0.55f, sheen: 0.08f, scatterColour: new Color(1f, 0.38f, 0.28f));
+            if (Is("Lips", "LipsF")) return Kind(relief: 0f, variation: 0f, gloss: 0.1f, scatter: 0.5f, scatterColour: new Color(1f, 0.38f, 0.28f));
+            if (Is("Hair", "HairF", "BodyBrows", "BodyBrowsF", "HorseMane")) return Kind(relief: 0f, variation: 0.03f, gloss: 0.2f, sheen: 0.35f);
+            if (Is("HorseCoat")) return Kind(relief: 0f, variation: 0.03f, sheen: 0.4f, scatter: 0.1f, scatterColour: cloth);
+
+            // Ice: light runs through it; the rink is scored by skates.
+            if (Is("Icicle")) return Kind(relief: 0f, variation: 0.02f, gloss: 0.1f, scatter: 0.6f, scatterColour: ice);
+            if (Is("RinkIce")) return Kind(size: 0.25f, relief: 0.15f, grain: 0.9f, variation: 0.05f, gloss: 0.5f, scatter: 0.3f, scatterColour: ice);
+
+            // Anything else (cards, chips, food, the gear figures wear) only varies a little.
+            return Kind(relief: 0f);
+        }
+
+        /// <summary>Whether a URP Lit material is the plain opaque kind Mountain/Surface can stand in for.</summary>
+        static bool Plain(Material material)
+        {
+            if (material.renderQueue >= (int)RenderQueue.AlphaTest) return false;
+            if (material.HasProperty("_Surface") && material.GetFloat("_Surface") > 0.5f) return false;
+            foreach (string feature in new[] { "_SURFACE_TYPE_TRANSPARENT", "_ALPHATEST_ON", "_METALLICSPECGLOSSMAP", "_SPECULAR_SETUP",
+                                               "_SPECGLOSSMAP", "_SPECULARHIGHLIGHTS_OFF", "_OCCLUSIONMAP", "_PARALLAXMAP",
+                                               "_DETAIL_MULX2", "_DETAIL_SCALED", "_ENVIRONMENTREFLECTIONS_OFF" })
+                if (material.IsKeywordEnabled(feature)) return false;
+            return !(material.HasProperty("_MetallicGlossMap") && material.GetTexture("_MetallicGlossMap"));
+        }
+
+        /// <summary>
+        /// Once every material of a map exists: plain opaque ones move to Mountain/Surface and get
+        /// the look of what they are made of; windows get glass. The builders keep setting colour
+        /// and gloss as before, as the shader reads the same settings as URP's Lit.
+        /// </summary>
+        public static void DressMaterials(string folder)
+        {
+            var surface = Shader.Find("Mountain/Surface");
+            if (!surface)
+            {
+                Debug.LogError("Mountain/Surface shader is missing: materials keep URP Lit.");
+                return;
+            }
+            int dressed = 0;
+            foreach (string guid in AssetDatabase.FindAssets("t:Material", new[] { folder }))
+            {
+                var material = AssetDatabase.LoadAssetAtPath<Material>(AssetDatabase.GUIDToAssetPath(guid));
+                if (!material || !material.shader) continue;
+                string shader = material.shader.name;
+                if (shader == "Mountain/LampGlow")
+                {
+                    material.SetFloat("_Glass", material.name == "WindowGlow" ? 1f : 0f);
+                    EditorUtility.SetDirty(material);
+                    continue;
+                }
+                if (shader == "Universal Render Pipeline/Lit")
+                {
+                    if (!Plain(material)) continue;
+                    material.shader = surface;
+                }
+                else if (material.shader != surface) continue;
+
+                var look = LookFor(material.name);
+                material.SetFloat("_DetailSize", look.size);
+                material.SetFloat("_DetailRelief", look.relief);
+                material.SetFloat("_Grain", look.grain);
+                material.SetFloat("_Variation", look.variation);
+                material.SetFloat("_RoughVariation", look.gloss);
+                material.SetFloat("_SnowCover", look.snow);
+                material.SetColor("_SnowColor", new Color(0.87f, 0.9f, 0.95f));
+                material.SetFloat("_Translucency", look.through);
+                material.SetFloat("_Scatter", look.scatter);
+                material.SetColor("_ScatterColor", look.scatterColour);
+                material.SetFloat("_Sheen", look.sheen);
+                material.SetFloat("_Cavity", look.cavity);
+
+                // Albedo and metal as measured for the real thing: spruce bark is a grey brown,
+                // bare steel and gold are metals and take their colour from what they mirror.
+                switch (material.name)
+                {
+                    case "Bark": material.SetColor("_BaseColor", new Color(0.22f, 0.17f, 0.13f)); break;
+                    case "LogBark": material.SetColor("_BaseColor", new Color(0.2f, 0.15f, 0.11f)); break;
+                    case "RailSteel": material.SetFloat("_Metallic", 0.55f); break;
+                    case "CasinoGold": material.SetFloat("_Metallic", 0.7f); break;
+                }
+                EditorUtility.SetDirty(material);
+                dressed++;
+            }
+            Debug.Log($"Dressed {dressed} materials with Mountain/Surface.");
+        }
+
         /// <summary>
         /// Shadow sharpness. The pipeline asset offers these only to its inspector, so they are
         /// written through its saved fields.

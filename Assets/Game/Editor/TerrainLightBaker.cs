@@ -11,7 +11,7 @@ namespace Mountain.EditorTools
     /// </summary>
     static class TerrainLightBaker
     {
-        const int Wide = 1024;
+        const int Wide = 1536;
         const float SunReach = 3000f, SkyReach = 700f;
         const int SkyDirections = 8;
 

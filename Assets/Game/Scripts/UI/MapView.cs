@@ -372,7 +372,7 @@ namespace Mountain
                     var picked = catalog.FindHover(mouse - mapRect.position, localView, aspect, viewport);
                     if (picked.Valid && picked.CanTeleport && rider)
                     {
-                        rider.TravelTo(picked.StationIndex);
+                        rider.TravelTo(catalog.StationFor(picked, viewport.LocalToUv(mouse - mapRect.position, localView, aspect)));
                         Show(false);
                         return;
                     }
@@ -463,7 +463,7 @@ namespace Mountain
                     var picked = catalog.FindHover(mouse - mapRect.position, localView, aspect, viewport);
                     if (picked.Valid && picked.CanTeleport && rider)
                     {
-                        rider.TravelTo(picked.StationIndex);
+                        rider.TravelTo(catalog.StationFor(picked, viewport.LocalToUv(mouse - mapRect.position, localView, aspect)));
                         Show(false);
                         e.Use();
                         return true;
@@ -806,6 +806,7 @@ namespace Mountain
             DrawLegendLandmark(x, ref y, w, MapLandmarkKind.Casino, "Kumarhane");
             DrawLegendLandmark(x, ref y, w, MapLandmarkKind.Cafe, "Kar Kafe");
             DrawLegendLandmark(x, ref y, w, MapLandmarkKind.Helipad, "Heli-Ski");
+            DrawLegendLandmark(x, ref y, w, MapLandmarkKind.Sport, "Spor Alanı");
 
             // Player icon row
             GUI.DrawTexture(new Rect(x + 1f, y + 1f, 20f, 20f), MapIcons.PlayerArrow, ScaleMode.StretchToFill, true);

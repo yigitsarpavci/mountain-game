@@ -79,7 +79,7 @@ namespace Mountain
         RiderMotor rider;
         Vector3 lastPosition, takeOff;
         bool wasGrounded = true, wasCrashed, wasCarried, known;
-        int lastCoins = -1, lastScore;
+        int lastCoins = -1, lastScore, lastAwards;
         float saveDue, findDue;
 
         void Update()
@@ -104,6 +104,7 @@ namespace Mountain
                 wasCrashed = rider.Crashed;
                 wasCarried = rider.Carried;
                 lastScore = rider.Score;
+                lastAwards = rider.Awards;
                 known = true;
             }
 
@@ -165,7 +166,9 @@ namespace Mountain
         void Points()
         {
             int score = rider.Score;
-            if (score > lastScore) PointsTotal += score - lastScore;
+            // Only points won on the snow: a saved score put back is not earned again.
+            if (score > lastScore && rider.Awards != lastAwards) PointsTotal += score - lastScore;
+            lastAwards = rider.Awards;
             if (score > BestRunPoints) BestRunPoints = score;
             lastScore = score;
         }

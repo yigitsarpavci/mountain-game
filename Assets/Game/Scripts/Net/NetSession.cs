@@ -248,9 +248,10 @@ namespace Mountain
 
             float now = Time.unscaledTime;
             List<ulong> stale = null;
+            string map = remotes.Count > 0 ? SceneManager.GetActiveScene().name : null;
             foreach (var pair in remotes)
             {
-                pair.Value.Tick(Mathf.Min(Time.unscaledDeltaTime, 0.1f), SceneManager.GetActiveScene().name);     // others move on behind our menus
+                pair.Value.Tick(Mathf.Min(Time.unscaledDeltaTime, 0.1f), map);     // others move on behind our menus
                 if (now - pair.Value.HeardAt > 6f) (stale ??= new List<ulong>()).Add(pair.Key);
             }
             if (stale != null) foreach (var id in stale) Drop(id);

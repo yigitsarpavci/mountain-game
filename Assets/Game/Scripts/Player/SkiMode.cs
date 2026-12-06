@@ -104,6 +104,11 @@ namespace Mountain
 
             local.y = SnowConditions.Plough(local.y, snow.Plough, dt);
 
+            // The drag above is still air: into a headwind it is more, with the wind behind less.
+            float airDrag = Mathf.Lerp(s.dragUpright, s.dragTuck, motor.Tuck);
+            float relative = local.y - Vector3.Dot(motor.Wind, forward);
+            local.y -= airDrag * (relative * Mathf.Abs(relative) - local.y * Mathf.Abs(local.y)) * dt;
+
             // The shove comes while the stroke is seen to drive, not all the time it lasts.
             if (!motor.Stroker.Herringbone) local.y += s.pushAccel * power * motor.Stroker.Thrust * dt;
             if (wingRun) local.y += 1.6f * dt;
@@ -119,8 +124,8 @@ namespace Mountain
 
             body.linearVelocity = right * local.x + forward * local.y + Vector3.Project(velocity, normal);
 
-            // A strong wind pushes the rider around a little.
-            body.AddForce(motor.Wind * 0.035f, ForceMode.Acceleration);
+            // A strong wind pushes the rider around a little from the side (along the skis the drag has it).
+            body.AddForce(right * (Vector3.Dot(motor.Wind, right) * 0.035f), ForceMode.Acceleration);
 
             if (input.JumpPressed)
             {
@@ -133,6 +138,34 @@ namespace Mountain
         /// <summary>In the air: spin with steer, flip with Shift + W/S, grab with Q.</summary>
         void TickAir(RiderMotor motor, RiderInput input, float dt)
         {
+            if (motor.Wingsuit)
+            {
+                // The suit: A and D bank it into a turn, W dives (faster, steeper), S flares
+                // (slower, flatter, for a moment even climbing on the speed it had).
+                motor.Herringbone = false;
+                motor.FlipRate = 0f;
+                motor.Tuck = 0f;
+                motor.Grabbing = false;
+                motor.Edge = Mathf.MoveTowards(motor.Edge, input.Steer, 3.5f * dt);
+                motor.Throttle = Mathf.MoveTowards(motor.Throttle, input.Throttle, 2.5f * dt);
+                float bank = Mathf.MoveTowards(motor.FlightBank, motor.Edge * WingsuitPhysics.MostBank, 70f * dt);
+                motor.FlightBank = bank;
+                var before = motor.Body.linearVelocity;
+                var after = WingsuitPhysics.Step(before, motor.Wind, motor.Throttle, bank, dt);
+                motor.Body.linearVelocity = after;
+                // The suit flies itself (gravity is in the step above): cancel the engine's own.
+                motor.Body.AddForce(-Physics.gravity, ForceMode.Acceleration);
+                var flat = new Vector2(after.x, after.z);
+                if (flat.sqrMagnitude > 1f)
+                {
+                    float heading = Mathf.Atan2(flat.x, flat.y) * Mathf.Rad2Deg;
+                    motor.YawRate = Mathf.DeltaAngle(motor.Heading, heading) / Mathf.Max(dt, 1e-4f);
+                    motor.Heading = heading;
+                }
+                motor.Tricks.Right(300f * dt);
+                return;
+            }
+
             if (motor.WingOpen)
             {
                 motor.Herringbone = false;

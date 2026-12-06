@@ -329,7 +329,11 @@ Shader "Mountain/Snow"
                     BRDFData brdf;
                     half alpha = surface.alpha;
                     InitializeBRDFData(surface.albedo, surface.metallic, surface.specular, surface.smoothness, alpha, brdf);
-                    colour.rgb = max(colour.rgb + LightingPhysicallyBased(brdf, sun, normal, viewDir) * (terrain.x - 1.0h), 0.0h);
+                    // Take back only sun that was put in: just past the detail range the lighting above
+                    // still has real shadows, so read them there too.
+                    Light shadeSun = sun;
+                    if (terrain.x < 0.999h && distanceToEye >= shadowDetailDist && distanceToEye < shadowDetailDist * 1.5) shadeSun = GetMainLight(data.shadowCoord);
+                    colour.rgb = max(colour.rgb + LightingPhysicallyBased(brdf, shadeSun, normal, viewDir) * (terrain.x - 1.0h), 0.0h);
                 }
 
                 // Gentle alpine aerial perspective on mid-to-far slopes before full linear fog.

@@ -168,7 +168,7 @@ namespace Mountain
         {
             if (loaded) return;
             loaded = true;
-            volume = PlayerPrefs.GetFloat(VolumeKey, volume);
+            volume = Mathf.Clamp01(PlayerPrefs.GetFloat(VolumeKey, volume));
             effects = Mathf.Clamp01(PlayerPrefs.GetFloat(EffectsKey, effects));
             ambience = Mathf.Clamp01(PlayerPrefs.GetFloat(AmbienceKey, ambience));
             rumble = PlayerPrefs.GetInt(RumbleKey, 1) != 0;
@@ -193,8 +193,19 @@ namespace Mountain
             AudioListener.volume = volume;
             ApplyGraphics();
             if (Application.isPlaying) ApplyFrames();
-            PlayerPrefs.Save();
+            // Written out when the settings page is left, not on every step of a slider.
+            unsaved = true;
             Changed?.Invoke();
+        }
+
+        static bool unsaved;
+
+        /// <summary>Writes changed settings to disk (the browser keeps them only once saved).</summary>
+        public static void SaveNow()
+        {
+            if (!unsaved) return;
+            unsaved = false;
+            PlayerPrefs.Save();
         }
 
         // The platform's own quality level stays (it picks the web or desktop pipeline); only a

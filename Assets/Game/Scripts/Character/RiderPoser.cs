@@ -18,6 +18,7 @@ namespace Mountain
         public bool Sledging, Mounted;      // sitting on a sledge; astride a horse
         public float Bounce;                // the horse's back rising and falling, m
         public float Wing;          // 0..1, hands up on the wing's toggles
+        public float Fly;           // 0..1, in the wingsuit: arms and legs spread to fill its wings
         public float SpeedBar;      // 0..1, under the wing: both feet pushing the speed bar out ahead
         public float Hold;          // 0..1, something held in the right hand
         public float Sip;           // 0..1, how far that hand is toward the mouth
@@ -762,6 +763,13 @@ namespace Mountain
         {
             if (i.Mounted) return Riding(i);
             if (i.Sledging) return OnSledge(i);
+            if (i.Fly > 0.999f) return InSuit(i);
+            if (i.Fly > 0.001f)
+            {
+                var plain = i;
+                plain.Fly = 0f;
+                return Between(Body(plain), InSuit(i), Mathf.SmoothStep(0f, 1f, i.Fly));
+            }
             if (i.Wing > 0.999f) return UnderWing(i);
             if (i.Wing > 0.001f)
             {
@@ -1269,6 +1277,36 @@ namespace Mountain
             Arms(ref p, p.ShoulderL + new Vector3(-0.16f, highL, 0.2f), p.ShoulderR + new Vector3(0.16f, highR, 0.2f));
             p.PoleTipL = p.HandL;
             p.PoleTipR = p.HandR;
+            return p;
+        }
+
+        /// <summary>
+        /// Flying the wingsuit: arms out to the sides and a little back, stretching the arm wings;
+        /// legs straight and apart for the wing between them. The body itself is laid out along
+        /// the flight by the rider's rotation; this is in its own upright frame. A and D drop
+        /// one arm a touch to bank.
+        /// </summary>
+        static RiderPose InSuit(in PoseInput i)
+        {
+            var plain = i;
+            plain.Fly = plain.Wing = plain.SpeedBar = 0f;
+            plain.Tuck = plain.Push = plain.Brake = plain.BrakeTurn = plain.Herringbone = plain.Climb = 0f;
+            plain.Spin = plain.Flip = plain.Windmill = plain.Land = plain.Plant = 0f;
+            plain.CarveL = plain.CarveR = 0f;
+            var p = Posed(plain);
+            float steer = Mathf.Clamp(i.Edge, -1f, 1f);
+            var footL = p.HipL + new Vector3(-0.17f, -0.86f, -0.06f);
+            var footR = p.HipR + new Vector3(0.17f, -0.86f, -0.06f);
+            p.FootL = footL;
+            p.FootR = footR;
+            p.KneeL = SolveJoint(p.HipL, footL, Thigh, Shin, new Vector3(0f, 0f, 1f));
+            p.KneeR = SolveJoint(p.HipR, footR, Thigh, Shin, new Vector3(0f, 0f, 1f));
+            Arms(ref p, p.ShoulderL + new Vector3(-0.56f, -0.12f + Mathf.Max(0f, steer) * 0.12f, -0.18f),
+                        p.ShoulderR + new Vector3(0.56f, -0.12f + Mathf.Max(0f, -steer) * 0.12f, -0.18f));
+            p.PoleTipL = p.HandL;
+            p.PoleTipR = p.HandR;
+            p.SkiYawL = p.SkiYawR = 0f;
+            p.SkiRollL = p.SkiRollR = 0f;
             return p;
         }
 

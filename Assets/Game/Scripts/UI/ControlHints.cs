@@ -74,11 +74,11 @@ namespace Mountain
             (0, "KAYAK VE SÜRÜŞ", new[] { ("W · S", "Hızlan, çömel / fren"), ("A · D", "Dönüş, direksiyon") }),
             (1, "TAKIM VE BİNEK (dururken)", new[] { ("E", "Kayak giy / çıkar"), ("B", "Snowboard giy / çıkar"), ("N", "Taşıma: elde / sırtta / gizli"),
                                                      ("V X Y", "ATV / araba / kar motoru"), ("L", "Kızak"), ("P", "At (Shift: dörtnal)") }),
-            (1, "HAVADA VE RAYDA", new[] { ("O", "Kayakla kanat aç / kapat"), ("Shift + W S / Q", "Takla / tutuş"), ("A D · Boşluk", "Rayda çevir · atla") }),
+            (1, "HAVADA VE RAYDA", new[] { ("O", "Kayakla kanat aç / kapat"), ("I", "Wingsuit: atla · Boşluk: paraşüt"), ("Shift + W S / Q", "Takla / tutuş"), ("A D · Boşluk", "Rayda çevir · atla") }),
             (2, "ÇARŞI VE LİFT", new[] { ("F", "Kullan, otur, lifte bin"), ("Z · P", "Liftte: ışınlan · görünüm"), ("Shift", "Lift ve heliyi hızlandır"),
                                          ("J · U", "İçki · sigara (her yerde)") }),
             (2, "KAMERA VE DÜNYA", new[] { ("Fare", "Sürükle: etrafa bak"), ("Tekerlek", "Yaklaş / uzaklaş"), ("C · F5", "Ortala · birinci şahıs"),
-                                           ("T", "Günün saati"), ("G", "Hava durumu"), ("K", "Karakter değiştir") })
+                                           ("T · G", "Günün saati · hava durumu"), ("K", "Karakter değiştir") })
         };
 
         /// <summary>The pad's controls: a fourth column, shown only while a pad is plugged in.</summary>
@@ -87,7 +87,7 @@ namespace Mountain
             (3, "OYUN KOLU", new[] { ("Sol çubuk · Sağ çubuk", "Hareket · bakış"), ("A · B", "Zıpla · kullan / geri"),
                                      ("X · Y", "Kayak · snowboard"), ("LB · RB", "Koş, hızlandır · tutuş"),
                                      ("Yön tuşları", "ATV, kar motoru, araba, taşıma şekli"),
-                                     ("RB + sol · sağ · yukarı", "Kızak · at · kanat"), ("Start · Select", "Duraklat · istasyona dön") })
+                                     ("RB + yön tuşları", "Kızak · at · kanat · wingsuit"), ("Start · Select", "Duraklat · istasyona dön") })
         };
     }
 }

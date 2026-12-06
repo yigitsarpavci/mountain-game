@@ -37,7 +37,19 @@ namespace Mountain
 
         static HeliSki current;
         /// <summary>The helicopter on this map, if it has one.</summary>
-        public static HeliSki Current => current ? current : current = FindAnyObjectByType<HeliSki>();
+        public static HeliSki Current
+        {
+            get
+            {
+                if (current) return current;
+                // Looked for once per scene: on a map without one it is not searched for again and again.
+                var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+                if (searchedIn != scene) { searchedIn = scene; current = FindAnyObjectByType<HeliSki>(); }
+                return current;
+            }
+        }
+        static UnityEngine.SceneManagement.Scene searchedIn;
+        void OnEnable() => current = this;
 
         public bool Flying => state is State.Boarding or State.Spooling or State.Out or State.Disembark;
         public float RotorPower => power;

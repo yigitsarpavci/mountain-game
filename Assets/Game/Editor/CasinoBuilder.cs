@@ -126,7 +126,9 @@ namespace Mountain.EditorTools
             idlers.Clear();
 
             wall = material("CasinoWall", new Color(0.34f, 0.07f, 0.1f), 0.08f);
-            wood = material("StationWood", new Color(0.42f, 0.26f, 0.13f), 0.1f);
+            // The same timber as the lift stations, but its own material: wood outdoors gathers
+            // snow on its top faces, and the bar and tables in here must not.
+            wood = material("CasinoTimber", new Color(0.42f, 0.26f, 0.13f), 0.1f);
             darkWood = material("CasinoWood", new Color(0.18f, 0.08f, 0.04f), 0.35f);
             gold = material("CasinoGold", new Color(0.83f, 0.62f, 0.18f), 0.72f);
             felt = material("CasinoFelt", new Color(0.03f, 0.3f, 0.16f), 0.03f);

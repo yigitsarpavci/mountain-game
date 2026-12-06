@@ -121,20 +121,29 @@ namespace Mountain
         /// <summary>Nobody stands between the camera and the one being dressed.</summary>
         void ClearTheWay(Vector3 from, Vector3 to)
         {
-            Readmit();
-            if (!crowd) return;
+            if (!crowd) { Readmit(); return; }
+            // Only those who step into or out of the picture change: hiding and showing the
+            // same people every frame would restart their animation and physics each time.
             var line = new Vector2(to.x - from.x, to.z - from.z);
+            blocking.Clear();
             foreach (Transform body in crowd.transform)
             {
-                if (!body.gameObject.activeSelf) continue;
+                var go = body.gameObject;
+                if (!go.activeSelf && !asked.Contains(go)) continue;
                 var off = new Vector2(body.position.x - from.x, body.position.z - from.z);
                 float along = Mathf.Clamp01(Vector2.Dot(off, line) / Mathf.Max(0.01f, line.sqrMagnitude));
                 // The picture widens with distance: so does the room kept clear.
                 if ((off - line * along).sqrMagnitude > Mathf.Pow(0.7f + along * 1.3f, 2f) || Mathf.Abs(body.position.y - to.y) > 4f) continue;
-                body.gameObject.SetActive(false);
-                asked.Add(body.gameObject);
+                blocking.Add(go);
             }
+            for (int i = asked.Count - 1; i >= 0; i--)
+                if (!blocking.Contains(asked[i])) { if (asked[i]) asked[i].SetActive(true); asked.RemoveAt(i); }
+            foreach (var go in blocking)
+                if (!asked.Contains(go)) { go.SetActive(false); asked.Add(go); }
         }
+
+        readonly System.Collections.Generic.List<GameObject> blocking = new();
+        static readonly RaycastHit[] hits = new RaycastHit[16];
 
         void LateUpdate()
         {
@@ -155,8 +164,11 @@ namespace Mountain
             var target = figure.position + Vector3.up * 0.95f;
             var back = Quaternion.Euler(9f, yaw, 0f) * Vector3.back;
             float distance = 4.1f;
-            foreach (var hit in Physics.RaycastAll(target, back, distance, ~0, QueryTriggerInteraction.Ignore))
-                if (hit.rigidbody != rider.Body) distance = Mathf.Min(distance, Mathf.Max(1.6f, hit.distance - 0.2f));
+            int count = Physics.RaycastNonAlloc(target, back, hits, distance, ~0, QueryTriggerInteraction.Ignore);
+            float reach = distance;
+            for (int i = 0; i < count; i++)
+                if (hits[i].rigidbody != rider.Body) reach = Mathf.Min(reach, Mathf.Max(1.6f, hits[i].distance - 0.2f));
+            distance = reach;
             var rotation = Quaternion.LookRotation(-back);
             // The page takes the left of the screen: the rider stands in the middle of the rest.
             var aside = rotation * Vector3.right * (-distance * 0.24f);

@@ -87,6 +87,10 @@ namespace Mountain
             public float dodge, stuck;           // the line taken round something, and how long boxed in
             public float free, sight;            // how far that line is clear, and how far they looked
             public bool away;                    // between runs: not on the mountain for the moment
+            // 0 a nervous beginner (slow, wide skidded traverses, many stops), 1 an expert
+            // (fast, round carved turns, quiet upper body). Picked once, so each keeps a character.
+            public float skill = 0.5f;
+            public float steep;                  // how steep the snow under them was at the last look, 0 flat
             // walking
             public Vector3 target, velocity;
             public float walked, pause, headway, patience;
@@ -252,12 +256,17 @@ namespace Mountain
                         distance = Range(25f, piste.Length - 30f);
                     }
                     p.distance = distance;
-                    p.cruise = Range(4.5f, 11.5f) * (piste.Grade == Grade.Black ? 0.72f : 1f);
+                    // Most are middling; few are true beginners or experts.
+                    p.skill = (Range(0f, 1f) + Range(0f, 1f)) * 0.5f;
+                    p.cruise = Mathf.Lerp(4.5f, 11.5f, p.skill) * Range(0.88f, 1.12f) * (piste.Grade == Grade.Black ? 0.72f : 1f);
                     p.speed = p.cruise;
                     p.turnPhase = Range(0f, 6.28f);
-                    p.swing = Range(11f, 26f);             // metres per radian of the weave
-                    p.width = Mathf.Min(piste.HalfWidth - 5f, Range(3f, 11f));
-                    p.timer = Range(20f, 120f);             // until they next stop for a breather
+                    // Metres per radian of the weave: experts link longer, rounder turns.
+                    p.swing = Mathf.Lerp(10f, 22f, p.skill) * Range(0.85f, 1.2f);
+                    // Beginners sweep wide across the run; experts keep nearer the fall line.
+                    p.width = Mathf.Min(piste.HalfWidth - 5f, Mathf.Lerp(Range(6f, 11f), Range(3f, 8f), p.skill));
+                    p.style = Mathf.Lerp(0.72f, 1.15f, p.skill) * Range(0.92f, 1.08f);
+                    p.timer = Range(20f, 120f) * RestEvery(p);     // until they next stop for a breather
                     // Some ski with a friend, following their line and stopping where they stop.
                     var before = people.Count > 1 ? people[people.Count - 2] : null;
                     if (k % 2 == 1 && before != null && before.role == Role.Skier && before.piste == i && random.NextDouble() < 0.75)
@@ -271,6 +280,9 @@ namespace Mountain
                             before.follower = p;
                             p.cruise = before.cruise * 1.08f;
                             p.swing = before.swing;
+                            // Friends ski much alike, though never quite the same.
+                            p.skill = Mathf.Clamp01(before.skill + Range(-0.08f, 0.08f));
+                            p.style = before.style * Range(0.95f, 1.05f);
                         }
                     }
                     p.slot = sliding.Count;
@@ -382,6 +394,24 @@ namespace Mountain
         }
 
         static Vector2 Flat(Vector3 v) => new(v.x, v.z);
+
+        /// <summary>
+        /// Where in the weave a skier is, -1..1. Experts round smoothly from side to side;
+        /// beginners hold a long straight traverse, then swing round quickly at its end.
+        /// </summary>
+        static float Weave(Person p)
+        {
+            float s = Mathf.Sin(p.turnPhase);
+            float traverse = Mathf.Asin(s) * (2f / Mathf.PI);
+            return Mathf.Lerp(traverse, s, Mathf.SmoothStep(0f, 1f, p.skill * 1.4f));
+        }
+
+        /// <summary>How much of a snowplough a skier still uses at low speed, 0..1 (only the least able).</summary>
+        static float Ploughs(Person p) => Mathf.InverseLerp(0.3f, 0.1f, p.skill);
+
+        /// <summary>Beginners stop for a breather more often, and for longer, than experts.</summary>
+        static float RestEvery(Person p) => Mathf.Lerp(0.6f, 1.3f, p.skill);
+        static float RestFor(Person p) => Mathf.Lerp(1.4f, 0.8f, p.skill);
 
         void NewDestination(Person p)
         {
@@ -674,6 +704,21 @@ namespace Mountain
                         if (!Notice(p, ref pose, dt, true)) pose.Gesture = Fidget(p, clock, OnSkis, 0.65f, out pose.Act);
                         if (pose.Look == 0f) pose.Look = (Mathf.PerlinNoise(clock * 0.2f, p.phase + 8f) - 0.5f) * 130f;
                     }
+                    else
+                    {
+                        // Under way, the good keep their eyes down the hill while the skis swing
+                        // beneath them; beginners stare where the skis point.
+                        if (p.speed > 1.2f)
+                        {
+                            float across = Mathf.Atan(Mathf.Clamp(p.drift / p.speed, -1.5f, 1.5f)) * Mathf.Rad2Deg;
+                            pose.Look = Mathf.Clamp(-across * Mathf.Lerp(0.1f, 0.65f, p.skill), -55f, 55f);
+                        }
+                        // Someone passing close catches their eye.
+                        Notice(p, ref pose, dt, false);
+                        // The least able wedge their skis at a crawl.
+                        if (!p.boarder && pose.Push == 0f && !resting)
+                            pose.Brake = Mathf.Max(pose.Brake, Ploughs(p) * 0.6f * Mathf.InverseLerp(5f, 2f, p.speed));
+                    }
                     ease = 7f;
                     break;
                 }
@@ -714,6 +759,16 @@ namespace Mountain
                     // Two walking together turn their heads to each other as they talk.
                     else if (p.leader != null && Mathf.PerlinNoise(clock * 0.3f, p.phase) > 0.4f)
                         pose.Look = p.seed % 2 == 0 ? -48f : 48f;
+                    else if (pose.Look == 0f && p.sat <= 0f && !p.arrived)
+                    {
+                        // Out strolling, eyes wander: a glance at a window or a passer-by, or a
+                        // proper look round while they stand a moment.
+                        var off = p.target - p.body.position;
+                        off.y = 0f;
+                        float stood = p.leader == null && p.errand == Errand.None && off.sqrMagnitude > 9f ? Hesitation(p, clock) : 0f;
+                        pose.Look = stood > 0.05f ? (Mathf.PerlinNoise(clock * 0.4f, p.phase + 13f) - 0.5f) * 150f * stood
+                                  : speed > 0.15f ? Glance(p, clock) : 0f;
+                    }
                     break;
                 }
                 case Role.Chatter:
@@ -946,7 +1001,7 @@ namespace Mountain
             p.side = p.dodge = p.stuck = p.turn = p.rest = 0f;
             p.speed = p.cruise * Range(0.4f, 0.8f);
             p.turnPhase = Range(0f, 6.28f);
-            p.timer = Range(45f, 130f);
+            p.timer = Range(45f, 130f) * RestEvery(p);
             p.leaving = false;
             p.reaching = p.lingered = 0f;
             Place(p);
@@ -962,14 +1017,15 @@ namespace Mountain
             // At the foot they stand a moment, then skate off to the lift and are away up it.
             if (p.leaving) { SkateOff(p, dt, eye); return; }
             // Now and then someone pulls right over to the side for a breather, then sets off again.
-            float verge = Mathf.Max(2f, piste.HalfWidth - 2.8f);
+            // Not all on one line: some tuck right in at the edge, some stop a little out from it.
+            float verge = Mathf.Max(2f, piste.HalfWidth - 2.8f - 1.8f * Rhythm.Hash(p.seed, 57));
             bool there = p.rest > 0f && (Mathf.Abs(p.side - p.pull * verge) < 2.2f || p.reaching > 7f);
             p.timer -= p.rest > 0f && !there ? 0f : dt;      // a rest begins once they are at the side
             p.reaching = p.rest > 0f && !there ? p.reaching + dt : p.rest > 0f ? p.reaching : 0f;
             if (p.timer <= 0f)
             {
-                if (p.rest > 0f) { p.rest = 0f; p.timer = Range(45f, 130f); }
-                else { p.rest = Range(5f, 15f); p.timer = p.rest; }
+                if (p.rest > 0f) { p.rest = 0f; p.timer = Range(45f, 130f) * RestEvery(p); }
+                else { p.rest = Range(5f, 15f) * RestFor(p); p.timer = p.rest; }
             }
             // Friends: the one behind pulls in beside the one who has stopped; the one in front
             // waits when the other has dropped well back.
@@ -1002,7 +1058,22 @@ namespace Mountain
             p.stopping = resting && !crossing;
             // Speed drifts with the terrain and the mood, and takes time to change.
             float wanted = crossing ? p.cruise * 0.6f : resting ? 0f : p.cruise * (0.75f + 0.5f * Mathf.PerlinNoise(Time.time * 0.09f + p.phase, 1.7f));
-            p.speed = Mathf.MoveTowards(p.speed, wanted, (p.stopping ? 3.5f : 1.6f) * dt);
+            // Stretches where a good skier lets the skis run almost straight before turning again.
+            float glide = p.skill > 0.55f
+                        ? Mathf.InverseLerp(0.6f, 0.74f, Mathf.PerlinNoise(p.distance * 0.005f, p.phase + 21f)) * Mathf.InverseLerp(0.55f, 0.8f, p.skill)
+                        : 0f;
+            if (!resting)
+            {
+                // Quicker through the fall line than across it, and a little quicker still when gliding.
+                wanted *= Mathf.Lerp(0.93f + 0.14f * Mathf.Abs(Mathf.Sin(p.turnPhase)), 1.12f, glide);
+                // On the steeps the good let it run and the timid hold back.
+                wanted *= 1f + Mathf.InverseLerp(0.02f, 0.14f, p.steep) * (p.skill - 0.4f) * 0.45f;
+            }
+            // Beginners get going slowly; anyone pulling up digs in harder.
+            float rate = p.stopping ? Mathf.Lerp(3.5f, 4.5f, p.skill) : Mathf.Lerp(1.1f, 2.2f, p.skill);
+            // Firm at first, gentle at the end, so nobody reaches a speed (or a stop) with a jolt.
+            rate = Mathf.Min(rate, 0.5f + Mathf.Abs(wanted - p.speed) * 1.5f);
+            p.speed = Mathf.MoveTowards(p.speed, wanted, rate * dt);
 
             // Others get room: off to one side, and no running into the back of anyone.
             NpcSpacing.Yield(p.at, NpcSpacing.Downhill(piste, p.distance), Mathf.Clamp(p.speed * 1.5f, 5f, 16f),
@@ -1014,10 +1085,12 @@ namespace Mountain
             float distance = Mathf.Min(p.distance + onward, Mathf.Max(p.distance, bottom));
 
             // Linked turns of uneven size: a weave whose width and rhythm wander.
-            p.turnPhase += onward / p.swing * (0.8f + 0.4f * Mathf.PerlinNoise(p.phase, p.distance * 0.02f));
-            float reach = p.width * (0.5f + 0.8f * Mathf.PerlinNoise(p.distance * 0.013f, p.phase + 3f));
+            // The faster they go the longer each turn, as on real skis.
+            float longer = Mathf.Lerp(0.8f, 1.3f, Mathf.InverseLerp(3f, 13f, p.speed));
+            p.turnPhase += onward / (p.swing * longer) * (0.8f + 0.4f * Mathf.PerlinNoise(p.phase, p.distance * 0.02f));
+            float reach = p.width * (0.5f + 0.8f * Mathf.PerlinNoise(p.distance * 0.013f, p.phase + 3f)) * (1f - 0.8f * glide);
             float wantedSide = resting ? p.pull * verge
-                                       : Mathf.Sin(p.turnPhase) * reach;
+                                       : Weave(p) * reach;
             if (Mathf.Abs(shift) > 0.01f)
             {
                 float apart = p.side + shift;
@@ -1090,7 +1163,12 @@ namespace Mountain
             var normal = MountainShape.Normal(at.x, at.y, 1f);
             var forward = Vector3.ProjectOnPlane(new Vector3(heading.x, 0f, heading.y), normal);
 
-            float weaveTurn = -Mathf.Sin(p.turnPhase) * Mathf.Clamp01(p.speed / 6f);
+            p.steep = 1f - normal.y;
+            // Experts are on edge right round the turn; beginners ride flat skis across the
+            // slope and only twist them round at the end of each traverse.
+            float bend = Mathf.Sin(p.turnPhase);
+            bend = Mathf.Sign(bend) * Mathf.Pow(Mathf.Abs(bend), Mathf.Lerp(4f, 1f, p.skill));
+            float weaveTurn = -bend * Mathf.Clamp01(p.speed / 6f) * (1f - 0.8f * glide);
             float actualTurn = Mathf.Clamp(p.drift / Mathf.Max(2.5f, p.speed), -1f, 1f);
             float sharpness = resting || p.stuck > 0f ? 0f : (p.bending || Mathf.Abs(shift) > 0.05f ? actualTurn : weaveTurn);
             p.turn = Mathf.Lerp(p.turn, sharpness, 1f - Mathf.Exp(-5f * dt));
@@ -1105,7 +1183,9 @@ namespace Mountain
             var set = p.boarder ? p.clothes.board : p.clothes.ski;
             float edge = Mathf.Clamp(p.turn * p.style, -1f, 1f);
             bool halted = (resting || p.stuck > 0f) && p.speed < 0.5f;
-            Look look = halted ? (p.boarder ? set[set.Length / 2] : p.clothes.plough)
+            // A real beginner snowploughs along at low speed rather than standing on parallel skis.
+            bool wedge = !p.boarder && Ploughs(p) > 0.5f && p.speed < 4f && !p.leaving;
+            Look look = halted || wedge ? (p.boarder ? set[set.Length / 2] : p.clothes.plough)
                       : !p.boarder && Mathf.Abs(p.turn) < 0.12f && p.speed > p.cruise * 0.98f ? p.clothes.tuck
                       : set[Mathf.Clamp(Mathf.RoundToInt((edge * 0.5f + 0.5f) * (set.Length - 1)), 0, set.Length - 1)];
             Wear(p, look);
@@ -1236,8 +1316,10 @@ namespace Mountain
             var to = p.target - p.body.position;
             to.y = 0f;
             float left = to.magnitude;
-            // Anyone getting nowhere for a while thinks of somewhere else to go.
-            p.patience += dt;
+            // Now and then someone out strolling slows to a stand for a few seconds and looks about.
+            float hesitate = p.leader == null && p.errand == Errand.None && left > 3f ? Hesitation(p, clock) : 0f;
+            // Anyone getting nowhere for a while thinks of somewhere else to go (not while choosing to stand).
+            p.patience += dt * (1f - hesitate);
             if (left < p.headway - 0.5f) { p.headway = left; p.patience = 0f; }
             if (p.patience > (p.errand != Errand.None ? 9f : 6f))
             {
@@ -1279,6 +1361,10 @@ namespace Mountain
             // Nobody keeps quite the same pace all the way, and they ease slightly when nearing a stop.
             float approach = Mathf.Lerp(0.55f, 1f, Mathf.InverseLerp(0.9f, 1.8f, left));
             float pace = p.cruise * slow * approach * (0.85f + 0.3f * Mathf.PerlinNoise(clock * 0.13f, p.phase + 9f));
+            // Food or a drink in hand, or skis on the shoulder, slows anyone down a little.
+            if (p.holding != Emote.None) pace *= 0.86f;
+            else if (p.carries) pace *= 0.92f;
+            pace *= 1f - 0.95f * hesitate;
             // Beside someone, they match them, and hurry a little when they have fallen behind.
             if (p.leader != null) pace = slow * Mathf.Min(1.7f, p.leader.gait + Mathf.Max(0f, left - 0.25f) * 0.8f);
             var facing = Flat(p.body.forward).normalized;

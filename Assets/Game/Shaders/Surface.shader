@@ -1,0 +1,390 @@
+// Everything solid that is not the snowfield: wood, stone, plaster, paint, steel, needles, cloth
+// and skin. It reads the same settings as URP's Lit (_BaseMap, _BaseColor, _Smoothness, _Metallic,
+// _BumpMap, _EmissionColor), so the builders keep setting them as before, and adds what makes
+// those things look real in the mountains:
+//  - fine relief from the shared snow grain pattern, projected from the sides and above, so it
+//    needs no UVs or tangents (the generated trees, rocks and merged meshes carry neither);
+//  - colour and gloss that wander a little from patch to patch, as no real surface is even;
+//  - snow lying on whatever faces up, with a dark melt-water edge round it;
+//  - light through needles, light under skin and snow, a soft sheen on cloth;
+//  - the same far-ridge shade, sky shade and aerial haze as the snow, so nothing glows in a
+//    valley the snow says is already in shadow.
+Shader "Mountain/Surface"
+{
+    Properties
+    {
+        [MainTexture] _BaseMap ("Albedo", 2D) = "white" {}
+        [MainColor] _BaseColor ("Colour", Color) = (1, 1, 1, 1)
+        _Smoothness ("Smoothness", Range(0, 1)) = 0.5
+        _Metallic ("Metallic", Range(0, 1)) = 0
+        [NoScaleOffset][Normal] _BumpMap ("Normal map", 2D) = "bump" {}
+        _BumpScale ("Normal strength", Float) = 1
+        [HDR] _EmissionColor ("Emission", Color) = (0, 0, 0, 1)
+        _DetailSize ("Relief size (m)", Float) = 0.6
+        _DetailRelief ("Relief strength", Range(0, 2)) = 0
+        _Grain ("Grain stretch (wood)", Range(0, 1)) = 0
+        _Variation ("Colour variation", Range(0, 1)) = 0.05
+        _RoughVariation ("Gloss variation", Range(0, 1)) = 0.2
+        _SnowCover ("Snow on faces turned up", Range(0, 1)) = 0
+        _SnowColor ("Snow colour", Color) = (0.88, 0.91, 0.95, 1)
+        _Translucency ("Light through leaves", Range(0, 1)) = 0
+        _Scatter ("Light under the surface", Range(0, 1)) = 0
+        _ScatterColor ("Scatter colour", Color) = (1, 0.45, 0.35, 1)
+        _Sheen ("Cloth sheen", Range(0, 1)) = 0
+        _Cavity ("Darker undersides", Range(0, 1)) = 0
+        [HideInInspector] _Cull ("Cull", Float) = 2
+    }
+    SubShader
+    {
+        Tags { "RenderType" = "Opaque" "RenderPipeline" = "UniversalPipeline" "Queue" = "Geometry" }
+
+        // Shared by every pass, so the SRP Batcher sees one material layout.
+        HLSLINCLUDE
+        #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+
+        CBUFFER_START(UnityPerMaterial)
+            float4 _BaseMap_ST;
+            half4 _BaseColor;
+            half4 _EmissionColor;
+            half4 _SnowColor;
+            half4 _ScatterColor;
+            float _DetailSize;
+            half _Smoothness;
+            half _Metallic;
+            half _BumpScale;
+            half _DetailRelief;
+            half _Grain;
+            half _Variation;
+            half _RoughVariation;
+            half _SnowCover;
+            half _Translucency;
+            half _Scatter;
+            half _Sheen;
+            half _Cavity;
+        CBUFFER_END
+        ENDHLSL
+
+        Pass
+        {
+            Name "ForwardLit"
+            Tags { "LightMode" = "UniversalForward" }
+            Cull [_Cull]
+
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma shader_feature_local _NORMALMAP
+            #pragma shader_feature_local_fragment _EMISSION
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
+            #pragma multi_compile_fragment _ _REFLECTION_PROBE_BLENDING
+            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
+            #pragma multi_compile_fog
+
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+
+            TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
+            TEXTURE2D(_BumpMap); SAMPLER(sampler_BumpMap);
+            // Drawn by SnowTextures when the game starts and shared with the snow shader:
+            // height in R, its slope along u and v in G and B.
+            TEXTURE2D(_SnowDriftMap); SAMPLER(sampler_SnowDriftMap);
+            TEXTURE2D(_SnowGrainMap); SAMPLER(sampler_SnowGrainMap);
+            #include "TerrainLight.hlsl"
+
+            float _MountainNight;       // set globally by the environment
+
+            struct SurfaceAttributes
+            {
+                float4 positionOS : POSITION;
+                float3 normalOS   : NORMAL;
+                float2 uv         : TEXCOORD0;
+                #if defined(_NORMALMAP)
+                    float4 tangentOS : TANGENT;
+                #endif
+            };
+
+            struct SurfaceVaryings
+            {
+                float4 positionCS : SV_POSITION;
+                float3 positionWS : TEXCOORD0;
+                float3 normalWS   : TEXCOORD1;
+                float2 uv         : TEXCOORD2;
+                half   fog        : TEXCOORD3;
+                // The pattern is laid in the object's own space, so on a cabin or a
+                // helicopter it travels with the thing instead of swimming over it. Fused
+                // scenery is stored in world space, so there it is the world.
+                float3 positionOS : TEXCOORD4;
+                float3 normalOS   : TEXCOORD5;
+                #if defined(_NORMALMAP)
+                    float4 tangentWS : TEXCOORD6;
+                #endif
+            };
+
+            SurfaceVaryings Vert(SurfaceAttributes input)
+            {
+                SurfaceVaryings o;
+                VertexPositionInputs p = GetVertexPositionInputs(input.positionOS.xyz);
+                o.positionCS = p.positionCS;
+                o.positionWS = p.positionWS;
+                o.normalWS = TransformObjectToWorldNormal(input.normalOS);
+                o.uv = input.uv * _BaseMap_ST.xy + _BaseMap_ST.zw;
+                o.fog = ComputeFogFactor(p.positionCS.z);
+                o.positionOS = input.positionOS.xyz;
+                o.normalOS = input.normalOS;
+                #if defined(_NORMALMAP)
+                    o.tangentWS = float4(TransformObjectToWorldDir(input.tangentOS.xyz), input.tangentOS.w * GetOddNegativeScale());
+                #endif
+                return o;
+            }
+
+            // One face of the box projection: the grain pattern's slope there, turned into the
+            // object's space. A stretch below one draws the pattern out along v, as wood grain.
+            float3 ProjectedSlope(float3 p, float3 dpdx, float3 dpdy, float3 alongU, float3 alongV,
+                                  float inverseSize, half stretch, inout half height, half weight)
+            {
+                float2 scale = float2(inverseSize, inverseSize * stretch);
+                float2 uv = float2(dot(p, alongU), dot(p, alongV)) * scale;
+                float2 dx = float2(dot(dpdx, alongU), dot(dpdx, alongV)) * scale;
+                float2 dy = float2(dot(dpdy, alongU), dot(dpdy, alongV)) * scale;
+                half4 s = SAMPLE_TEXTURE2D_GRAD(_SnowGrainMap, sampler_SnowGrainMap, uv, dx, dy);
+                height += s.r * weight;
+                half2 g = (s.gb - 0.5h) * 2.0h;
+                return (alongU * g.x + alongV * (g.y * stretch)) * weight;
+            }
+
+            half4 Frag(SurfaceVaryings i) : SV_Target
+            {
+                float3 baseN = normalize(i.normalWS);
+                float3 toEye = GetCameraPositionWS() - i.positionWS;
+                float distanceToEye = length(toEye);
+                float3 viewDir = toEye / max(distanceToEye, 1e-4);
+                half night = saturate((half)_MountainNight);
+
+                half3 albedo = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).rgb * _BaseColor.rgb;
+                float3 normal = baseN;
+                #if defined(_NORMALMAP)
+                    half3 normalTS = UnpackNormalScale(SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, i.uv), _BumpScale);
+                    float3 bitangent = i.tangentWS.w * cross(baseN, i.tangentWS.xyz);
+                    normal = normalize(TransformTangentToWorld(normalTS, half3x3(i.tangentWS.xyz, bitangent, baseN)));
+                #endif
+
+                // Patches a few metres across: no two boards, stones or trees quite alike.
+                float3 p = i.positionOS;
+                half4 broad = SAMPLE_TEXTURE2D(_SnowDriftMap, sampler_SnowDriftMap, p.xz * (1.0 / 11.0));
+                half patch = broad.r - 0.5h;
+                half hue = saturate(0.5h + (broad.g - 0.5h) * 2.0h);
+                albedo *= 1.0h + patch * _Variation * 1.6h;
+                albedo *= lerp(half3(1.0h, 1.0h, 1.0h), lerp(half3(0.93h, 1.0h, 1.07h), half3(1.08h, 1.02h, 0.88h), hue), _Variation);
+
+                // Fine relief, close up only. The derivatives are taken outside the branch so
+                // the texture reads inside it stay legal everywhere.
+                #if defined(SHADER_API_GLES3) || defined(SHADER_API_MOBILE)
+                    const float reliefReach = 30.0;
+                #else
+                    const float reliefReach = 60.0;
+                #endif
+                half relief = saturate((half)(1.0 - distanceToEye / reliefReach)) * _DetailRelief;
+                float3 dpdx = ddx(p), dpdy = ddy(p);
+                half height = 0.5h;
+                if (relief > 0.001h)
+                {
+                    float3 nOS = normalize(i.normalOS);
+                    float3 w = nOS * nOS;
+                    w *= w;
+                    w /= max(w.x + w.y + w.z, 1e-4);
+                    float inverseSize = 1.0 / max(_DetailSize, 0.01);
+                    half stretch = lerp(1.0h, 0.12h, _Grain);
+                    half h = 0.0h;
+                    float3 slope;
+                    #if defined(SHADER_API_GLES3) || defined(SHADER_API_MOBILE)
+                        // The light build reads only the face the surface turns most toward.
+                        float3 alongU = float3(0, 0, 1), alongV = float3(0, 1, 0);
+                        if (w.y >= w.x && w.y >= w.z) alongV = float3(1, 0, 0);
+                        else if (w.z > w.x) alongU = float3(1, 0, 0);
+                        slope = ProjectedSlope(p, dpdx, dpdy, alongU, alongV, inverseSize, stretch, h, 1.0h);
+                    #else
+                        // Sides with the grain running up them; tops with it running along x.
+                        slope = ProjectedSlope(p, dpdx, dpdy, float3(0, 0, 1), float3(0, 1, 0), inverseSize, stretch, h, (half)w.x);
+                        slope += ProjectedSlope(p, dpdx, dpdy, float3(1, 0, 0), float3(0, 1, 0), inverseSize, stretch, h, (half)w.z);
+                        slope += ProjectedSlope(p, dpdx, dpdy, float3(0, 0, 1), float3(1, 0, 0), inverseSize, stretch, h, (half)w.y);
+                    #endif
+                    height = lerp(0.5h, h, saturate(relief * 4.0h));
+                    float3 slopeWS = TransformObjectToWorldNormal(slope, false);
+                    slopeWS -= normal * dot(normal, slopeWS);       // keep it along the surface
+                    normal = normalize(normal - slopeWS * (relief * 0.5));
+                }
+
+                half smoothness = _Smoothness + (height - 0.5h) * _RoughVariation * 0.6h + patch * _RoughVariation * 0.4h;
+                half metallic = _Metallic;
+                // Hollows in the grain see less sky; so do undersides and the inside of a crown.
+                half occlusion = saturate(1.0h - (0.5h - height) * relief * 0.6h);
+                occlusion *= lerp(1.0h, 0.35h + 0.65h * saturate((half)baseN.y * 0.5h + 0.5h), _Cavity);
+
+                // Snow lies where the face turns up enough, in drifts rather than a straight line.
+                half snow = 0.0h;
+                if (_SnowCover > 0.001h)
+                {
+                    half threshold = lerp(1.02h, 0.3h, _SnowCover);
+                    half lie = (half)baseN.y + patch * 0.45h + (height - 0.5h) * 0.25h - threshold;
+                    snow = smoothstep(0.0h, 0.1h, lie);
+                    // Melt-water darkens the wood or stone just past the snow's edge.
+                    half wet = saturate(1.0h - abs(lie + 0.06h) * 14.0h) * (1.0h - snow);
+                    albedo *= 1.0h - wet * 0.35h;
+                    smoothness = lerp(smoothness, max(smoothness, 0.62h), wet);
+
+                    float3 snowNormal = normalize(baseN + float3(0.5 - broad.g, 0.0, 0.5 - broad.b) * 0.25);
+                    normal = normalize(lerp(normal, snowNormal, (float)snow));
+                    albedo = lerp(albedo, _SnowColor.rgb * (1.0h + patch * 0.06h), snow);
+                    smoothness = lerp(smoothness, 0.3h, snow);
+                    metallic = lerp(metallic, 0.0h, snow);
+                    occlusion = lerp(occlusion, 1.0h, snow);
+                }
+
+                InputData inputData = (InputData)0;
+                inputData.positionWS = i.positionWS;
+                inputData.positionCS = i.positionCS;
+                inputData.normalWS = normal;
+                inputData.viewDirectionWS = viewDir;
+                inputData.shadowCoord = TransformWorldToShadowCoord(i.positionWS);
+                inputData.fogCoord = i.fog;
+                inputData.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(i.positionCS);
+                inputData.shadowMask = half4(1, 1, 1, 1);
+                half2 terrain = TerrainLightAt(i.positionWS);
+                half3 sky = SampleSH(normal);
+                inputData.bakedGI = sky * TerrainSkyShade(terrain.y);
+
+                SurfaceData surface = (SurfaceData)0;
+                surface.albedo = saturate(albedo);
+                surface.metallic = metallic;
+                surface.smoothness = saturate(smoothness);
+                surface.occlusion = occlusion;
+                surface.alpha = 1;
+                #if defined(_EMISSION)
+                    surface.emission = _EmissionColor.rgb;
+                #endif
+
+                // URP's own PBR, written out so the sun's shadow is read once and shared with
+                // the extra terms below, and so the far ridges' shade can dim the sun.
+                BRDFData brdf;
+                InitializeBRDFData(surface, brdf);
+                const BRDFData noCoat = (BRDFData)0;
+                half4 shadowMask = CalculateShadowMask(inputData);
+                AmbientOcclusionFactor aoFactor = CreateAmbientOcclusionFactor(inputData, surface);
+                Light mainLight = GetMainLight(inputData, shadowMask, aoFactor);
+                MixRealtimeAndBakedGI(mainLight, inputData.normalWS, inputData.bakedGI);
+                mainLight.distanceAttenuation *= terrain.x;
+
+                half3 colour = GlobalIllumination(brdf, noCoat, 0.0, inputData.bakedGI, aoFactor.indirectAmbientOcclusion,
+                                                  inputData.positionWS, inputData.normalWS, inputData.viewDirectionWS,
+                                                  inputData.normalizedScreenSpaceUV);
+                colour += LightingPhysicallyBased(brdf, mainLight, inputData.normalWS, inputData.viewDirectionWS);
+
+                #if defined(_ADDITIONAL_LIGHTS)
+                    uint pixelLightCount = GetAdditionalLightsCount();
+                    #if USE_CLUSTER_LIGHT_LOOP
+                    [loop] for (uint lightIndex = 0; lightIndex < min(URP_FP_DIRECTIONAL_LIGHTS_COUNT, MAX_VISIBLE_LIGHTS); lightIndex++)
+                    {
+                        CLUSTER_LIGHT_LOOP_SUBTRACTIVE_LIGHT_CHECK
+                        Light light = GetAdditionalLight(lightIndex, inputData, shadowMask, aoFactor);
+                        colour += LightingPhysicallyBased(brdf, light, inputData.normalWS, inputData.viewDirectionWS);
+                    }
+                    #endif
+                    LIGHT_LOOP_BEGIN(pixelLightCount)
+                        Light light = GetAdditionalLight(lightIndex, inputData, shadowMask, aoFactor);
+                        colour += LightingPhysicallyBased(brdf, light, inputData.normalWS, inputData.viewDirectionWS);
+                    LIGHT_LOOP_END
+                #endif
+                colour += surface.emission;
+
+                half3 sunLight = mainLight.color * (mainLight.shadowAttenuation * mainLight.distanceAttenuation);
+                half nDotL = (half)dot(normal, mainLight.direction);
+                half3 albedoNow = surface.albedo;
+
+                // Skin, ice and snow: light goes in, spreads and comes out a little past where
+                // the sun stops reaching, tinted by what it went through.
+                half scatter = max(_Scatter * (1.0h - snow), snow * 0.3h);
+                if (scatter > 0.001h)
+                {
+                    half wrap = saturate((nDotL + 0.5h) / 1.5h) - saturate(nDotL);
+                    half3 tint = lerp(_ScatterColor.rgb, half3(0.55h, 0.75h, 1.0h), snow);
+                    colour += albedoNow * tint * sunLight * (wrap * scatter * 0.6h);
+                }
+
+                // Needles glow when seen against the sun; a crown's own shadow only dims them.
+                if (_Translucency > 0.001h)
+                {
+                    half through = pow(max((half)saturate(dot(viewDir, -mainLight.direction)), 1e-4h), 4.0h) * 0.9h
+                                 + saturate(-nDotL) * 0.25h;
+                    half lit = lerp(0.35h, 1.0h, mainLight.shadowAttenuation) * mainLight.distanceAttenuation;
+                    colour += albedoNow * half3(1.1h, 1.35h, 0.6h) * mainLight.color
+                              * (through * lit * _Translucency * (1.0h - snow) * (1.0h - night * 0.8h));
+                }
+
+                // Cloth: fibres catch light at a grazing angle, a soft rim round the shape.
+                if (_Sheen > 0.001h)
+                {
+                    half rim = pow(max(1.0h - (half)saturate(dot(normal, viewDir)), 1e-4h), 3.0h);
+                    colour += (albedoNow * 0.5h + 0.06h) * (sky * occlusion + sunLight * saturate(nDotL))
+                              * (rim * _Sheen * 0.6h * (1.0h - snow));
+                }
+
+                // The same gentle aerial perspective as the snow before the fog proper.
+                half aerial = smoothstep(190.0h, 1350.0h, (half)distanceToEye) * 0.13h * (1.0h - night);
+                colour = lerp(colour, unity_FogColor.rgb, aerial);
+                colour = MixFog(colour, inputData.fogCoord);
+                return half4(max(colour, 0.0h), 1.0h);
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "ShadowCaster"
+            Tags { "LightMode" = "ShadowCaster" }
+            ZWrite On
+            ZTest LEqual
+            ColorMask 0
+            Cull [_Cull]
+
+            HLSLPROGRAM
+            #pragma vertex ShadowPassVertex
+            #pragma fragment ShadowPassFragment
+            #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
+            #include "Packages/com.unity.render-pipelines.universal/Shaders/ShadowCasterPass.hlsl"
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "DepthOnly"
+            Tags { "LightMode" = "DepthOnly" }
+            ZWrite On
+            ColorMask R
+            Cull [_Cull]
+
+            HLSLPROGRAM
+            #pragma vertex DepthOnlyVertex
+            #pragma fragment DepthOnlyFragment
+            #include "Packages/com.unity.render-pipelines.universal/Shaders/DepthOnlyPass.hlsl"
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "DepthNormals"
+            Tags { "LightMode" = "DepthNormals" }
+            ZWrite On
+            Cull [_Cull]
+
+            HLSLPROGRAM
+            #pragma vertex DepthNormalsVertex
+            #pragma fragment DepthNormalsFragment
+            #pragma multi_compile_fragment _ _GBUFFER_NORMALS_OCT
+            #include "Packages/com.unity.render-pipelines.universal/Shaders/DepthNormalsPass.hlsl"
+            ENDHLSL
+        }
+    }
+    FallBack "Universal Render Pipeline/Lit"
+}

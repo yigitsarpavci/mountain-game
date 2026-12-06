@@ -188,7 +188,7 @@ namespace Mountain
             if (!shades[corner]) shades[corner] = CornerShade(fromLeft, fromTop);
             var previous = GUI.color;
             colour.a *= Alpha;
-            GUI.color = colour;
+            GUI.color = Patch(colour);
             GUI.DrawTexture(rect, shades[corner], ScaleMode.StretchToFill, true);
             GUI.color = previous;
         }

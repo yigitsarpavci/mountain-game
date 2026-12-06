@@ -166,6 +166,38 @@ namespace Mountain
         public Vector2 HeliDrop;            // a high shoulder away from every run
         /// <summary>Further summits one can travel to: the place to stand and the way to face.</summary>
         public (string name, Vector2 at, float heading)[] Summits = System.Array.Empty<(string, Vector2, float)>();
+        /// <summary>Other named places one can travel to: sports grounds, the helipad and so on.</summary>
+        public (string name, Vector2 at, float heading, string about)[] Places = System.Array.Empty<(string, Vector2, float, string)>();
+        public const string HelipadPlace = "Helikopter Pisti", HeliDropPlace = "Heli-Ski İniş";
+        /// <summary>Timed race courses set on runs.</summary>
+        public CourseDef[] Courses = System.Array.Empty<CourseDef>();
+
+        /// <summary>
+        /// The places every map has (the helipad, the heli-ski drop) and the start of each race
+        /// course, with any of the map's own after them.
+        /// </summary>
+        protected void SetPlaces(params (string, Vector2, float, string)[] own)
+        {
+            var list = new List<(string, Vector2, float, string)>();
+            var toVillage = Village - Helipad;
+            var nearPad = Helipad + (toVillage.sqrMagnitude > 1f ? toVillage.normalized : Vector2.up) * 16f;
+            list.Add((HelipadPlace, nearPad, Mathf.Atan2(-toVillage.x, -toVillage.y) * Mathf.Rad2Deg, "Helikopter kalkış noktası"));
+            if (Heli != null)
+            {
+                var down = Heli.Outlet - HeliDrop;
+                list.Add((HeliDropPlace, HeliDrop, Mathf.Atan2(down.x, down.y) * Mathf.Rad2Deg, "Pist dışı zirve, derin toz kar"));
+            }
+            foreach (var course in Courses)
+            {
+                var run = Pistes[course.Piste];
+                float at = Mathf.Max(0f, course.From - 14f);
+                var way = run.DirectionAt(at);
+                list.Add((course.Name, run.PointAt(at), Mathf.Atan2(way.x, way.y) * Mathf.Rad2Deg,
+                          $"{RaceGates.Title(course.Kind)} parkuru, {run.Name} pistinde: kapılardan geç, süreni yen"));
+            }
+            list.AddRange(own);
+            Places = list.ToArray();
+        }
 
         /// <summary>The mountain's overall shape, before pistes, bumps and other detail.</summary>
         public float Base(float x, float z) => Base(x, z, out _);
@@ -193,7 +225,8 @@ namespace Mountain
 
     /// <summary>
     /// The first mountain: one summit that can be skied down in every direction, and west of
-    /// it, over a saddle, the far bigger Akdoruk with runs and lifts of its own.
+    /// it, over a saddle, the far bigger Akdoruk with runs and lifts of its own, and past that,
+    /// over a second saddle, Karadoruk, the tallest and steepest.
     /// </summary>
     public class ZirveMap : MapDefinition
     {
@@ -204,6 +237,12 @@ namespace Mountain
         public const float AkRise = 180f, AkHorn = 62f, AkGradient = 0.42f;
         const float AkRunOutStart = 1300f, AkRunOutEnd = 1420f, Saddle = 16f;
 
+        // Karadoruk: past Akdoruk to the west, the tallest and steepest of the three, with a
+        // broad rock horn on top. Its saddle with Akdoruk lies halfway between them.
+        public static readonly Vector2 KaPeak = new(-4700f, 0f);
+        public const float KaRise = 236f, KaHorn = 95f, KaGradient = 0.47f;
+        const float KaHornReach = 560f;
+
         public override MapId Id => MapId.Zirve;
         public override string Name => "Zirve Dağı";
         public override string SceneName => "Zirve";
@@ -211,14 +250,23 @@ namespace Mountain
         static Vector2 Polar(float angle, float radius) =>
             new(Mathf.Sin(angle * Mathf.Deg2Rad) * radius * Scale, Mathf.Cos(angle * Mathf.Deg2Rad) * radius * Scale);
 
-        public override Vector2[] Rounds => new[] { Vector2.zero, AkPeak };
+        public override Vector2[] Rounds => new[] { Vector2.zero, AkPeak, KaPeak };
 
-        public override Vector2 SummitOf(float x, float z) => OnAkdoruk(x, z) ? AkPeak : Vector2.zero;
+        public override Vector2 SummitOf(float x, float z) => PeakAt(x, z) switch { 1 => AkPeak, 2 => KaPeak, _ => Vector2.zero };
 
-        public override bool InResort(Vector2 at) => at.magnitude < Boundary || (at - AkPeak).magnitude < Boundary;
+        public override bool InResort(Vector2 at) =>
+            at.magnitude < Boundary || (at - AkPeak).magnitude < Boundary || (at - KaPeak).magnitude < Boundary;
 
-        /// <summary>Whether Akdoruk's flank, not Zirve's, makes the ground here.</summary>
-        public static bool OnAkdoruk(float x, float z) => AkBase(x, z) > ZirveBase(x, z);
+        /// <summary>Whose flank makes the ground here: 0 Zirve, 1 Akdoruk, 2 Karadoruk.</summary>
+        public static int PeakAt(float x, float z)
+        {
+            float zirve = ZirveBase(x, z), ak = AkBase(x, z), ka = KaBase(x, z);
+            if (ka > ak && ka > zirve) return 2;
+            return ak > zirve ? 1 : 0;
+        }
+
+        /// <summary>Whether Akdoruk's flank, not another's, makes the ground here.</summary>
+        public static bool OnAkdoruk(float x, float z) => PeakAt(x, z) == 1;
 
         Vector2 InRound(Vector2 at, Vector2 centre)
         {
@@ -230,8 +278,11 @@ namespace Mountain
         {
             if (EdgeDistance(at.x, at.y) <= Boundary) return at;
             var resort = InRound(at, Vector2.zero);
-            var west = InRound(at, AkPeak);
-            if ((at - west).sqrMagnitude < (at - resort).sqrMagnitude) resort = west;
+            foreach (var peak in new[] { AkPeak, KaPeak })
+            {
+                var west = InRound(at, peak);
+                if ((at - west).sqrMagnitude < (at - resort).sqrMagnitude) resort = west;
+            }
             if (Heli == null) return resort;
             var heli = Heli.ClampInside(at);
             return (at - heli).sqrMagnitude < (at - resort).sqrMagnitude ? heli : resort;
@@ -277,30 +328,40 @@ namespace Mountain
             return new Piste(name, Grade.Road, 13f, 0.06f, points.ToArray());
         }
 
-        static Vector2 AkPolar(float angle, float metres) =>
-            AkPeak + new Vector2(Mathf.Sin(angle * Mathf.Deg2Rad), Mathf.Cos(angle * Mathf.Deg2Rad)) * metres;
+        static Vector2 Around(Vector2 peak, float angle, float metres) =>
+            peak + new Vector2(Mathf.Sin(angle * Mathf.Deg2Rad), Mathf.Cos(angle * Mathf.Deg2Rad)) * metres;
+        static Vector2 AkPolar(float angle, float metres) => Around(AkPeak, angle, metres);
+        static Vector2 KaPolar(float angle, float metres) => Around(KaPeak, angle, metres);
 
         /// <summary>A run down Akdoruk: sets out on one bearing, arrives on another, winding on the way.</summary>
         static Piste AkRun(string name, Grade grade, float angle, float arriving, float halfWidth, float wiggle,
-                           float rough, float length, float from = 60f)
+                           float rough, float length, float from = 60f) =>
+            PeakRun(AkPeak, name, grade, angle, arriving, halfWidth, wiggle, rough, length, from);
+
+        /// <summary>A run down one of the western mountains.</summary>
+        static Piste PeakRun(Vector2 peak, string name, Grade grade, float angle, float arriving, float halfWidth, float wiggle,
+                             float rough, float length, float from = 60f)
         {
             var points = new List<Vector2>();
             for (float r = from; r < length + 1f; r += 30f)
             {
                 float t = Mathf.InverseLerp(from, length, r);
                 float swing = wiggle * Mathf.Sin((r - 40f) * 0.0125f) * Mathf.InverseLerp(60f, 230f, r);
-                points.Add(AkPolar(Mathf.LerpAngle(angle, arriving, t * t * (3f - 2f * t)) + swing, r));
+                points.Add(Around(peak, Mathf.LerpAngle(angle, arriving, t * t * (3f - 2f * t)) + swing, r));
             }
             return new Piste(name, grade, halfWidth, rough, points.ToArray());
         }
 
-        /// <summary>A road across Akdoruk from part way down one run to the foot of a lift.</summary>
-        static Piste AkRoad(string name, Piste from, float fromRadius, float toAngle, float toRadius)
+        static Piste AkRoad(string name, Piste from, float fromRadius, float toAngle, float toRadius) =>
+            PeakRoad(AkPeak, name, from, fromRadius, toAngle, toRadius);
+
+        /// <summary>A road across a western mountain from part way down one run to the foot of a lift.</summary>
+        static Piste PeakRoad(Vector2 peak, string name, Piste from, float fromRadius, float toAngle, float toRadius)
         {
             // Where the run it leaves crosses that distance from the summit.
             float along = 0f;
-            while (along < from.Length && (from.PointAt(along) - AkPeak).magnitude < fromRadius) along += 4f;
-            var start = from.PointAt(along) - AkPeak;
+            while (along < from.Length && (from.PointAt(along) - peak).magnitude < fromRadius) along += 4f;
+            var start = from.PointAt(along) - peak;
             float a = Mathf.Atan2(start.x, start.y) * Mathf.Rad2Deg, turn = Mathf.DeltaAngle(a, toAngle);
             var points = new List<Vector2>();
             const int steps = 18;
@@ -309,9 +370,33 @@ namespace Mountain
                 float t = i / (float)steps;
                 float across = Mathf.Lerp(t, t * t * (3f - 2f * t), 0.65f);
                 float bend = Mathf.Sin(t * Mathf.PI * 3f) * Mathf.Sin(t * Mathf.PI) * 1.6f;
-                points.Add(AkPolar(a + turn * across + bend, Mathf.Lerp(start.magnitude, toRadius, t)));
+                points.Add(Around(peak, a + turn * across + bend, Mathf.Lerp(start.magnitude, toRadius, t)));
             }
             return new Piste(name, Grade.Road, 13f, 0.06f, points.ToArray()) { Lit = false };
+        }
+
+        /// <summary>
+        /// Karadoruk's runs: long and steep, two blacks off the horn. None is floodlit: the
+        /// mountain closes at dusk.
+        /// </summary>
+        static Piste[] KaPistes()
+        {
+            var gecit = PeakRun(KaPeak, "Geçit", Grade.Blue, 55f, 72f, 28f, 9f, 0.14f, 1150f);
+            var karakis = PeakRun(KaPeak, "Karakış", Grade.Black, 122f, 126f, 16f, 6f, 0.7f, 1100f, 70f);
+            var cig = PeakRun(KaPeak, "Çığ Yolu", Grade.Red, 162f, 168f, 21f, 8f, 0.32f, 1150f);
+            var vadi = PeakRun(KaPeak, "Uzun Vadi", Grade.Red, 240f, 248f, 22f, 10f, 0.28f, 1170f);
+            var duvar = PeakRun(KaPeak, "Kuzey Duvarı", Grade.Black, 326f, 330f, 16f, 5f, 0.72f, 1090f, 70f);
+            var all = new[]
+            {
+                gecit, karakis, cig, vadi, duvar,
+                PeakRoad(KaPeak, "Geçit Yolu", gecit, 660f, 25f, 1085f),
+                PeakRoad(KaPeak, "Karakış Yolu", karakis, 700f, 95f, 1085f),
+                PeakRoad(KaPeak, "Çığ Yolu Geçişi", cig, 660f, 195f, 1085f),
+                PeakRoad(KaPeak, "Vadi Geçişi", vadi, 660f, 280f, 1085f),
+                PeakRoad(KaPeak, "Duvar Yolu", duvar, 700f, 290f, 1085f)
+            };
+            foreach (var run in all) run.Lit = false;
+            return all;
         }
 
         /// <summary>Akdoruk's runs; only the long way down to the saddle is floodlit.</summary>
@@ -360,6 +445,10 @@ namespace Mountain
             var ak = AkPistes();
             System.Array.Resize(ref Pistes, akFirst + ak.Length);
             ak.CopyTo(Pistes, akFirst);
+            int kaFirst = Pistes.Length;
+            var ka = KaPistes();
+            System.Array.Resize(ref Pistes, kaFirst + ka.Length);
+            ka.CopyTo(Pistes, kaFirst);
             Lifts = new[]
             {
                 new LiftDef("Zirve Gondolu", LiftKind.Gondola, Polar(45f, 780f), Polar(45f, 25f)),
@@ -374,43 +463,60 @@ namespace Mountain
                 new LiftDef("Boğaz Telesiyej", LiftKind.Chair, Polar(281f, 755f), Polar(281f, 27f)),
                 new LiftDef("Buz Telesiyej", LiftKind.Chair, AkPolar(350f, 1085f), AkPolar(350f, 32f)),
                 new LiftDef("Dere Telesiyej", LiftKind.Chair, AkPolar(261f, 1085f), AkPolar(261f, 32f)),
-                new LiftDef("Kuzgun Telesiyej", LiftKind.Chair, AkPolar(168f, 1080f), AkPolar(168f, 32f))
+                new LiftDef("Kuzgun Telesiyej", LiftKind.Chair, AkPolar(168f, 1080f), AkPolar(168f, 32f)),
+                new LiftDef("Karadoruk Gondolu", LiftKind.Gondola, KaPolar(90f, 1085f), KaPolar(90f, 32f)),
+                new LiftDef("Kara Telesiyej", LiftKind.Chair, KaPolar(20f, 1085f), KaPolar(20f, 32f)),
+                new LiftDef("Çığ Telesiyej", LiftKind.Chair, KaPolar(200f, 1085f), KaPolar(200f, 32f)),
+                new LiftDef("Batı Telesiyej", LiftKind.Chair, KaPolar(285f, 1085f), KaPolar(285f, 32f))
             };
             Kickers = new[] { (0, 150f), (0, 330f), (1, 300f), (4, 420f), (7, 330f), (3, 95f), (3, 150f), (3, 515f), (3, 640f),
-                              (akFirst, 520f), (akFirst + 3, 430f) };
+                              (akFirst, 520f), (akFirst + 3, 430f), (kaFirst, 560f), (kaFirst + 3, 480f) };
             ParkPiste = 3;
-            Summits = new[] { ("Akdoruk", AkPolar(76f, 9f), 70f) };
+            Summits = new[] { ("Akdoruk", AkPolar(76f, 9f), 70f), ("Karadoruk", KaPolar(60f, 9f), 55f) };
             Spawn = new Vector2(0f, 7f);
             Village = Polar(45f, 882f);
             VillageYaw = 225f;          // the street faces back up toward the lift
             Helipad = Village + new Vector2(94f, -33f);
             EastExtra = 960f;
-            WestExtra = -AkPeak.x;
+            WestExtra = -KaPeak.x;
             var outlet = new Vector2(1120f * Mathf.Sin(110f * Mathf.Deg2Rad), 1120f * Mathf.Cos(110f * Mathf.Deg2Rad));
             Heli = new HeliMountain(outlet, 110f, 30f, 860f, HeliMountain.ZirveKnots, 45f, 50f, 220f, ResortBase);
             HeliDrop = Heli.Drop;
+            Courses = new[]
+            {
+                new CourseDef("Vadi Slalomu", CourseKind.Slalom, 4, 480f, 760f),
+                new CourseDef("Boğaz Dev Slalomu", CourseKind.GiantSlalom, akFirst, 600f, 1180f),
+                new CourseDef("Karadoruk Süper-G", CourseKind.SuperG, kaFirst + 2, 140f, 1320f)
+            };
+            // Exit points for the wingsuit: the edge of a horn, with a long open face below.
+            SetPlaces(("Karadoruk Wingsuit Çıkışı", KaPolar(140f, 45f), 140f, "Wingsuit: I ile atla, Boşluk ile paraşütü aç"),
+                      ("Akdoruk Wingsuit Çıkışı", AkPolar(215f, 40f), 215f, "Wingsuit: I ile atla, Boşluk ile paraşütü aç"));
         }
 
         static float ZirveBase(float x, float z) =>
             -Gradient * SlopeDistance(Mathf.Sqrt(x * x + z * z), RunOutStart, RunOutEnd);
 
-        static float AkBase(float x, float z)
+        static float AkBase(float x, float z) => PeakBase(x, z, AkPeak, AkRise, AkHorn, 460f, AkGradient);
+        static float KaBase(float x, float z) => PeakBase(x, z, KaPeak, KaRise, KaHorn, KaHornReach, KaGradient);
+
+        static float PeakBase(float x, float z, Vector2 peak, float rise, float hornHeight, float hornReach, float gradient)
         {
-            float dx = x - AkPeak.x, dz = z - AkPeak.y;
+            float dx = x - peak.x, dz = z - peak.y;
             float radius = Mathf.Sqrt(dx * dx + dz * dz);
-            float horn = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(30f, 460f, radius));
-            // Far past its own foot it sinks away, so it never lifts the ground round Zirve.
+            float horn = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(30f, hornReach, radius));
+            // Far past its own foot it sinks away, so it never lifts the ground round the others.
             float sink = 0.1f * Mathf.Max(0f, radius - 1470f);
-            return AkRise + AkHorn * horn - AkGradient * SlopeDistance(radius, AkRunOutStart, AkRunOutEnd) - sink;
+            return rise + hornHeight * horn - gradient * SlopeDistance(radius, AkRunOutStart, AkRunOutEnd) - sink;
         }
 
-        static float ResortBase(float x, float z)
+        /// <summary>The higher of two flanks, the crease between them rounded into a saddle.</summary>
+        static float SaddleMax(float a, float b)
         {
-            float a = ZirveBase(x, z), b = AkBase(x, z);
-            // Where the two flanks meet the crease is rounded into a saddle.
             float h = Mathf.Max(0f, Saddle - Mathf.Abs(a - b)) / Saddle;
             return Mathf.Max(a, b) + h * h * Saddle * 0.25f;
         }
+
+        static float ResortBase(float x, float z) => SaddleMax(SaddleMax(ZirveBase(x, z), AkBase(x, z)), KaBase(x, z));
 
         protected override float ResortHeight(float x, float z) => ResortBase(x, z);
 
@@ -427,30 +533,30 @@ namespace Mountain
             return runOutStart - SummitRadius - blend * 0.5f + t - t * t / (2f * run);
         }
 
-        static float FromAk(float x, float z) => new Vector2(x - AkPeak.x, z - AkPeak.y).magnitude;
+        static float From(Vector2 peak, float x, float z) => new Vector2(x - peak.x, z - peak.y).magnitude;
 
         public override float EdgeDistance(float x, float z)
         {
-            float resort = Mathf.Min(Mathf.Sqrt(x * x + z * z), FromAk(x, z));
+            float resort = Mathf.Min(Mathf.Sqrt(x * x + z * z), Mathf.Min(From(AkPeak, x, z), From(KaPeak, x, z)));
             return Heli != null ? Mathf.Min(resort, Heli.EdgeDistance(x, z, Boundary)) : resort;
         }
 
         public override float RoughFade(float x, float z)
         {
-            bool ak = OnAkdoruk(x, z);
-            float radius = ak ? FromAk(x, z) : Mathf.Sqrt(x * x + z * z);
+            int peak = PeakAt(x, z);
+            float radius = From(SummitOf(x, z), x, z);
             return Mathf.InverseLerp(SummitRadius + 8f, 90f, radius)
-                   * Mathf.Lerp(1f, 0.25f, ak ? Mathf.InverseLerp(1170f, 1330f, radius) : Mathf.InverseLerp(RunOutStart, RunOutEnd, radius));
+                   * Mathf.Lerp(1f, 0.25f, peak > 0 ? Mathf.InverseLerp(1170f, 1330f, radius) : Mathf.InverseLerp(RunOutStart, RunOutEnd, radius));
         }
 
         public override float Altitude(float y) => 2400f + y;
 
         public override bool Treeline(float x, float z)
         {
-            // Akdoruk's top is bare rock and snow far further down than Zirve's.
-            bool ak = OnAkdoruk(x, z);
-            float radius = ak ? FromAk(x, z) : Mathf.Sqrt(x * x + z * z);
-            if (radius > (ak ? 430f : 180f) && radius < PlayEdge + 60f) return true;
+            // The western tops are bare rock and snow far further down than Zirve's.
+            int peak = PeakAt(x, z);
+            float radius = From(SummitOf(x, z), x, z);
+            if (radius > peak switch { 1 => 430f, 2 => 540f, _ => 180f } && radius < PlayEdge + 60f) return true;
             if (Heli != null)
             {
                 Heli.Polar(x, z, out float d, out float phi);
@@ -538,6 +644,12 @@ namespace Mountain
             EastExtra = 960f;
             Heli = new HeliMountain(new Vector2(560f, 820f), 115f, 28f, 1400f, HeliMountain.BanskoKnots, 55f, 55f, 260f, ResortBase);
             HeliDrop = Heli.Drop;
+            Courses = new[]
+            {
+                new CourseDef("Plato Slalomu", CourseKind.Slalom, 0, 300f, 620f),
+                new CourseDef("Tomba Dev Slalomu", CourseKind.GiantSlalom, 3, 220f, 900f)
+            };
+            SetPlaces();
         }
 
         static float ResortBase(float x, float z)

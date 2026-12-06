@@ -12,7 +12,7 @@ namespace Mountain
         /// <summary>Set by tests and tools to drive the rider without a keyboard.</summary>
         [System.NonSerialized] public RiderInput? Override;
 
-        bool jump, toggle, board, atv, car, sled, carry, reset, sledge, horse, wing;
+        bool jump, toggle, board, atv, car, sled, carry, reset, sledge, horse, wing, suit;
         int station;
 
         void Update()
@@ -20,7 +20,7 @@ namespace Mountain
             // Do not latch inputs while a menu or overlay is open, or on the frame it closes.
             if (InteractionSystem.MenuOpen || MapView.IsOpen || PrototypeHud.HelpOpen || GameMenu.IsOpen || GameMenu.ClosedFrame == Time.frameCount)
             {
-                jump = toggle = board = atv = car = sled = carry = reset = sledge = horse = wing = false;
+                jump = toggle = board = atv = car = sled = carry = reset = sledge = horse = wing = suit = false;
                 station = 0;
                 return;
             }
@@ -38,6 +38,7 @@ namespace Mountain
                     sledge |= pad.dpad.left.wasPressedThisFrame;
                     horse |= pad.dpad.right.wasPressedThisFrame;
                     wing |= pad.dpad.up.wasPressedThisFrame;
+                    suit |= pad.dpad.down.wasPressedThisFrame;
                 }
                 else
                 {
@@ -59,6 +60,7 @@ namespace Mountain
             sledge |= kb.lKey.wasPressedThisFrame;
             horse |= kb.pKey.wasPressedThisFrame;
             wing |= kb.oKey.wasPressedThisFrame;
+            suit |= kb.iKey.wasPressedThisFrame;
             carry |= kb.nKey.wasPressedThisFrame;
             reset |= kb.rKey.wasPressedThisFrame;
             for (int i = 0; i < 9; i++)         // Digit1..Digit9 are numbered in a row
@@ -73,7 +75,7 @@ namespace Mountain
                 var once = forced;
                 once.JumpPressed = once.ToggleSkiPressed = once.ResetPressed = false;
                 once.ToggleSnowboardPressed = once.ToggleAtvPressed = once.ToggleCarPressed = once.ToggleCarryPressed = once.ToggleSnowmobilePressed = false;
-                once.ToggleSledPressed = once.ToggleHorsePressed = once.ToggleWingPressed = false;
+                once.ToggleSledPressed = once.ToggleHorsePressed = once.ToggleWingPressed = once.ToggleWingsuitPressed = false;
                 once.StationPressed = 0;
                 Override = once;
                 return forced;
@@ -82,7 +84,7 @@ namespace Mountain
             // While a window is open the keys belong to it, not to the rider.
             if (InteractionSystem.MenuOpen || MapView.IsOpen || PrototypeHud.HelpOpen || GameMenu.IsOpen)
             {
-                jump = toggle = board = atv = car = sled = carry = reset = sledge = horse = wing = false;
+                jump = toggle = board = atv = car = sled = carry = reset = sledge = horse = wing = suit = false;
                 station = 0;
                 return default;
             }
@@ -91,9 +93,9 @@ namespace Mountain
             {
                 JumpPressed = jump, ToggleSkiPressed = toggle, ResetPressed = reset, StationPressed = station,
                 ToggleSnowboardPressed = board, ToggleAtvPressed = atv, ToggleCarPressed = car, ToggleCarryPressed = carry, ToggleSnowmobilePressed = sled,
-                ToggleSledPressed = sledge, ToggleHorsePressed = horse, ToggleWingPressed = wing
+                ToggleSledPressed = sledge, ToggleHorsePressed = horse, ToggleWingPressed = wing, ToggleWingsuitPressed = suit
             };
-            jump = toggle = board = atv = car = sled = carry = reset = sledge = horse = wing = false;
+            jump = toggle = board = atv = car = sled = carry = reset = sledge = horse = wing = suit = false;
             station = 0;
 
             var kb = Keyboard.current;

@@ -4,7 +4,7 @@
 [![Unity](https://img.shields.io/badge/Engine-Unity%206%20(URP)-000000?logo=unity&logoColor=white)](#build--run)
 [![EditMode Tests](https://img.shields.io/badge/Tests-517%20EditMode-brightgreen)](#tests--builds)
 
-An open-world alpine sports game built in **Unity 6 (URP)** with **C#** and custom **HLSL** shaders. Ski or snowboard across two large maps (41 pistes and link trails served by 25 lifts of five types), drop into off-piste heli-ski bowls, and unwind in a base village with a lodge lounge and mini-games. Maps, models and textures are generated from code; sounds are CC0 recordings. A desktop game, alone or with friends online: it runs on macOS, and the same project builds for other desktop systems.
+An open-world alpine sports game built in **Unity 6 (URP)** with **C#** and custom **HLSL** shaders. Ski or snowboard across two large maps (51 pistes and link trails served by 29 lifts of five types), drop into off-piste heli-ski bowls, and unwind in a base village with a lodge lounge and mini-games. Maps, models and textures are generated from code; sounds are CC0 recordings. A desktop game, alone or with friends online: it runs on macOS, and the same project builds for other desktop systems.
 
 ## Play
 
@@ -41,7 +41,7 @@ An open-world alpine sports game built in **Unity 6 (URP)** with **C#** and cust
 
 ## Maps
 
-- **Zirve Mountain:** Two peaks joined by a saddle: Zirve, and the far bigger **Akdoruk** (about 600 m of descent) to the west, each skiable in every direction. Features **25 pistes and link trails**, **13 lifts**, a **Snow Park** (jumps, rails, halfpipe), and an off-piste **heli-ski mountain** to the east with powder snow, chutes, and an open bowl feeding back into the Valley Chairlift.
+- **Zirve Mountain:** Three peaks joined by saddles: Zirve, the far bigger **Akdoruk** (about 600 m of descent) to the west, and beyond it the tallest and steepest, **Karadoruk** (about 2730 m, two black runs off its rock horn), each skiable in every direction. Ringed by high ranges whose shade reaches across the valleys at dawn and dusk. Features **35 pistes and link trails**, **17 lifts**, a **Snow Park** (jumps, rails, halfpipe), and an off-piste **heli-ski mountain** to the east with powder snow, chutes, and an open bowl feeding back into the Valley Chairlift.
 - **Bansko:** A stylized map inspired by Bansko, Bulgaria. Uses real piste names but is **not to scale** and is not an official trail map. Features **16 pistes and link trails**, **12 lifts**, and an off-piste **heli-ski mountain** to the east.
 
 Switch between maps anytime using the button inside the interactive map (`M`).
@@ -56,6 +56,8 @@ Switch between maps anytime using the button inside the interactive map (`M`).
 - Air spins, flips, and grabs with trick scoring (stationary hops do not award points).
 - Park rail grinding with aligned entry and natural exit physics.
 - Sledding, horseback riding (slope-aware walk, trot, canter, gallop), speed-riding wing (dive/glide/stall aerodynamics), and heli-skiing on eastern off-piste powder.
+- **Wingsuit** flying (`I`): dive off a summit exit or out of a jump, bank through turns at about 140 km/h on a near 3:1 glide, flare, then open the canopy (`Space`) to land; touching down fast in the suit is a fall.
+- **Race courses** with timing gates: slalom, giant slalom and super-G set on real runs, red and blue poles that bend when hit, missed-gate penalties and a best time kept for each course.
 - ATV, car, and snowmobile with snow-traction acceleration, braking, and obstacle collision handling.
 - Carrying skis/snowboards in hand or strapped to the back; crash animations with detaching gear and fall-height checks across all modes.
 
@@ -68,8 +70,8 @@ Switch between maps anytime using the button inside the interactive map (`M`).
 **World & Atmosphere**
 - Four times of day (sunrise, day, sunset, night) and five weather presets (clear, cloudy, snowfall, blizzard, fog) that dynamically affect wind and snow friction.
 - Night-lit pistes, sun lens flare, custom HLSL snow/sky/lamp/sign shaders.
-- Persistent ski, foot, tire, and hoof tracks; snow spray particles; bendable piste flags; trail gates, junction signs, and click-to-teleport map.
-- Autonomous NPCs: skiers who ski in company and rest at the edge of a run, villagers who queue, eat, drink, sit and wave, and lift riders, all with obstacle avoidance.
+- Persistent ski, foot, tire, and hoof tracks; snow spray particles; bendable piste flags; trail gates, junction signs, and a click-to-teleport map (the top or foot of any run or lift, summits, race starts, wingsuit exits, the helipad and the heli-ski drop).
+- Autonomous NPCs: skiers of every skill level (from snowploughing beginners to carving experts) who ski in company and rest at the edge of a run, villagers who queue, eat, drink, sit and wave, and lift riders, all with obstacle avoidance.
 - Recorded sounds that carry as far as the real thing; your place, score, time of day and weather are saved.
 
 **Base Village**

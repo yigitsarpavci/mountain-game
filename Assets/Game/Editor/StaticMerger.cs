@@ -20,7 +20,7 @@ namespace Mountain.EditorTools
         static readonly HashSet<Renderer> zoned = new();
         static readonly Dictionary<string, (Mesh mesh, Material[] materials)> shared = new();
         static Mesh smallBall, smallCapsule;
-        static string fusedPath;
+        static string fusedPath, folderPath;
         static bool fusedSaved;
 
         /// <summary>Forgets the last map's zones and shared meshes. Call before building one.</summary>
@@ -30,13 +30,19 @@ namespace Mountain.EditorTools
             zoned.Clear();
             shared.Clear();
             smallBall = smallCapsule = null;
+            folderPath = folder;
             fusedPath = $"{folder}/Fused.asset";
             AssetDatabase.DeleteAsset(fusedPath);
             fusedSaved = false;
         }
 
         /// <summary>Adds the object that does the distance culling, once everything is built.</summary>
-        public static void Finish() => new GameObject("Distance Culler").AddComponent<DistanceCuller>().zones = zones.ToArray();
+        public static void Finish()
+        {
+            new GameObject("Distance Culler").AddComponent<DistanceCuller>().zones = zones.ToArray();
+            // Every material of the map exists by now, so this is where they get their final look.
+            if (folderPath != null) VisualBuilder.DressMaterials(folderPath);
+        }
 
         public static bool IsZoned(Renderer renderer) => zoned.Contains(renderer);
 

@@ -34,8 +34,11 @@ namespace Mountain
         public Transform Craft => craft && craft.gameObject.activeInHierarchy ? craft : null;
         public RiderState Last => last;
 
+        string lastMap;
+
         public void Take(in RiderState state)
         {
+            if (lastMap == null || last.Map != state.Map) lastMap = state.Map.ToString();
             last = state;
             age = 0f;
             HeardAt = Time.unscaledTime;
@@ -46,7 +49,7 @@ namespace Mountain
         {
             if (!known) return;
             age += dt;
-            bool here = last.Map.ToString() == map;
+            bool here = lastMap == map;
             if (!here) { if (holder) holder.gameObject.SetActive(false); return; }
             if (!holder && !Build()) return;
             if (!holder.gameObject.activeSelf) { holder.gameObject.SetActive(true); puppet.Snap(); worn = false; }
@@ -212,6 +215,10 @@ namespace Mountain
             fall = FallFrame.Empty();
             fallShown = worn = false;
             craft = null;
+            // The scene that held them is gone: their sounds went with it.
+            sounds = null;
+            rotorNoise = null;
+            mainRotor = tailRotor = null;
 
             tag = holder.gameObject.AddComponent<NameTag>();
             tag.Player = Id;

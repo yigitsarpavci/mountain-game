@@ -108,7 +108,7 @@ namespace Mountain
             if (Time.time - thudAt < 0.11f) return;     // one blow, not one for every joint
             thudAt = Time.time;
             thuds.pitch = Random.Range(0.8f, 1.2f);
-            thuds.PlayOneShot(thud, Mathf.Clamp01((speed - 1.8f) / 8f) * 0.8f);
+            thuds.PlayOneShot(thud, Mathf.Clamp01((speed - 1.8f) / 8f) * 0.8f * GameSettings.Effects);
         }
 
         /// <summary>Coming down leaves a dent and throws up a radial spray + powder cloud scaled with impact.</summary>
@@ -422,6 +422,7 @@ namespace Mountain
             UpdateWindAndSurface();
             LeaveMarks();
             prints.Flush();     // after the animator's footfalls and landings too
+            trackL?.Flush(); trackR?.Flush(); frontTrackL?.Flush(); frontTrackR?.Flush();
         }
 
         void UpdateWindAndSurface()

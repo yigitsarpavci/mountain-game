@@ -178,6 +178,9 @@ namespace Mountain
         /// on a chair. Below zero when playing alone.</summary>
         public static double SharedTime = -1d;
 
+        /// <summary>Someone is stepping on: the carriers must not jump about under them yet.</summary>
+        public bool Held { get; set; }
+
         void FixedUpdate()
         {
             clock += Time.fixedDeltaTime * Rate;
@@ -185,7 +188,7 @@ namespace Mountain
             float period = Loop.Period;
             float error = Mathf.Repeat((float)(SharedTime % period) - clock + period * 0.5f, period) - period * 0.5f;
             // Far out (just joined, or after hurrying a ride): jump, but never under the player.
-            if (Mathf.Abs(error) > 2f) { if (ridden < 0) clock += error; }
+            if (Mathf.Abs(error) > 2f) { if (ridden < 0 && !Held) clock += error; }
             else if (Mathf.Abs(error) > 0.05f) clock += Mathf.Sign(error) * Time.fixedDeltaTime * 0.1f;
         }
 

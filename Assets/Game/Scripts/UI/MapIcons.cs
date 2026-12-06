@@ -13,7 +13,7 @@ namespace Mountain
 
         static Texture2D circle, ring;
         static Texture2D gondola, chair, tBar, platter, ropeTow;
-        static Texture2D summit, village, casino, cafe, heli;
+        static Texture2D summit, village, casino, cafe, heli, sport;
         static Texture2D playerArrow, compass;
 
         public static Texture2D Circle => Ensure(ref circle, "MapIcon_Circle", BuildCircle);
@@ -28,6 +28,7 @@ namespace Mountain
         public static Texture2D Casino => Ensure(ref casino, "MapIcon_Casino", BuildCasino);
         public static Texture2D Cafe => Ensure(ref cafe, "MapIcon_Cafe", BuildCafe);
         public static Texture2D Heli => Ensure(ref heli, "MapIcon_Heli", BuildHeli);
+        public static Texture2D Sport => Ensure(ref sport, "MapIcon_Sport", BuildSport);
         public static Texture2D PlayerArrow => Ensure(ref playerArrow, "MapIcon_PlayerArrow", BuildPlayerArrow);
         public static Texture2D Compass => Ensure(ref compass, "MapIcon_Compass", BuildCompass);
 
@@ -46,6 +47,7 @@ namespace Mountain
             MapLandmarkKind.Village => Village,
             MapLandmarkKind.Casino => Casino,
             MapLandmarkKind.Cafe => Cafe,
+            MapLandmarkKind.Sport => Sport,
             _ => Heli
         };
 
@@ -192,6 +194,26 @@ namespace Mountain
             float notch3 = SdSegment(p, new Vector2(0.08f, 0.20f), new Vector2(0.24f, 0.04f), 0.055f);
             float ridge = Mathf.Min(notch1, Mathf.Min(notch2, notch3));
             return Mathf.Max(mtn, -ridge);
+        });
+
+        static Texture2D BuildSport() => RenderWhiteMask(Size, p =>
+        {
+            // A snowflake: three bars through the middle, each with a pair of short twigs.
+            float d = float.MaxValue;
+            for (int k = 0; k < 3; k++)
+            {
+                float a = k * Mathf.PI / 3f + Mathf.PI * 0.5f;
+                var u = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
+                d = Mathf.Min(d, SdSegment(p, -u * 0.8f, u * 0.8f, 0.09f));
+                foreach (float end in new[] { 1f, -1f })
+                {
+                    var at = u * (0.5f * end);
+                    var side = new Vector2(-u.y, u.x);
+                    d = Mathf.Min(d, SdSegment(p, at, at + (u * end + side) * 0.24f, 0.07f));
+                    d = Mathf.Min(d, SdSegment(p, at, at + (u * end - side) * 0.24f, 0.07f));
+                }
+            }
+            return Mathf.Min(d, SdCircle(p, Vector2.zero, 0.16f));
         });
 
         static Texture2D BuildVillage() => RenderWhiteMask(Size, p =>

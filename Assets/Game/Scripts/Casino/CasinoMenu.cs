@@ -208,11 +208,8 @@ namespace Mountain
                 blackjack.StandAll();
                 Wallet.WinChips(blackjack.Payout);
             }
-            if (poker != null && !poker.Over)
-            {
-                Wallet.WinChips(poker.PlayerPaid);
-                poker.Fold();
-            }
+            // A poker hand walked away from is folded, as getting up from the table does: what was bet is lost.
+            if (poker != null && !poker.Over) poker.Fold();
             Wallet.WinChips(owed);
             owed = 0;
             owedAt = null;

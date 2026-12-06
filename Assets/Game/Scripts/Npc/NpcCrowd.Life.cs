@@ -211,6 +211,32 @@ namespace Mountain
             return among[(int)(Rhythm.Hash(p.seed + 23, index) * among.Length) % among.Length];
         }
 
+        /// <summary>
+        /// How far someone out walking is into a moment of standing to look about, 0..1: now
+        /// and then, at moments of their own, they slow to a stand for a few seconds.
+        /// </summary>
+        static float Hesitation(Person p, float clock)
+        {
+            const float length = 4.5f;
+            float since = Rhythm.Since(clock, p.seed + 31, 38f, length, out int index);
+            if (since < 0f || since >= length || Rhythm.Hash(index, p.seed + 32) > 0.3f) return 0f;
+            return Mathf.SmoothStep(0f, 1f, Mathf.Min(since, length - since) / 1.2f);
+        }
+
+        /// <summary>
+        /// A short glance aside while walking, deg (positive to the right), or 0 between glances.
+        /// Each picks their own moments, side and how far they turn.
+        /// </summary>
+        static float Glance(Person p, float clock)
+        {
+            const float length = 1.8f;
+            float since = Rhythm.Since(clock, p.seed + 41, 7.5f, length, out int index);
+            if (since < 0f || since >= length || Rhythm.Hash(index, p.seed + 42) > 0.45f) return 0f;
+            float side = Rhythm.Hash(p.seed + 43, index) < 0.5f ? -1f : 1f;
+            float far = Mathf.Lerp(22f, 55f, Rhythm.Hash(index, p.seed + 44));
+            return side * far * Mathf.SmoothStep(0f, 1f, Mathf.Min(since, length - since) / 0.5f);
+        }
+
         static readonly Gesture[] Waiting = { Gesture.Warm, Gesture.Hips, Gesture.Watch, Gesture.Warm, Gesture.Goggles };
         static readonly Gesture[] Loitering = { Gesture.Goggles, Gesture.Stretch, Gesture.Watch, Gesture.Warm, Gesture.Hips, Gesture.Point };
         static readonly Gesture[] Looking = { Gesture.Point, Gesture.Hips, Gesture.Point };

@@ -163,6 +163,7 @@ namespace Mountain
 
         void CancelBoarding()
         {
+            if (waiting) waiting.Held = false;
             waiting = null;
             if (!walkingToChair) return;
             walkingToChair = false;
@@ -175,6 +176,7 @@ namespace Mountain
         void StartWalkToChair(float seconds)
         {
             walkingToChair = true;
+            waiting.Held = true;
             walkTimer = 0f;
             walkLength = Mathf.Max(0.6f, seconds);
             walkFrom = rider.Body.position;
@@ -189,6 +191,7 @@ namespace Mountain
             if (!rider.Carried)         // left with R or a station key
             {
                 walkingToChair = false;
+                if (waiting) waiting.Held = false;
                 waiting = null;
                 return;
             }
@@ -283,6 +286,7 @@ namespace Mountain
             if (riding) riding.PassengerSeat = Vector3.zero;
             boardingCabin = false;
             riding.Rate = 1f;
+            riding.Held = false;
             riding.SetPassenger(-1, null);
             riding = null;
             view.FirstPerson = false;
@@ -340,6 +344,7 @@ namespace Mountain
         {
             riding = waiting;
             waiting = null;
+            riding.Held = true;
             carrier = index;
             Progress = 0f;
             var onCarrier = RiderPoint(riding.DistanceOf(carrier, riding.Clock));

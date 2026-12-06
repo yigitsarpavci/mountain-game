@@ -95,7 +95,9 @@ namespace Mountain.EditorTools
             effects.chunkMaterial = MakeClodMaterial();
             rider.gameObject.AddComponent<RiderAudio>().motor = rider;
             BuildCamera(rider, flake);
-            MakePolesBendable(rider, "Flags", "Piste Markers");
+            CourseBuilder.Build(MakeMaterial);
+            rider.gameObject.AddComponent<RaceCourses>().rider = rider;
+            MakePolesBendable(rider, "Flags", "Piste Markers", CourseBuilder.Group);
             BuildEnvironment(rider, sun, flake);
             VisualBuilder.SetUpPicture(Folder, Camera.main);
             var environment = Object.FindAnyObjectByType<EnvironmentController>();
@@ -142,6 +144,9 @@ namespace Mountain.EditorTools
             wing.first = MakeMaterial("WingA", new Color(0.95f, 0.35f, 0.05f), 0.25f);
             wing.second = MakeMaterial("WingB", new Color(0.05f, 0.3f, 0.62f), 0.25f);
             wing.line = dark;
+            var suit = rider.gameObject.AddComponent<WingsuitVisual>();
+            suit.motor = rider;
+            suit.cloth = MakeMaterial("WingsuitCloth", new Color(0.95f, 0.78f, 0.05f), 0.3f);
             BuildOnlineFigure(casinoFloor.crowd.template, wing, jacket, dark);
             BuildHeli(rider, flake, casinoFloor.crowd);
             SummitBuilder.Build(Folder, MakeMaterial, MakeGlass, MakePlanks(), casinoFloor.crowd);

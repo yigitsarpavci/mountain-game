@@ -1,0 +1,52 @@
+using UnityEngine;
+
+namespace Mountain
+{
+    /// <summary>
+    /// A wingsuit flown as a point mass: lift across the air flow, drag along it, gravity.
+    /// Numbers as real suits fly: best glide a little under 3 to 1 at about 140 km/h, a dive
+    /// steeper and faster, a flare slower and flatter for a moment. Banking turns it.
+    /// Pure maths, so it can be tested.
+    /// </summary>
+    public static class WingsuitPhysics
+    {
+        // Lift and drag per kilogram: a = Air * v^2 * coefficient.
+        public const float Air = 0.0096f;
+        const float DragZero = 0.111f, Induced = 0.309f;        // best lift over drag ~2.7 at lift 0.6
+        public const float LiftDive = 0.22f, LiftCruise = 0.6f, LiftFlare = 1.05f;
+        public const float MostBank = 50f;                          // deg
+        public const float SafeLanding = 14f;                       // m/s: faster than this on the snow is a fall
+
+        public static float Lift(float pitch) =>
+            pitch >= 0f ? Mathf.Lerp(LiftCruise, LiftDive, pitch) : Mathf.Lerp(LiftCruise, LiftFlare, -pitch);
+
+        public static float GlideRatio(float lift) => lift / (DragZero + Induced * lift * lift);
+
+        /// <summary>
+        /// One step. velocity is the body's, wind the air's own motion; pitch -1 (flare, S) .. 1
+        /// (dive, W); bank in degrees, positive to the right. Returns the new velocity.
+        /// </summary>
+        public static Vector3 Step(Vector3 velocity, Vector3 wind, float pitch, float bank, float dt)
+        {
+            var air = velocity - wind;
+            float speed = air.magnitude;
+            if (speed < 0.5f) return velocity + Physics.gravity * dt;
+            var along = air / speed;
+            float lift = Lift(Mathf.Clamp(pitch, -1f, 1f));
+            // Lift is square to the flow, tipped over by the bank.
+            var level = Vector3.Cross(Vector3.up, along);
+            if (level.sqrMagnitude < 1e-4f) level = Vector3.right;
+            level.Normalize();                                      // to the right of the flow
+            var up = Vector3.Cross(along, level).normalized;        // square to the flow, upward
+            float b = Mathf.Clamp(bank, -MostBank, MostBank) * Mathf.Deg2Rad;
+            var liftWay = up * Mathf.Cos(b) + level * Mathf.Sin(b);
+            float q = Air * speed * speed;
+            var accel = liftWay * (q * lift) - along * (q * (DragZero + Induced * lift * lift)) + Physics.gravity;
+            return velocity + accel * dt;
+        }
+
+        /// <summary>How hard landing at this velocity on ground with this normal is, m/s into and along it.</summary>
+        public static bool Survivable(Vector3 velocity, Vector3 normal) =>
+            velocity.magnitude < SafeLanding || (Mathf.Abs(Vector3.Dot(velocity, normal)) < 4f && velocity.magnitude < SafeLanding * 1.6f);
+    }
+}

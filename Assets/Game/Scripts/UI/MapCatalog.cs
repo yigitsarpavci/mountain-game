@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace Mountain
 {
-    public enum MapLandmarkKind { Summit, Village, Casino, Cafe, Helipad, HeliDrop }
+    public enum MapLandmarkKind { Summit, Village, Casino, Cafe, Helipad, HeliDrop, Sport }
     public enum MapHoverKind { None, Piste, Lift, Landmark }
 
     public sealed class MapPisteInfo
@@ -246,7 +246,7 @@ namespace Mountain
         };
 
         // px in the overview, north-east: clear of the gondola's foot.
-        static readonly Vector2 VillageShift = new(6.4f, -6.4f);
+        static readonly Vector2 VillageShift = new(11f, -11f);
 
         /// <summary>Converts a local village offset (matching VillageBuilder) to world XZ.</summary>
         public static Vector2 VillageWorldXZ(MapDefinition map, Vector2 localXZ)
@@ -439,7 +439,7 @@ namespace Mountain
                 landmarks.Add(new MapLandmarkInfo
                 {
                     Kind = MapLandmarkKind.Helipad,
-                    StationIndex = villageStation,
+                    StationIndex = Stations.PlaceNamed(MapDefinition.HelipadPlace) >= 0 ? Stations.PlaceNamed(MapDefinition.HelipadPlace) : villageStation,
                     Name = "Helikopter Pisti",
                     ShortLabel = "Helikopter Pisti",
                     Subtitle = "Helikopter Kalkış Noktası",
@@ -449,10 +449,10 @@ namespace Mountain
                     Metric2Label = "Erişim",
                     Metric2Value = "F tuşuyla bin",
                     AltitudeText = $"Rakım: {FormatMetres(padAlt)}",
-                    ActionHint = "Çarşıya ışınlanmak için tıkla",
+                    ActionHint = "Işınlanmak için tıkla",
                     Uv = padUv,
                     OverviewSpreadDir = spawnIsVillage ? new Vector2(0.95f, -0.30f) : new Vector2(padSpread.x, -padSpread.y),
-                    OverviewSpreadPx = spawnIsVillage ? 22f : 14f
+                    OverviewSpreadPx = spawnIsVillage ? 22f : 26f
                 });
 
                 var dropWorld = MountainShape.OnSnow(map.HeliDrop);
@@ -464,7 +464,7 @@ namespace Mountain
                 landmarks.Add(new MapLandmarkInfo
                 {
                     Kind = MapLandmarkKind.HeliDrop,
-                    StationIndex = -1,
+                    StationIndex = Stations.PlaceNamed(MapDefinition.HeliDropPlace),
                     Name = "Heli-Ski İniş (Toz Kar)",
                     ShortLabel = "Heli-Ski İniş",
                     Subtitle = "Pist Dışı Zirve | Derin Toz Kar",
@@ -475,10 +475,66 @@ namespace Mountain
                     Metric2Label = "İrtifa Farkı",
                     Metric2Value = FormatMetres(heliDropDiff),
                     AltitudeText = $"{FormatMetres(dropAlt)} -> {FormatMetres(outletAlt)}",
-                    ActionHint = "Çarşıdaki helikopterle ulaşılır",
+                    ActionHint = Stations.PlaceNamed(MapDefinition.HeliDropPlace) >= 0 ? "Işınlanmak için tıkla" : "Çarşıdaki helikopterle ulaşılır",
                     Uv = dropUv
                 });
                 placedLabelUvs.Add(dropUv);
+            }
+
+            // Sports grounds and other named places, each one a place to travel to.
+            for (int i = 0; i < map.Places.Length; i++)
+            {
+                var place = map.Places[i];
+                if (place.name == MapDefinition.HelipadPlace || place.name == MapDefinition.HeliDropPlace) continue;
+                var at = MountainShape.OnSnow(place.at);
+                float alt = map.Altitude(at.y);
+                RecordAlt(alt);
+                var uv = MapData.ToMap(at);
+                // A wingsuit exit stands a few steps below its summit: on the overview, set its
+                // icon off to the side away from the summit's so the two can be told apart.
+                Vector2 awayDir = Vector2.zero;
+                bool nearSummit = false;
+                foreach (var other in landmarks)
+                    if (other.Kind == MapLandmarkKind.Summit && (uv - other.Uv).sqrMagnitude < 0.0004f) nearSummit = true;
+                if (nearSummit)
+                {
+                    // Of eight ways out, the one that ends furthest from every other icon, judged on
+                    // the overview's own scale (screen y runs down, uv y up).
+                    Vector2 Screen(Vector2 u) => new(u.x * 1280f, -u.y * 1280f / MapData.Aspect);
+                    var here = Screen(uv);
+                    float best = -1f;
+                    for (int k = 0; k < 8; k++)
+                    {
+                        float ang = k * Mathf.PI * 0.25f;
+                        var dir = new Vector2(Mathf.Cos(ang), Mathf.Sin(ang));
+                        var spot = here + dir * 30f;
+                        float nearest = float.MaxValue;
+                        foreach (var other in landmarks)
+                            nearest = Mathf.Min(nearest, (Screen(other.Uv) + other.OverviewSpreadDir * other.OverviewSpreadPx - spot).magnitude);
+                        foreach (var lift in map.Lifts)
+                            nearest = Mathf.Min(nearest, (Screen(MapData.ToMap(MountainShape.OnSnow(lift.Bottom))) - spot).magnitude);
+                        if (nearest > best) { best = nearest; awayDir = dir; }
+                    }
+                }
+                landmarks.Add(new MapLandmarkInfo
+                {
+                    OverviewSpreadDir = awayDir,
+                    OverviewSpreadPx = awayDir == Vector2.zero ? 0f : 30f,
+                    Kind = MapLandmarkKind.Sport,
+                    StationIndex = Stations.Place(i),
+                    Name = place.name,
+                    ShortLabel = place.name,
+                    Subtitle = place.about,
+                    Altitude = alt,
+                    Metric1Label = "Rakım",
+                    Metric1Value = FormatMetres(alt),
+                    Metric2Label = "Tür",
+                    Metric2Value = "Spor alanı",
+                    AltitudeText = $"Rakım: {FormatMetres(alt)}",
+                    ActionHint = "Işınlanmak için tıkla",
+                    Uv = uv
+                });
+                placedLabelUvs.Add(uv);
             }
 
             // Where the village icon was moved off the gondola, what stands round it moves too.
@@ -487,6 +543,8 @@ namespace Mountain
                     if (mark.Kind is MapLandmarkKind.Casino or MapLandmarkKind.Cafe or MapLandmarkKind.Helipad)
                     {
                         var spread = mark.OverviewSpreadDir * mark.OverviewSpreadPx + VillageShift;
+                        // The gondola's foot station sits just below-left: the cafe goes up out of its way.
+                        if (mark.Kind == MapLandmarkKind.Cafe) spread += new Vector2(0f, -20f);
                         mark.OverviewSpreadDir = spread.normalized;
                         mark.OverviewSpreadPx = spread.magnitude;
                     }
@@ -829,7 +887,9 @@ namespace Mountain
                 var seg = top - bot;
                 var perp = seg.sqrMagnitude > 1e-4f ? new Vector2(-seg.y, seg.x).normalized : Vector2.up;
 
-                if (TryPlaceAlongLine(bot, top, perp, lift.AngleDeg, pillW, pillH, localView, LiftFracs, out var placed))
+                // A name with nowhere free to go waits for the pointer rather than covering another.
+                if (TryPlaceAlongLine(bot, top, perp, lift.AngleDeg, pillW, pillH, localView, LiftFracs, out var placed)
+                    && (isHov || CountOverlaps(new MapObb(placed.Center, placed.Width + 2f, placed.Height + 2f, placed.AngleDeg)) == 0))
                 {
                     LiftLabels[l] = placed;
                     occupied.Add(new MapObb(placed.Center, placed.Width + 2f, placed.Height + 2f, placed.AngleDeg));
@@ -857,7 +917,8 @@ namespace Mountain
                 float pillW = textW + 10f + 16f;
                 float pillH = 21f;
 
-                if (TryPlaceAlongPiste(piste, pillW, pillH, localView, mapAspect, view, out var placed))
+                if (TryPlaceAlongPiste(piste, pillW, pillH, localView, mapAspect, view, out var placed)
+                    && (isHov || CountOverlaps(new MapObb(placed.Center, placed.Width + 2f, placed.Height + 2f, placed.AngleDeg)) == 0))
                 {
                     PisteLabels[p] = placed;
                     occupied.Add(new MapObb(placed.Center, placed.Width + 2f, placed.Height + 2f, placed.AngleDeg));
@@ -1009,6 +1070,27 @@ namespace Mountain
         /// separation for tightly clustered village buildings that smoothly collapses to exact
         /// coordinates as the player zooms in.
         /// </summary>
+        /// <summary>
+        /// Where a click on the map takes you: near the top of a run, to its start; on a lift,
+        /// to whichever station is nearer the click; otherwise where the element itself says.
+        /// </summary>
+        public int StationFor(in MapHover hover, Vector2 uv)
+        {
+            var at = MapData.FromMap(uv);
+            if (hover.Kind == MapHoverKind.Piste && hover.Index >= 0 && hover.Index < MountainShape.Pistes.Length)
+            {
+                var run = MountainShape.Pistes[hover.Index];
+                run.Project(at, out float along, out _);
+                if (along < run.Length * 0.3f) return Stations.PisteTop(hover.Index);
+            }
+            else if (hover.Kind == MapHoverKind.Lift && hover.Index >= 0 && hover.Index < MountainShape.Lifts.Length)
+            {
+                var lift = MountainShape.Lifts[hover.Index];
+                if ((at - lift.Top).sqrMagnitude < (at - lift.Bottom).sqrMagnitude) return Stations.LiftTop(hover.Index);
+            }
+            return hover.StationIndex;
+        }
+
         public Vector2 LandmarkLocalPosition(int index, Rect viewport, float mapAspect, MapViewport view)
         {
             var lm = Landmarks[index];
@@ -1120,7 +1202,7 @@ namespace Mountain
                     lift.Name, lift.SubtitleText,
                     "Uzunluk", lift.LengthText,
                     "Yükseliş", lift.RiseText,
-                    lift.AltitudeText, "Alt istasyona ışınlanmak için tıkla",
+                    lift.AltitudeText, "Tıkla: yakın uçtaki istasyona ışınlan",
                     new Color(0.24f, 0.34f, 0.48f), lift.MidUv,
                     liftKind: lift.Kind);
             }
@@ -1133,7 +1215,7 @@ namespace Mountain
                     piste.Name, piste.GradeLabel,
                     "Uzunluk", piste.LengthText,
                     "İrtifa Farkı", piste.DropText,
-                    piste.AltitudeText, "Işınlanmak için tıkla",
+                    piste.AltitudeText, "Tıkla: üst ucuna tıklarsan başlangıcına ışınlan",
                     MapData.RunColour(piste.Grade), piste.LabelUv);
             }
 
@@ -1147,6 +1229,7 @@ namespace Mountain
             MapLandmarkKind.Casino => new Color(0.86f, 0.64f, 0.14f),
             MapLandmarkKind.Cafe => new Color(0.72f, 0.42f, 0.18f),
             MapLandmarkKind.Helipad => new Color(0.18f, 0.62f, 0.72f),
+            MapLandmarkKind.Sport => new Color(0.36f, 0.66f, 0.42f),
             _ => new Color(0.32f, 0.54f, 0.86f)
         };
 

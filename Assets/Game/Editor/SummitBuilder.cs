@@ -496,30 +496,39 @@ namespace Mountain.EditorTools
                 }
                 seed += 13;
             }
-            if (MountainShape.Map is ZirveMap) BuildAkdoruk(root, crowd, seed);
+            if (MountainShape.Map is ZirveMap)
+            {
+                BuildPeakTop(root, crowd, seed, ZirveMap.AkPeak, "Akdoruk", "Boğaz pisti: kolay iniş\nDiğerleri ileri düzey",
+                             297f, 125f, 45f, 215f);
+                BuildPeakTop(root, crowd, seed + 7, ZirveMap.KaPeak, "Karadoruk",
+                             "Geçit pisti: en kolay iniş\nKarakış ve Kuzey Duvarı: yalnız uzmanlar", 245f, 145f, 35f, 305f);
+            }
         }
 
-        /// <summary>What stands on Akdoruk's top: a warming hut, a weather mast and a place to look out from.</summary>
-        static void BuildAkdoruk(Transform root, NpcCrowd crowd, int seed)
+        /// <summary>What stands on a western top: a warming hut, a weather mast and a place to look out from.</summary>
+        static void BuildPeakTop(Transform root, NpcCrowd crowd, int seed, Vector2 peak, string name, string advice,
+                                 float hutBearing, float mastBearing, float boardBearing, float benchBearing)
         {
             // By bearing and metres from the summit, between the lifts' top stations and the runs' starts.
             (Vector3 foot, float yaw) Spot(float bearing, float metres, float radius)
             {
                 var way = new Vector2(Mathf.Sin(bearing * Mathf.Deg2Rad), Mathf.Cos(bearing * Mathf.Deg2Rad));
-                var at = ZirveMap.AkPeak + way * metres;
+                var at = peak + way * metres;
                 Occupancy.Claim(at, radius + 1.4f);
                 return (MountainShape.OnSnow(at), bearing + 180f);       // facing in, to whoever arrives
             }
-            var hut = Spot(297f, 17f, 3.6f);
-            BuildHut(root, "Akdoruk Hut", hut.foot, hut.yaw, true, "AKDORUK", "2640 m");
-            var mast = Spot(125f, 14f, 1.2f);
-            BuildWeatherMast(root, "Akdoruk Mast", mast.foot, mast.yaw);
-            var board = Spot(45f, 13f, 1.6f);
-            BuildInfoBoard(root, "Akdoruk Board", board.foot, board.yaw, "AKDORUK 2640 m", "Boğaz pisti: kolay iniş\nDiğerleri ileri düzey");
-            var bench = Spot(215f, 15f, 1.5f);
-            BuildBench(root, "Akdoruk Bench", bench.foot, bench.yaw + 180f, "Manzara", true, crowd, seed);
+            string height = $"{Mathf.RoundToInt(MountainShape.Map.Altitude(MountainShape.Height(peak.x, peak.y)) / 10f) * 10} m";
+            string upper = name.ToUpper(new System.Globalization.CultureInfo("tr-TR"));
+            var hut = Spot(hutBearing, 17f, 3.6f);
+            BuildHut(root, $"{name} Hut", hut.foot, hut.yaw, true, upper, height);
+            var mast = Spot(mastBearing, 14f, 1.2f);
+            BuildWeatherMast(root, $"{name} Mast", mast.foot, mast.yaw);
+            var board = Spot(boardBearing, 13f, 1.6f);
+            BuildInfoBoard(root, $"{name} Board", board.foot, board.yaw, $"{upper} {height}", advice);
+            var bench = Spot(benchBearing, 15f, 1.5f);
+            BuildBench(root, $"{name} Bench", bench.foot, bench.yaw + 180f, "Manzara", true, crowd, seed);
             var flag = Spot(0f, 0f, 0.8f);
-            BuildFlag(root, "Akdoruk Flag", flag.foot, 40f, 1);
+            BuildFlag(root, $"{name} Flag", flag.foot, 40f, 1);
         }
 
         // ---------------------------------------------------------------- materials & shared meshes

@@ -3,16 +3,37 @@ using UnityEngine;
 namespace Mountain
 {
     /// <summary>
-    /// Places the rider can travel to: where the map starts, part way down each run, the
-    /// foot of each lift, and the village.
+    /// Places the rider can travel to: where the map starts, part way down and at the top of
+    /// each run, the foot and the top of each lift, the village, the summits and named places.
     /// </summary>
     public static class Stations
     {
         public static int FirstLift => MountainShape.Pistes.Length + 1;
         public static int VillageIndex => FirstLift + MountainShape.Lifts.Length;
-        public static int Count => VillageIndex + 1 + MountainShape.Map.Summits.Length;
         /// <summary>The station on one of the map's further summits.</summary>
         public static int SummitIndex(int which) => VillageIndex + 1 + which;
+        /// <summary>The top of each run, just below where it starts.</summary>
+        public static int FirstPisteTop => VillageIndex + 1 + MountainShape.Map.Summits.Length;
+        /// <summary>Beside each lift's top station, where riders step off.</summary>
+        public static int FirstLiftTop => FirstPisteTop + MountainShape.Pistes.Length;
+        /// <summary>Named places: the helipad, the heli-ski drop, sports grounds and the like.</summary>
+        public static int FirstPlace => FirstLiftTop + MountainShape.Lifts.Length;
+        public static int Count => FirstPlace + MountainShape.Map.Places.Length;
+
+        public static int PisteTop(int piste) => FirstPisteTop + piste;
+        public static int LiftTop(int lift) => FirstLiftTop + lift;
+        public static int Place(int which) => FirstPlace + which;
+
+        /// <summary>The station of a named place, or -1 if this map has none of that name.</summary>
+        public static int PlaceNamed(string name)
+        {
+            var places = MountainShape.Map.Places;
+            for (int i = 0; i < places.Length; i++)
+                if (places[i].name == name) return FirstPlace + i;
+            return -1;
+        }
+
+        const float TopStep = 18f;      // a little way down a run, clear of the crowd at its start
 
         static float MidPoint(int piste) => Mathf.Min(250f, MountainShape.Pistes[piste].Length * 0.4f);
 
@@ -21,7 +42,10 @@ namespace Mountain
             index < FirstLift ? MountainShape.Pistes[index - 1].Name :
             index < VillageIndex ? MountainShape.Lifts[index - FirstLift].Name :
             index == VillageIndex ? "Çarşı" :
-            MountainShape.Map.Summits[Mathf.Min(index, Count - 1) - VillageIndex - 1].name;
+            index < FirstPisteTop ? MountainShape.Map.Summits[index - VillageIndex - 1].name :
+            index < FirstLiftTop ? MountainShape.Pistes[index - FirstPisteTop].Name + " (başlangıç)" :
+            index < FirstPlace ? MountainShape.Lifts[index - FirstLiftTop].Name + " (üst istasyon)" :
+            MountainShape.Map.Places[Mathf.Min(index, Count - 1) - FirstPlace].name;
 
         static MapDefinition knownFor;
         static (Vector3 position, float heading)?[] known;
@@ -63,6 +87,29 @@ namespace Mountain
                 point = gate + outward * 1.6f;
                 point.y = MountainShape.Height(point.x, point.z);
                 heading = Mathf.Atan2(-outward.x, -outward.z) * Mathf.Rad2Deg;
+            }
+            else if (index >= FirstPlace)
+            {
+                var place = map.Places[index - FirstPlace];
+                point = MountainShape.OnSnow(place.at);
+                heading = place.heading;
+            }
+            else if (index >= FirstLiftTop)
+            {
+                // Beside the top station, on the side riders step off, facing down the hill.
+                int lift = index - FirstLiftTop;
+                var direction = LiftLayout.Direction(lift);                // top toward bottom
+                var side = Vector3.Cross(Vector3.up, direction);
+                point = LiftLayout.TopStation(lift) + side * 8.5f - direction;
+                point.y = MountainShape.Height(point.x, point.z);
+                heading = Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg;
+            }
+            else if (index >= FirstPisteTop)
+            {
+                int piste = index - FirstPisteTop;
+                float along = Mathf.Min(TopStep, MountainShape.Pistes[piste].Length * 0.1f);
+                point = MountainShape.PistePoint(piste, along);
+                heading = MountainShape.PisteHeading(piste, along);
             }
             else if (index > VillageIndex)
             {

@@ -14,7 +14,7 @@ namespace Mountain
 
         public static AudioClip Get(string name)
         {
-            if (clips.TryGetValue(name, out var clip) && clip) return clip;
+            if (clips.TryGetValue(name, out var clip)) return clip;     // a missing one is remembered too
             clip = Resources.Load<AudioClip>("Sounds/" + name);
             if (!clip) Debug.LogWarning("Missing sound: " + name);
             return clips[name] = clip;
@@ -23,7 +23,7 @@ namespace Mountain
         /// <summary>All of name1, name2, ... that there are.</summary>
         public static AudioClip[] Set(string name)
         {
-            if (sets.TryGetValue(name, out var set) && set.Length > 0 && set[0]) return set;
+            if (sets.TryGetValue(name, out var set)) return set;
             var found = new List<AudioClip>();
             for (int i = 1; ; i++)
             {

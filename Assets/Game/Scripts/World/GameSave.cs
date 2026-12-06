@@ -121,7 +121,9 @@ namespace Mountain
 
         void Restore()
         {
-            if (!GameSave.Load(map, out spot) || Guest || GameMenu.SkipStartMenu) return;
+            if (Guest || GameMenu.SkipStartMenu) return;
+            // Each mountain keeps its own score: one not yet saved starts from nothing.
+            if (!GameSave.Load(map, out spot)) { rider.RestoreScore(0); return; }
             if (surroundings)
             {
                 surroundings.Set((TimeOfDay)Mathf.Clamp(spot.time, 0, 3), (Weather)Mathf.Clamp(spot.weather, 0, 4));

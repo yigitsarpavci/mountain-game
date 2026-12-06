@@ -229,7 +229,7 @@ namespace Mountain.Tests
                 var hit = catalog.FindHover(pos, view, aspect, vp);
                 Assert.IsTrue(hit.Valid, lm.Name);
                 Assert.AreEqual(MapHoverKind.Landmark, hit.Kind, lm.Name);
-                Assert.AreEqual(lm.Kind == MapLandmarkKind.HeliDrop ? false : true, hit.CanTeleport, lm.Name);
+                Assert.IsTrue(hit.CanTeleport, lm.Name);          // the heli drop too, since it became a place
             }
 
             // Hovering on a zoomed-in lift bottom station finds a lift.

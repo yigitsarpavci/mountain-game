@@ -110,9 +110,7 @@ namespace Mountain
                 tangents[v + 2] = tangent; tangents[v + 3] = tangent;
 
                 next = (next + 1) % Segments;
-                mesh.vertices = vertices;
-                mesh.normals = normals;
-                mesh.tangents = tangents;
+                dirty = true;           // sent to the mesh once a frame, in Flush
                 hasPrevAxis = true;
             }
             else
@@ -128,8 +126,21 @@ namespace Mountain
             lastTangent = tangent;
         }
 
+        bool dirty;
+
+        /// <summary>Hands the frame's new pieces to the mesh in one go.</summary>
+        public void Flush()
+        {
+            if (!dirty) return;
+            dirty = false;
+            mesh.vertices = vertices;
+            mesh.normals = normals;
+            mesh.tangents = tangents;
+        }
+
         public void Clear()
         {
+            dirty = false;
             System.Array.Clear(vertices, 0, vertices.Length);
             mesh.vertices = vertices;
             drawing = false;

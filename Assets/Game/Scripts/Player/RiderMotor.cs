@@ -47,6 +47,10 @@ namespace Mountain
         public bool IsDriving => Kind is MoveKind.Atv or MoveKind.Car or MoveKind.Snowmobile or MoveKind.Horse;
         /// <summary>The speed-riding wing: only with skis on.</summary>
         public bool WingOpen { get; private set; }
+        /// <summary>Flying the wingsuit: off a summit or a jump, faster and lower than the wing.</summary>
+        public bool Wingsuit { get; private set; }
+        /// <summary>The time the wingsuit was last opened (for the HUD).</summary>
+        public float WingsuitSince { get; private set; }
         public const float TakeOffSpeed = 9f;
         /// <summary>Flying: how far wing and rider are banked into the turn, degrees (positive = right).</summary>
         public float FlightBank { get; set; }
@@ -169,6 +173,8 @@ namespace Mountain
         public TrickTracker Tricks { get; } = new TrickTracker();
         public TrickResult LastTrick { get; private set; }
         public float LastTrickAt { get; private set; } = -100f;
+        /// <summary>How many tricks have earned points: a score put back from a save is not one.</summary>
+        public int Awards { get; private set; }
         public int Score { get => sessionScore; private set => sessionScore = value; }
 
         readonly RaycastHit[] groundHits = new RaycastHit[16];
@@ -184,7 +190,7 @@ namespace Mountain
         float bodyRadius;
         Vector3 spawnPoint, lastVelocity, fallFrom, fallTarget;
         Vector3 standUpOffset = new(0f, 0f, 0.45f);
-        float spawnHeading, airTime, jumpLock, lastSpeed, bodyDip, takeOffSpeed, sinceTouch, settleLeft, lastFlipRate;
+        float spawnHeading, airTime, jumpLock, lastSpeed = -1f, driveAccel, bodyDip, takeOffSpeed, sinceTouch, settleLeft, lastFlipRate;
         readonly SnowGround snow = new();
         RiderAnimator drawnBy;
         bool putDown;           // placed by code and not yet back on the ground
@@ -227,6 +233,10 @@ namespace Mountain
         void FixedUpdate()
         {
             float dt = Time.fixedDeltaTime;
+            // How hard a vehicle is speeding up or braking, once per physics step (where speed changes).
+            float nowSpeed = Body.linearVelocity.magnitude;
+            driveAccel = IsDriving && lastSpeed >= 0f ? (nowSpeed - lastSpeed) / dt : 0f;
+            lastSpeed = IsDriving ? nowSpeed : -1f;
             var input = reader.Consume();
             TickEmote(dt);
             if (Sitting)
@@ -275,10 +285,20 @@ namespace Mountain
                     if (input.ToggleSnowmobilePressed) Toggle(sledMode);
                     if (input.ToggleSledPressed) Toggle(sledgeMode);
                     if (input.ToggleHorsePressed) Toggle(horseMode);
-                    if (input.ToggleWingPressed && IsSkiing && (WingOpen || Grounded || new Vector2(Body.linearVelocity.x, Body.linearVelocity.z).magnitude >= 8f))
+                    if (input.ToggleWingPressed && IsSkiing && !Wingsuit && (WingOpen || Grounded || new Vector2(Body.linearVelocity.x, Body.linearVelocity.z).magnitude >= 8f))
                         WingOpen = !WingOpen;
+                    if (input.ToggleWingsuitPressed && IsSkiing) ToggleWingsuit();
+                    // Space in the suit pulls the canopy: the wing opens and lands you on your skis.
+                    else if (Wingsuit && !Grounded && input.JumpPressed) { Wingsuit = false; WingOpen = true; input.JumpPressed = false; }
                 }
                 mode.Tick(this, input, dt);
+                if (Wingsuit && (Grounded || Crashed || !IsSkiing))
+                {
+                    // Down on the snow in the suit: slow enough is a landing, faster a fall.
+                    Wingsuit = false;
+                    if (Grounded && !Crashed && !WingsuitPhysics.Survivable(lastVelocity, GroundNormal))
+                        Crash(FallCause.HardLanding, lastVelocity.magnitude, GroundNormal, transform.position);
+                }
                 if (Kind == MoveKind.Sled && !Grounded)
                 {
                     // Sleds do not flip, grab or score air tricks.
@@ -447,6 +467,7 @@ namespace Mountain
             else
             {
                 Grounded = false;
+                Jumped = true;          // a rail left is a take-off: the air is for tricks
                 Tricks.Reset();
                 takeOffSpeed = new Vector2(velocity.x, velocity.z).magnitude;
             }
@@ -467,6 +488,7 @@ namespace Mountain
             if (trick.Points <= 0) return;
             LastTrick = trick;
             LastTrickAt = Time.time;
+            Awards++;
             Score += trick.Points;
         }
 
@@ -534,6 +556,28 @@ namespace Mountain
 
         /// <summary>Just left the snow: a jump pressed a moment late still counts.</summary>
         public bool JustLeftSnow => GroundContact.LateJump(Grounded, airTime, jumpLock, putDown) && !Carried && !Grinding;
+
+        /// <summary>
+        /// Into the suit: from the snow it is a run and a dive off (the slope must fall away below),
+        /// in the air the arms simply go out. Again in the air, the canopy opens instead.
+        /// </summary>
+        void ToggleWingsuit()
+        {
+            if (Wingsuit) { Wingsuit = false; if (!Grounded) WingOpen = true; return; }
+            if (Crashed || Carried) return;
+            WingOpen = false;
+            if (Grounded)
+            {
+                var flat = new Vector3(Body.linearVelocity.x, 0f, Body.linearVelocity.z);
+                var ahead = flat.sqrMagnitude > 1f ? flat.normalized : Quaternion.Euler(0f, Heading, 0f) * Vector3.forward;
+                // A dive off: well forward and a little up, as from an exit point.
+                Body.linearVelocity = ahead * Mathf.Max(flat.magnitude, 9f) + Vector3.up * 3.5f;
+                Jump(0f);
+            }
+            Wingsuit = true;
+            WingsuitSince = Time.time;
+            FlightBank = FlightBankRate = 0f;
+        }
 
         public void Jump(float speed)
         {
@@ -782,6 +826,7 @@ namespace Mountain
             Edge = YawRate = Tuck = SlipSpeed = Throttle = BrakeAmount = 0f;
             Climbing = false;
             WingOpen = false;
+            Wingsuit = false;
             FlightBank = FlightPitch = FlightBankRate = FlightPitchRate = 0f;
             stroker.Reset();
             Braking = Pushing = Herringbone = Grabbing = false;
@@ -1076,6 +1121,12 @@ namespace Mountain
                 var flight = Body.linearVelocity;
                 float pitch = Mathf.Atan2(flight.y, Mathf.Max(3f, new Vector2(flight.x, flight.z).magnitude)) * Mathf.Rad2Deg;
                 target = Quaternion.Euler(Mathf.Clamp(-pitch * 0.55f, -25f, 30f), Heading, 0f);
+                // In the suit the body lies out along its flight, belly to the air, banked into the turn.
+                if (Wingsuit)
+                {
+                    float prone = Mathf.Clamp(78f - pitch * 0.6f, 60f, 105f);
+                    target = Quaternion.Euler(prone, Heading, -FlightBank);
+                }
             }
             if (Grinding)
             {
@@ -1101,9 +1152,8 @@ namespace Mountain
                     float speed = Body.linearVelocity.magnitude;
                     float roll = Mathf.Clamp(speed * YawRate * 0.0075f, -7f, 7f);
                     if (Kind == MoveKind.Snowmobile) roll = -roll * 1.6f;      // ridden by leaning in
-                    float dip = Mathf.Clamp((speed - lastSpeed) / Mathf.Max(Time.deltaTime, 1e-4f) * -0.35f, -4f, 5f);
+                    float dip = Mathf.Clamp(driveAccel * -0.35f, -4f, 5f);
                     bodyDip = Mathf.Lerp(bodyDip, dip, 1f - Mathf.Exp(-5f * Time.deltaTime));
-                    lastSpeed = speed;
                     target *= Quaternion.Euler(bodyDip + jolt.Pitch, 0f, roll + jolt.Roll);
                 }
                 visual.rotation = Quaternion.Slerp(visual.rotation, target, 1f - Mathf.Exp(-14f * Time.deltaTime));

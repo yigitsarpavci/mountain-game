@@ -23,6 +23,8 @@ namespace Mountain
         public Transform body;
         /// <summary>The shoulders as last drawn, in world space (the wing's lines hang from them).</summary>
         public Vector3 ShoulderPointL { get; private set; }
+        /// <summary>The pose last drawn on its feet, in the body's own space (see body).</summary>
+        public RiderPose Drawn => lastDrawn;
         public Vector3 ShoulderPointR { get; private set; }
         public BodyTube torso, legL, legR, armL, armR;
         public Transform pelvis, head, neck, backpack, gloveL, gloveR;
@@ -111,6 +113,7 @@ namespace Mountain
             pose.Sledging = motor.Kind == MoveKind.Sled;
             // Hands go up to the toggles smoothly as the wing fills.
             pose.Wing = Blend(pose.Wing, motor.WingOpen && (!grounded || speed > 3.5f) ? 1f : 0f, 8f);
+            pose.Fly = Blend(pose.Fly, motor.Wingsuit && !grounded ? 1f : 0f, 6f);
             float wantedTuck = motor.Tuck;
             if (fallen && !crashed) Recover();
             if (pose.Mounted && horse)

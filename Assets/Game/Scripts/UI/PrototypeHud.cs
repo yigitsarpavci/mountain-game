@@ -11,7 +11,7 @@ namespace Mountain
     /// </summary>
     public class PrototypeHud : MonoBehaviour
     {
-        const float MessageSeconds = 3.5f, ControlsWidth = 1780f, ControlsHeight = 700f;
+        const float MessageSeconds = 3.5f, ControlsHeight = 700f;
         const float NarrowestWidth = 1280f;      // the corner cards still fit side by side
         const float AirDelay = 0.3f;             // a bump on the piste is not yet a jump
         static readonly System.Globalization.CultureInfo Turkish = new("tr-TR");
@@ -41,6 +41,8 @@ namespace Mountain
         readonly List<int> rows = new();
         readonly List<float> widths = new();
         readonly float[] below = new float[4];
+        static (int column, string title, (string, string)[] keys)[] helpWithPad;
+        readonly float[] capsOf = new float[4], widthOf = new float[4];
         float airFor;
         bool inVillage;
 
@@ -221,6 +223,7 @@ namespace Mountain
                     Gait.Walk => "ADETA", Gait.Trot => "TIRIS", Gait.Canter => "EŞKİN", Gait.Gallop => "DÖRTNAL", _ => ""
                 };
             if (rider.Grinding) return "RAY";
+            if (rider.Wingsuit && !rider.Grounded) return "WINGSUIT";
             if (rider.WingOpen && !rider.Grounded) return "SÜZÜLÜŞ";
             if (!rider.IsSliding || !rider.Grounded) return rider.Climbing ? "TIRMANIŞ" : "";
             if (rider.Herringbone) return "TIRMANIŞ";
@@ -393,38 +396,50 @@ namespace Mountain
         {
             // The view behind is dimmed so that the list reads easily.
             ui.Flat(new Rect(0f, 0f, ui.Width, ui.Height), new Color(0.01f, 0.02f, 0.05f, 0.55f));
-            // On a narrow screen the whole window is drawn smaller.
-            float fit = Mathf.Min(1f, ui.Width / (ControlsWidth + 40f));
+            // The pad's column only shows while a pad is plugged in.
+            bool pad = UnityEngine.InputSystem.Gamepad.current != null;
+            var groups = pad ? (helpWithPad ??= System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Concat(ControlHints.Help, ControlHints.PadHelp))) : ControlHints.Help;
+
+            // Each column as wide as its widest line, so no line runs into the next column.
+            System.Array.Clear(capsOf, 0, capsOf.Length);
+            System.Array.Clear(widthOf, 0, widthOf.Length);
+            foreach (var group in groups)
+                foreach (var (key, _) in group.keys) capsOf[group.column] = Mathf.Max(capsOf[group.column], ui.CapWidth(key));
+            foreach (var group in groups)
+            {
+                widthOf[group.column] = Mathf.Max(widthOf[group.column], ui.Measure(group.title, 20, true));
+                foreach (var (_, action) in group.keys)
+                    widthOf[group.column] = Mathf.Max(widthOf[group.column], capsOf[group.column] + 10f + ui.Measure(action, 21) + 4f);
+            }
+            float columnsWide = 0f;
+            int used = 0;
+            for (int c = 0; c < widthOf.Length; c++) if (widthOf[c] > 0f) { columnsWide += widthOf[c]; used++; }
+            float gap = 36f;
+            float cardWide = Mathf.Max(1000f, columnsWide + gap * Mathf.Max(0, used - 1) + 96f);
+
+            // On a narrow screen the whole window is drawn smaller, and a long list too.
+            float fit = Mathf.Min(1f, Mathf.Min(ui.Width / (cardWide + 40f), ui.Height / (ControlsHeight + 40f)));
             var previous = GUI.matrix;
             GUI.matrix *= Matrix4x4.Scale(new Vector3(fit, fit, 1f));
 
-            var card = new Rect(ui.Width / fit * 0.5f - ControlsWidth * 0.5f, ui.Height / fit * 0.5f - ControlsHeight * 0.5f, ControlsWidth, ControlsHeight);
+            var card = new Rect(ui.Width / fit * 0.5f - cardWide * 0.5f, ui.Height / fit * 0.5f - ControlsHeight * 0.5f, cardWide, ControlsHeight);
             ui.Sheet(card, new Color(0.035f, 0.06f, 0.1f, 0.95f));
             ui.Label(new Rect(card.x, card.y + 22, card.width, 48), "KONTROLLER", 34, Color.white, TextAnchor.MiddleCenter, true);
             ui.Label(new Rect(card.x, card.y + 66, card.width, 28), ControlHints.HelpNote, 19, UiKit.Soft, TextAnchor.MiddleCenter);
             ui.Flat(new Rect(card.x + 40, card.y + 102, card.width - 80, 1.5f), new Color(1f, 1f, 1f, 0.16f));
 
-            float columnWidth = (ControlsWidth - 80f) / ControlHints.Columns;
             System.Array.Clear(below, 0, below.Length);
-            // The pad's column only shows while a pad is plugged in; otherwise the three keyboard
-            // columns sit in the middle of the card.
-            bool pad = UnityEngine.InputSystem.Gamepad.current != null;
-            var groups = pad ? System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Concat(ControlHints.Help, ControlHints.PadHelp)) : ControlHints.Help;
-            float shift = pad ? 0f : columnWidth * 0.5f;
+            float left = card.x + (cardWide - (columnsWide + gap * Mathf.Max(0, used - 1))) * 0.5f;
             foreach (var (column, title, keys) in groups)
             {
-                // Within a column the words line up after the widest key.
-                float caps = 0f;
-                foreach (var group in groups)
-                    if (group.column == column)
-                        foreach (var (key, _) in group.keys) caps = Mathf.Max(caps, ui.CapWidth(key));
-                float x = card.x + 48f + shift + column * columnWidth;
+                float x = left;
+                for (int c = 0; c < column; c++) if (widthOf[c] > 0f) x += widthOf[c] + gap;
                 float y = card.y + 120f + below[column];
-                ui.Label(new Rect(x, y, columnWidth, 32), title, 20, UiKit.Accent, TextAnchor.MiddleLeft, true);
+                ui.Label(new Rect(x, y, widthOf[column], 32), title, 20, UiKit.Accent, TextAnchor.MiddleLeft, true);
                 y += 40f;
                 foreach (var (key, action) in keys)
                 {
-                    ui.Key(x, y, key, action, caps);
+                    ui.Key(x, y, key, action, capsOf[column]);
                     y += 38f;
                 }
                 below[column] = y + 18f - card.y - 120f;
@@ -445,6 +460,23 @@ namespace Mountain
                 if (trickPoints.Stale(rider.LastTrick.Points)) trickPoints.Text = $"+{rider.LastTrick.Points} puan";
                 Banner(rider.LastTrick.Name, trickPoints.Text, UiKit.Accent, Fade(trick, 2.5f));
             }
+            RaceCard();
+        }
+
+        /// <summary>The race clock, below the announcements so a trick or a fall never hides it.</summary>
+        void RaceCard()
+        {
+            float left = RaceCourses.ShownUntil - Time.time;
+            if (RaceCourses.Title == null || left <= 0f) return;
+            string top = RaceCourses.Title, bottom = RaceCourses.Line ?? "";
+            float width = Mathf.Max(360f, Mathf.Max(ui.Measure(top, 24, true), ui.Measure(bottom, 22)) + 80f);
+            var card = new Rect(ui.Width * 0.5f - width * 0.5f, 324f, width, 78f);
+            ui.Alpha = RaceCourses.Live ? 1f : Mathf.Clamp01(left / 0.6f);
+            ui.Sheet(card, UiKit.Card);
+            ui.Panel(new Rect(card.center.x - 28f, card.y - 2f, 56f, 5f), new Color(0.86f, 0.22f, 0.2f));
+            ui.Label(new Rect(card.x, card.y + 8, width, 32), top, 24, Color.white, TextAnchor.MiddleCenter, true);
+            ui.Label(new Rect(card.x, card.y + 40, width, 30), bottom, 22, Color.white, TextAnchor.MiddleCenter);
+            ui.Alpha = 1f;
         }
 
         /// <summary>A short announcement: a card as wide as its longer line, marked in its colour.</summary>

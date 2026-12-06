@@ -146,6 +146,9 @@ namespace Mountain
             else if (page == Page.Closed) Resume();
         }
 
+        void OnApplicationPause(bool paused) { if (paused) GameSettings.SaveNow(); }
+        void OnApplicationQuit() => GameSettings.SaveNow();
+
         void LateUpdate()
         {
             otherWindowOpen = OtherWindowOpen();
@@ -153,7 +156,10 @@ namespace Mountain
             // canvas is always 1080 units tall, see BuildCanvas).
             if (page != Page.Closed && panel)
             {
-                float fit = Mathf.Min(1f, 1040f / Mathf.Max(1f, panel.rect.height));
+                // Height always 1080 units; width follows the window's shape, so a narrow one squeezes too.
+                float wide = ((RectTransform)root.transform).rect.width;
+                float fit = Mathf.Min(1f, Mathf.Min(1040f / Mathf.Max(1f, panel.rect.height),
+                                                    (wide - 40f) / Mathf.Max(1f, panel.rect.width)));
                 if (!Mathf.Approximately(panel.localScale.x, fit)) panel.localScale = new Vector3(fit, fit, 1f);
             }
         }
@@ -207,6 +213,7 @@ namespace Mountain
 
         void Show(Page target)
         {
+            if (page == Page.Settings && target != Page.Settings) GameSettings.SaveNow();
             if ((target == Page.Settings || target == Page.Stats || target == Page.Online) && page != Page.Settings && page != Page.Stats && page != Page.Online) back = page;
             if (target == Page.Start) startFromPause = page == Page.Pause;
             page = target;
