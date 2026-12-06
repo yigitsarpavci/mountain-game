@@ -15,11 +15,10 @@ namespace Mountain.EditorTools
         public static void Build(System.Func<string, Color, float, Material> makeMaterial, Material flake)
         {
             var root = new GameObject("Piste Kit").transform;
-            var yellow = makeMaterial("GunYellow", new Color(0.93f, 0.7f, 0.06f), 0.45f);
+            // Weathered safety yellow, not a toy's.
+            var yellow = makeMaterial("GunYellow", new Color(0.8f, 0.6f, 0.1f), 0.4f);
             var grey = makeMaterial("LiftSteel", new Color(0.22f, 0.25f, 0.3f), 0.45f);
             var dark = makeMaterial("GunDark", new Color(0.07f, 0.075f, 0.08f), 0.3f);
-            var red = makeMaterial("GroomerRed", new Color(0.72f, 0.08f, 0.06f), 0.5f);
-            var glass = makeMaterial("GroomerGlass", new Color(0.12f, 0.16f, 0.2f), 0.85f);
             var board = makeMaterial("SignBoard", new Color(0.92f, 0.74f, 0.08f), 0.3f);
             var orange = makeMaterial("SlowOrange", new Color(0.95f, 0.38f, 0.04f), 0.3f);
 
@@ -64,7 +63,9 @@ namespace Mountain.EditorTools
                 // A groomer parked beside the foot of every third run, ready for the night.
                 if (p % 3 == 0 && Edge(run, run.Length - 45f, -1, 7f, out var parkAt, out var parkAcross, out var parkDown) && Occupancy.Free(parkAt, 5f))
                 {
-                    Groomer(holder, parkAt, parkDown, red, dark, glass, grey);
+                    // The same detailed machine as at the summit (tracks, cab, blade, tiller),
+                    // a size up, nose uphill.
+                    SummitBuilder.BuildGroomer(holder, "Piste Groomer", parkAt, Mathf.Atan2(-parkDown.x, -parkDown.y) * Mathf.Rad2Deg, 1.2f);
                     Occupancy.Claim(parkAt, 5f);
                 }
             }
@@ -92,26 +93,59 @@ namespace Mountain.EditorTools
         {
             var gun = new GameObject("Snow Gun").transform;
             gun.SetParent(parent, false);
-            gun.SetPositionAndRotation(MountainShape.OnSnow(at), Facing(-across * 0.7f + down * 0.7f));
-            // Carriage on two wheels with a tow bar.
-            PrototypeSceneBuilder.Part(PrimitiveType.Cube, gun, grey, new Vector3(0f, 0.55f, 0f), new Vector3(1.5f, 0.14f, 1.2f));
-            foreach (float x in new[] { -0.8f, 0.8f })
+            // The carriage stands on the slope as it was towed there: both wheels and the tow
+            // bar's foot on the snow, not level with the downhill wheel in the air.
+            var normal = MountainShape.Normal(at.x, at.y);
+            var aim = -across * 0.7f + down * 0.7f;
+            var forward = Vector3.ProjectOnPlane(new Vector3(aim.x, 0f, aim.y), normal).normalized;
+            gun.SetPositionAndRotation(MountainShape.OnSnow(at) - normal * 0.04f, Quaternion.LookRotation(forward, normal));
+            Transform Add(PrimitiveType type, Material material, Vector3 at_, Vector3 size, float pitch = 0f, float roll = 0f)
             {
-                var wheel = PrototypeSceneBuilder.Part(PrimitiveType.Cylinder, gun, dark, new Vector3(x, 0.38f, -0.1f), new Vector3(0.7f, 0.1f, 0.7f));
-                wheel.localRotation = Quaternion.Euler(0f, 0f, 90f);
+                var part = PrototypeSceneBuilder.Part(type, gun, material, at_, size);
+                part.localRotation = Quaternion.Euler(pitch, 0f, roll);
+                return part;
             }
-            PrototypeSceneBuilder.Part(PrimitiveType.Cube, gun, grey, new Vector3(0f, 0.5f, -1.3f), new Vector3(0.08f, 0.08f, 1.4f));
-            // Yoke and the drum, tipped up to throw the snow.
-            PrototypeSceneBuilder.Part(PrimitiveType.Cube, gun, grey, new Vector3(0f, 1.15f, 0f), new Vector3(0.18f, 1.1f, 0.18f));
-            var drum = PrototypeSceneBuilder.Part(PrimitiveType.Cylinder, gun, yellow, new Vector3(0f, 1.85f, 0.15f), new Vector3(1.25f, 0.75f, 1.25f));
-            drum.localRotation = Quaternion.Euler(70f, 0f, 0f);
-            var ring = PrototypeSceneBuilder.Part(PrimitiveType.Cylinder, gun, dark, new Vector3(0f, 2.1f, 0.85f), new Vector3(1.3f, 0.06f, 1.3f));
-            ring.localRotation = Quaternion.Euler(70f, 0f, 0f);
-            // The hose and power line running back to the hydrant.
-            var hydrant = PrototypeSceneBuilder.Part(PrimitiveType.Cylinder, gun, grey, new Vector3(-1.2f, 0.45f, -1.6f), new Vector3(0.22f, 0.45f, 0.22f));
+            // Chassis: a frame on an axle and two wheels, the tow bar down to a jockey foot.
+            Add(PrimitiveType.Cube, grey, new Vector3(0f, 0.52f, -0.1f), new Vector3(1.3f, 0.12f, 1f));
+            Add(PrimitiveType.Cube, dark, new Vector3(0f, 0.35f, -0.1f), new Vector3(1.56f, 0.08f, 0.08f));
+            foreach (float x in new[] { -0.82f, 0.82f })
+            {
+                Add(PrimitiveType.Cylinder, dark, new Vector3(x, 0.35f, -0.1f), new Vector3(0.7f, 0.09f, 0.7f), 0f, 90f);
+                Add(PrimitiveType.Cylinder, grey, new Vector3(x * 1.07f, 0.35f, -0.1f), new Vector3(0.3f, 0.02f, 0.3f), 0f, 90f);
+            }
+            Bar(gun, grey, new Vector3(0f, 0.5f, -0.6f), new Vector3(0f, 0.2f, -1.9f), 0.08f);
+            Add(PrimitiveType.Cube, dark, new Vector3(0f, 0.08f, -1.9f), new Vector3(0.18f, 0.24f, 0.18f));
+            // The turret and its yoke, holding the fan drum by two pins, tipped up to throw.
+            Add(PrimitiveType.Cylinder, grey, new Vector3(0f, 0.95f, 0f), new Vector3(0.24f, 0.4f, 0.24f));
+            Add(PrimitiveType.Cube, grey, new Vector3(0f, 1.27f, 0.1f), new Vector3(1.56f, 0.1f, 0.14f));
+            foreach (float x in new[] { -0.74f, 0.74f })
+            {
+                Add(PrimitiveType.Cube, grey, new Vector3(x, 1.6f, 0.1f), new Vector3(0.09f, 0.72f, 0.14f));
+                Add(PrimitiveType.Cylinder, dark, new Vector3(x * 0.92f, 1.9f, 0.1f), new Vector3(0.2f, 0.05f, 0.2f), 0f, 90f);
+            }
+            var axis = Quaternion.Euler(70f, 0f, 0f) * Vector3.up;
+            var middle = new Vector3(0f, 1.9f, 0.1f);
+            Add(PrimitiveType.Cylinder, yellow, middle, new Vector3(1.25f, 0.7f, 1.25f), 70f);
+            // A dark ring of nozzles round the mouth, the fan's grille at the back.
+            Add(PrimitiveType.Cylinder, dark, middle + axis * 0.72f, new Vector3(1.33f, 0.04f, 1.33f), 70f);
+            Add(PrimitiveType.Cylinder, dark, middle + axis * 0.7f, new Vector3(1.06f, 0.035f, 1.06f), 70f);
+            Add(PrimitiveType.Cylinder, dark, middle - axis * 0.71f, new Vector3(1.12f, 0.02f, 1.12f), 70f);
+            // The hydrant it draws water and power from, and the hose between them.
+            var hydrant = Add(PrimitiveType.Cylinder, grey, new Vector3(-1.3f, 0.4f, -1.7f), new Vector3(0.22f, 0.5f, 0.22f));
             hydrant.name = "Hydrant";
+            Add(PrimitiveType.Cylinder, yellow, new Vector3(-1.3f, 0.92f, -1.7f), new Vector3(0.28f, 0.04f, 0.28f));
+            Bar(gun, dark, new Vector3(-1.22f, 0.25f, -1.6f), new Vector3(-0.55f, 0.5f, -0.55f), 0.07f);
             AddBlocker(gun, new Vector3(0f, 1.1f, 0f), new Vector3(1.8f, 2.2f, 1.8f));
             return gun;
+        }
+
+        /// <summary>A square bar between two points of a piece's own space.</summary>
+        static Transform Bar(Transform parent, Material material, Vector3 from, Vector3 to, float thick)
+        {
+            var bar = PrototypeSceneBuilder.Part(PrimitiveType.Cube, parent, material, (from + to) * 0.5f,
+                                                 new Vector3(thick, thick, Vector3.Distance(from, to)));
+            bar.localRotation = Quaternion.LookRotation(to - from);
+            return bar;
         }
 
         /// <summary>A lance: a tall leaning tube with nozzles at its head, on a small foot.</summary>
@@ -120,10 +154,19 @@ namespace Mountain.EditorTools
             var gun = new GameObject("Snow Lance").transform;
             gun.SetParent(parent, false);
             gun.SetPositionAndRotation(MountainShape.OnSnow(at), Facing(-across));
-            PrototypeSceneBuilder.Part(PrimitiveType.Cylinder, gun, dark, new Vector3(0f, 0.3f, 0f), new Vector3(0.6f, 0.3f, 0.6f));
+            // The foot is set a little into the snow, so its downhill rim does not show a gap.
+            PrototypeSceneBuilder.Part(PrimitiveType.Cylinder, gun, dark, new Vector3(0f, 0.2f, 0f), new Vector3(0.6f, 0.3f, 0.6f));
             var tube = PrototypeSceneBuilder.Part(PrimitiveType.Cylinder, gun, grey, new Vector3(0f, 3.6f, 1.9f), new Vector3(0.12f, 4.1f, 0.12f));
             tube.localRotation = Quaternion.Euler(28f, 0f, 0f);
             PrototypeSceneBuilder.Part(PrimitiveType.Cube, gun, dark, new Vector3(0f, 7.25f, 3.85f), new Vector3(0.3f, 0.3f, 0.45f));
+            // A leaning lance is held up by a bipod in front of it, each leg on its own snow.
+            var held = new Vector3(0f, 2.54f, 1.34f);
+            foreach (float x in new[] { -0.6f, 0.6f })
+            {
+                var leg = gun.TransformPoint(new Vector3(x, 0f, 1.75f));
+                float ground = MountainShape.Height(leg.x, leg.z) - gun.position.y - 0.15f;
+                Bar(gun, grey, new Vector3(x, ground, 1.75f), held, 0.06f);
+            }
             AddBlocker(gun, new Vector3(0f, 1f, 0f), new Vector3(0.8f, 2f, 0.8f));
             return gun;
         }
@@ -181,10 +224,15 @@ namespace Mountain.EditorTools
             var foot = MountainShape.OnSnow(at);
             float width = Mathf.Clamp(words.Length * 0.17f, 1.1f, 3.4f);
             var turn = Facing(across);
+            // The board runs down the fall line, so each leg reaches its own snow: one stood on
+            // the snow at the middle left the downhill leg short of the ground.
+            float top = foot.y + 2.02f;
             foreach (float x in new[] { -width * 0.45f, width * 0.45f })
             {
-                var leg = PrototypeSceneBuilder.Part(PrimitiveType.Cylinder, parent, post, Vector3.zero, new Vector3(0.07f, 1.05f, 0.07f));
-                leg.position = foot + turn * new Vector3(x, 1.05f, 0f);
+                var at_ = foot + turn * new Vector3(x, 0f, 0f);
+                float bottom = Mathf.Min(MountainShape.Height(at_.x, at_.z), foot.y + 0.6f) - 0.3f;
+                var leg = PrototypeSceneBuilder.Part(PrimitiveType.Cylinder, parent, post, Vector3.zero, new Vector3(0.07f, (top - bottom) * 0.5f, 0.07f));
+                leg.position = new Vector3(at_.x, (top + bottom) * 0.5f, at_.z);
             }
             var plate = PrototypeSceneBuilder.Part(PrimitiveType.Cube, parent, face, Vector3.zero, new Vector3(width, 0.55f, 0.05f));
             plate.SetPositionAndRotation(foot + Vector3.up * 1.75f, turn);
@@ -192,28 +240,6 @@ namespace Mountain.EditorTools
             float size = Mathf.Min(0.32f, width / Mathf.Max(3f, words.Length * 0.62f));
             SignBuilder.Text(parent, words, plate.position - turn * Vector3.forward * 0.035f, yaw, size, ink);
             SignBuilder.Text(parent, words, plate.position + turn * Vector3.forward * 0.035f, yaw + 180f, size, ink);
-        }
-
-        /// <summary>A piste groomer: tracked body, cab, front blade and the tiller at the back.</summary>
-        static void Groomer(Transform parent, Vector2 at, Vector2 down, Material red, Material dark, Material glass, Material grey)
-        {
-            var normal = MountainShape.Normal(at.x, at.y);
-            var forward = Vector3.ProjectOnPlane(new Vector3(-down.x, 0f, -down.y), normal).normalized;
-            var g = new GameObject("Piste Groomer").transform;
-            g.SetParent(parent, false);
-            g.SetPositionAndRotation(MountainShape.OnSnow(at) - normal * 0.05f, Quaternion.LookRotation(forward, normal));
-            foreach (float x in new[] { -1.55f, 1.55f })
-                PrototypeSceneBuilder.Part(PrimitiveType.Cube, g, dark, new Vector3(x, 0.55f, 0f), new Vector3(1.1f, 1.05f, 4.6f));
-            PrototypeSceneBuilder.Part(PrimitiveType.Cube, g, red, new Vector3(0f, 1.35f, -0.2f), new Vector3(2.2f, 0.9f, 4.2f));
-            PrototypeSceneBuilder.Part(PrimitiveType.Cube, g, red, new Vector3(0f, 2.35f, 0.6f), new Vector3(2f, 1.15f, 1.9f));
-            PrototypeSceneBuilder.Part(PrimitiveType.Cube, g, glass, new Vector3(0f, 2.45f, 1.56f), new Vector3(1.85f, 0.8f, 0.05f));
-            foreach (float x in new[] { -1.01f, 1.01f })
-                PrototypeSceneBuilder.Part(PrimitiveType.Cube, g, glass, new Vector3(x, 2.45f, 0.6f), new Vector3(0.05f, 0.75f, 1.6f));
-            PrototypeSceneBuilder.Part(PrimitiveType.Cube, g, grey, new Vector3(0f, 0.6f, 3.05f), new Vector3(4.3f, 1.1f, 0.25f));
-            PrototypeSceneBuilder.Part(PrimitiveType.Cube, g, dark, new Vector3(0f, 0.55f, -3.1f), new Vector3(4.2f, 0.6f, 1f));
-            // A beacon on the cab roof.
-            PrototypeSceneBuilder.Part(PrimitiveType.Cylinder, g, red, new Vector3(0f, 3.02f, 0.6f), new Vector3(0.22f, 0.1f, 0.22f));
-            AddBlocker(g, new Vector3(0f, 1.4f, 0f), new Vector3(4.3f, 2.8f, 7f));
         }
 
 

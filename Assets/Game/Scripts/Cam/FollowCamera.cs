@@ -68,6 +68,7 @@ namespace Mountain
         bool eyeKnown;
         float fpvBank;
         float idle, speedFeel, roll;
+        float groundLift, wallReach = 1f;      // chase view: lift over the snow and share of the arm clear of walls
         bool recentring;
         Vector3 direction = Vector3.forward, smoothVelocity, smoothOffset, groundUp = Vector3.up;
 
@@ -90,23 +91,64 @@ namespace Mountain
             recentring = false;
         }
 
-        readonly RaycastHit[] blocks = new RaycastHit[12];
+        readonly RaycastHit[] blocks = new RaycastHit[16];
+        // Whether each collider met so far stops the camera; worked out once, not every frame.
+        readonly System.Collections.Generic.Dictionary<Collider, bool> solidCache = new();
+        const float ThinnestSolid = 0.3f;       // m: anything slimmer (flag, pole, rope post) the view may pass
 
         /// <summary>
-        /// Pulls the camera in front of any building between it and the rider, so you can
-        /// never look inside one through its wall.
+        /// Pulls the camera in front of whatever is between it and the rider. Indoors only the
+        /// walls count (anySolid false); outside, trees, rocks, masts and buildings do as well.
+        /// The snow itself is left to the ground clamp, and the rider, moving bodies, triggers
+        /// and slim things like flags and poles never pull the view in.
         /// </summary>
-        Vector3 OutOfWalls(Vector3 from, Vector3 wanted)
+        Vector3 OutOfWalls(Vector3 from, Vector3 wanted, bool anySolid = false)
         {
             var way = wanted - from;
             float length = way.magnitude;
             if (length < 0.01f) return wanted;
-            int count = Physics.SphereCastNonAlloc(from, 0.35f, way / length, blocks, length, ~0, QueryTriggerInteraction.Ignore);
+            int mask = anySolid ? ~SnowSurface.Mask : ~0;
+            int count = Physics.SphereCastNonAlloc(from, 0.35f, way / length, blocks, length, mask, QueryTriggerInteraction.Ignore);
             float nearest = length;
             for (int i = 0; i < count; i++)
-                if (blocks[i].distance > 0f && blocks[i].distance < nearest && blocks[i].collider.GetComponent<CameraBlocker>())
-                    nearest = blocks[i].distance;
+            {
+                var hit = blocks[i];
+                if (hit.distance <= 0f || hit.distance >= nearest) continue;
+                if (anySolid ? BlocksView(hit.collider) : hit.collider.GetComponent<CameraBlocker>()) nearest = hit.distance;
+            }
             return nearest < length ? from + way / length * Mathf.Max(0.6f, nearest - 0.05f) : wanted;
+        }
+
+        bool BlocksView(Collider collider)
+        {
+            // The rider's own capsule and limbs, other riders and anything else that moves.
+            if (collider.attachedRigidbody) return false;
+            if (target && collider.transform.IsChildOf(target.transform)) return false;
+            if (solidCache.TryGetValue(collider, out bool solid)) return solid;
+            // The snow is the ground clamp's job, even if the layer mask could not leave it out.
+            bool snow = collider is TerrainCollider || ((1 << collider.gameObject.layer) & SnowSurface.Mask) != 0;
+            bool blocker = collider.GetComponentInParent<CameraBlocker>();
+            // A fence alone is see-through netting; walls that hide rooms carry a CameraBlocker.
+            bool fenceOnly = collider.GetComponentInParent<Barrier>() && !collider.GetComponentInParent<Obstacle>();
+            solid = !snow && (blocker || (Thickness(collider) >= ThinnestSolid && !fenceOnly));
+            solidCache[collider] = solid;
+            return solid;
+        }
+
+        /// <summary>The slimmer of a collider's two level widths, in the world, m.</summary>
+        static float Thickness(Collider collider)
+        {
+            var scale = collider.transform.lossyScale;
+            float across = Mathf.Min(Mathf.Abs(scale.x), Mathf.Abs(scale.z));
+            switch (collider)
+            {
+                case CapsuleCollider c: return c.radius * 2f * across;
+                case SphereCollider s: return s.radius * 2f * across;
+                case BoxCollider b: return Mathf.Min(Mathf.Abs(b.size.x * scale.x), Mathf.Abs(b.size.z * scale.z));
+                default:
+                    var size = collider.bounds.size;
+                    return Mathf.Min(size.x, size.z);
+            }
         }
 
         public void Orbit(float yaw, float pitch)
@@ -171,7 +213,7 @@ namespace Mountain
                 if (panel) look *= Quaternion.Euler(Mathf.Atan(0.5f * Mathf.Tan(tableFov * 0.5f * Mathf.Deg2Rad)) * Mathf.Rad2Deg, 0f, 0f);
                 transform.SetPositionAndRotation(at, Quaternion.Slerp(transform.rotation, look, k));
                 cam.fieldOfView = Mathf.Lerp(cam.fieldOfView, tableFov, k);
-                speedFeel = roll = 0f;
+                speedFeel = roll = groundLift = 0f; wallReach = 1f;
                 smoothOffset = at - focus;
                 return;
             }
@@ -193,7 +235,7 @@ namespace Mountain
                 transform.SetPositionAndRotation(
                     target.transform.position + Vector3.up * (target.Seated ? 1.32f : 1.68f) + look * new Vector3(0f, 0f, 0.2f), look);
                 cam.fieldOfView = 72f;
-                speedFeel = roll = 0f;
+                speedFeel = roll = groundLift = 0f; wallReach = 1f;
                 direction = Quaternion.Euler(0f, target.Heading, 0f) * Vector3.forward;
                 smoothOffset = -direction * distance + Vector3.up * height;
                 return;
@@ -209,7 +251,7 @@ namespace Mountain
                 smoothOffset = eased - focus;
                 transform.SetPositionAndRotation(eased, Quaternion.LookRotation(focus + arm_ * 1.2f - eased));
                 cam.fieldOfView = Mathf.Lerp(cam.fieldOfView, 64f, 1f - Mathf.Exp(-3f * Time.deltaTime));
-                speedFeel = roll = 0f;
+                speedFeel = roll = groundLift = 0f; wallReach = 1f;
                 direction = Quaternion.Euler(0f, target.Heading, 0f) * Vector3.forward;
                 return;
             }
@@ -230,10 +272,23 @@ namespace Mountain
                 : Vector3.SmoothDamp(smoothOffset, offset, ref smoothVelocity, 0.1f);
 
             var position = focus + smoothOffset;
+            // Kept above the snow: lifted at once when the ground rises under it, but let down
+            // again gently, so a bump passing beneath does not jolt the view.
+            float need = 0f;
             if (!target.InCabin && SnowSurface.Raycast(position + Vector3.up * 30f, Vector3.down, out var hit, 60f))
-                position.y = Mathf.Max(position.y, hit.point.y + 0.9f);
+                need = Mathf.Max(0f, hit.point.y + 0.9f - position.y);
+            groundLift = need >= groundLift ? need : Mathf.Lerp(groundLift, need, 1f - Mathf.Exp(-4f * Time.deltaTime));
+            position.y += groundLift;
 
-            position = OutOfWalls(focus, position);
+            // A wall in the way pulls the camera in at once; it eases back out once clear.
+            var arm2 = position - focus;
+            float armLength = arm2.magnitude;
+            if (armLength > 0.01f)
+            {
+                float clear = (OutOfWalls(focus, position, true) - focus).magnitude / armLength;
+                wallReach = clear <= wallReach ? clear : Mathf.Lerp(wallReach, clear, 1f - Mathf.Exp(-3f * Time.deltaTime));
+                position = focus + arm2 * wallReach;
+            }
 
             var rotation = Quaternion.LookRotation(
                 focus + arm * (3f * Mathf.Clamp01(1f - Mathf.Abs(OrbitYaw) / 60f)) - position, Vector3.up);
@@ -241,6 +296,8 @@ namespace Mountain
             // Bank into turns, and rattle a little when skiing fast on the snow.
             float lean = target.IsSliding && target.Grounded && !target.Crashed
                 ? SkiPhysics.LeanAngle(travel.magnitude, target.YawRate, target.ActiveSettings.maxLean) : 0f;
+            // Flying the wing or the suit, the view banks with the flight, though less than the body.
+            if (!target.Grounded && !target.Crashed && (target.WingOpen || target.Wingsuit)) lean = target.FlightBank * 0.6f;
             roll = Mathf.Lerp(roll, -lean * rollWithLean, 1f - Mathf.Exp(-5f * Time.deltaTime));
             float shake = target.Grounded && !target.Crashed && !target.Carried ? speedFeel * speedFeel * shakeAmount * (GameSettings.CameraShake ? 1f : 0f) : 0f;
             float t = Time.time * 17f;
@@ -304,7 +361,7 @@ namespace Mountain
             float x = Mathf.PerlinNoise(t, 0.2f) - 0.5f, y = Mathf.PerlinNoise(0.7f, t) - 0.5f;
             transform.SetPositionAndRotation(eyeSmooth, look * Quaternion.Euler(y * shake, x * shake, 0f));
             cam.fieldOfView = Mathf.Lerp(cam.fieldOfView, Mathf.Lerp(GameSettings.FieldOfView + 16f, GameSettings.FieldOfView + 34f, speedFeel), 1f - Mathf.Exp(-3f * Time.deltaTime));
-            roll = 0f;
+            roll = groundLift = 0f; wallReach = 1f;
             direction = face * Vector3.forward;
             smoothOffset = -direction * distance + Vector3.up * height;
             return true;

@@ -387,7 +387,15 @@ namespace Mountain.EditorTools
 
                 var go = new GameObject("Tree");
                 go.transform.SetParent(parent);
-                go.transform.position = new Vector3(x, MountainShape.Height(x, z) - 0.28f, z);
+                // Stood on the lowest snow round the trunk, so on a slope the downhill side of
+                // the foot is not left hanging over the snow.
+                float footRadius = 0.3f * scale, ground = MountainShape.Height(x, z);
+                for (int k = 0; k < 6; k++)
+                {
+                    float a = k * Mathf.PI / 3f;
+                    ground = Mathf.Min(ground, MountainShape.Height(x + Mathf.Cos(a) * footRadius, z + Mathf.Sin(a) * footRadius));
+                }
+                go.transform.position = new Vector3(x, ground - 0.22f, z);
                 go.transform.rotation = Quaternion.Euler(Range(-2.5f, 2.5f), Range(0f, 360f), Range(-2.5f, 2.5f));
                 go.transform.localScale = new Vector3(scale * Range(0.9f, 1.1f), scale * Range(0.88f, 1.16f), scale * Range(0.9f, 1.1f));
                 go.AddComponent<MeshFilter>().sharedMesh = kinds[kind];
@@ -458,9 +466,12 @@ namespace Mountain.EditorTools
 
                     var go = new GameObject("Rock");
                     go.transform.SetParent(parent);
-                    // Sunk a little, so it grows out of the snow instead of sitting on it.
-                    go.transform.position = new Vector3(at.x, MountainShape.Height(at.x, at.y) - s * 0.18f, at.y);
-                    go.transform.rotation = Quaternion.Euler(Range(-15f, 15f), Range(0f, 360f), Range(-15f, 15f));
+                    // Bedded along the slope and sunk a little, so it grows out of the snow instead
+                    // of sitting on it: set level on a slope, its downhill edge would hang in the air.
+                    var slope = MountainShape.Normal(at.x, at.y);
+                    go.transform.position = MountainShape.OnSnow(at) - slope * (s * 0.2f);
+                    go.transform.rotation = Quaternion.FromToRotation(Vector3.up, slope)
+                                            * Quaternion.Euler(Range(-10f, 10f), Range(0f, 360f), Range(-10f, 10f));
                     go.transform.localScale = new Vector3(s * Range(0.8f, 1.4f), s * Range(0.55f, 1f), s);
                     go.AddComponent<MeshFilter>().sharedMesh = rock;
                     go.AddComponent<MeshRenderer>().sharedMaterial = stone;

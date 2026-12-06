@@ -275,6 +275,7 @@ namespace Mountain
         /// <summary>Lets go of a drag lift part way up: carry on from right there.</summary>
         public void LetGo()
         {
+            if (!riding) return;        // nothing to let go of
             Finish();
             rider.EndCarry(keepVelocity: true);
         }
@@ -283,11 +284,14 @@ namespace Mountain
         {
             rider.LiftSeat = Vector3.zero;
             rider.DragSide = 0f;
-            if (riding) riding.PassengerSeat = Vector3.zero;
             boardingCabin = false;
-            riding.Rate = 1f;
-            riding.Held = false;
-            riding.SetPassenger(-1, null);
+            if (riding)
+            {
+                riding.PassengerSeat = Vector3.zero;
+                riding.Rate = 1f;
+                riding.Held = false;
+                riding.SetPassenger(-1, null);
+            }
             riding = null;
             view.FirstPerson = false;
             view.LookAhead();

@@ -84,7 +84,8 @@ Shader "Mountain/SnowTrack"
                 o.positionCS = p.positionCS;
                 o.positionWS = p.positionWS;
                 o.normalWS = TransformObjectToWorldNormal(input.normalOS);
-                o.tangentWS = float4(TransformObjectToWorldNormal(input.tangentOS.xyz), input.tangentOS.w);
+                // A direction along the surface: transformed as a direction, not as a normal.
+                o.tangentWS = float4(TransformObjectToWorldDir(input.tangentOS.xyz), input.tangentOS.w);
                 o.uv = input.uv;
                 o.fog = ComputeFogFactor(p.positionCS.z);
                 return o;
@@ -171,7 +172,7 @@ Shader "Mountain/SnowTrack"
                 data.fogCoord = i.fog;
                 half3 rawGI = SampleSH(grooveN);
                 half3 cavityShift = lerp(half3(1.0h, 1.0h, 1.0h), _ShadowTint.rgb * 1.10h,
-                                         nightMask * (0.45h + 0.55h * cavity));
+                                         nightMask * (0.78h + 0.22h * cavity));   // the rim matches the snow round it (0.78), no pale outline in shade
                 half2 terrain = TerrainLightAt(i.positionWS);
                 data.bakedGI = rawGI * cavityShift * ao * TerrainSkyShade(terrain.y);
                 data.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(i.positionCS);

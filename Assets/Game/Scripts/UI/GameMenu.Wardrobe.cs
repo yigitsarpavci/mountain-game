@@ -124,7 +124,7 @@ namespace Mountain
         }
 
         static string Tag(bool worn, bool owned, int price) =>
-            worn ? GameSettings.T("kullanımda", "in use") : owned ? GameSettings.T("senin", "owned")
+            worn ? GameSettings.T("kullanımda", "in use") : owned ? GameSettings.T("sizin", "owned")
             : price == 0 ? GameSettings.T("ücretsiz", "free") : UiKit.FormatNumber(price);
 
         void Choose(int index, bool owned, int price, Action take)

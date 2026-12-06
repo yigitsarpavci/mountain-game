@@ -19,6 +19,10 @@ namespace Mountain
 
         static readonly float[] SledRunners = { -0.26f, 0.26f };
         static readonly int BaseMapId = Shader.PropertyToID("_BaseMap");
+        static readonly int NightId = Shader.PropertyToID("_MountainNight");
+        // Same night shade as the snowfall and the speed flecks (EnvironmentController, SpeedStreaks).
+        static readonly Color NightTint = new(0.45f, 0.52f, 0.7f);
+        Color lightTint = Color.white;
 
         // Per-frame emit caps prevent hitch spikes from saturating CPU particle buffers.
         const int MaxSprayPerFrame = 24, MaxCloudPerFrame = 10, MaxChunkPerFrame = 14, MaxBrakePerFrame = 22;
@@ -160,7 +164,7 @@ namespace Mountain
                     rotation = Random.Range(0f, 360f),
                     startColor = new Color(1f, 1f, 1f, Random.Range(0.42f, 0.82f))
                 };
-                spray.Emit(emit, 1);
+                Lit(spray, emit);
             }
 
             for (int i = 0; i < cloudCount; i++)
@@ -177,7 +181,7 @@ namespace Mountain
                     rotation = Random.Range(0f, 360f),
                     startColor = new Color(1f, 1f, 1f, Random.Range(0.16f, 0.34f))
                 };
-                powderCloud.Emit(emit, 1);
+                Lit(powderCloud, emit);
             }
 
             for (int i = 0; i < chunkCount; i++)
@@ -208,8 +212,21 @@ namespace Mountain
                 emit.startLifetime *= Random.Range(1.8f, 2.6f);
                 float shade = Random.Range(0.9f, 1f);
                 emit.startColor = new Color(shade, shade * 1.01f, Mathf.Min(1f, shade * 1.05f), 1f);
+                chunks.Emit(emit, 1);       // lit by the scene's lights: no tint of its own
+                return;
             }
-            chunks.Emit(emit, 1);
+            Lit(chunks, emit);
+        }
+
+        /// <summary>
+        /// The spray and powder sprites are unlit: tinted here as the snowfall is, so at dusk and
+        /// at night they dim and turn blue with everything else instead of glowing white.
+        /// </summary>
+        void Lit(ParticleSystem into, ParticleSystem.EmitParams emit)
+        {
+            Color c = emit.startColor;
+            emit.startColor = new Color(c.r * lightTint.r, c.g * lightTint.g, c.b * lightTint.b, c.a);
+            into.Emit(emit, 1);
         }
 
         void StampShape(Vector3 at, Vector3 along, float width, float length)
@@ -376,7 +393,7 @@ namespace Mountain
                     rotation = Random.Range(0f, 360f),
                     startColor = new Color(1f, 1f, 1f, Random.Range(0.36f, 0.68f))
                 };
-                spray.Emit(emit, 1);
+                Lit(spray, emit);
             }
 
             if (softSnow > 0.25f && walkSpeed > 1.2f)
@@ -390,7 +407,7 @@ namespace Mountain
                     rotation = Random.Range(0f, 360f),
                     startColor = new Color(1f, 1f, 1f, Random.Range(0.12f, 0.24f))
                 };
-                powderCloud.Emit(puff, 1);
+                Lit(powderCloud, puff);
             }
         }
 
@@ -428,6 +445,7 @@ namespace Mountain
         void UpdateWindAndSurface()
         {
             var wind = motor.Wind;
+            lightTint = Color.Lerp(Color.white, NightTint, Mathf.Clamp01(Shader.GetGlobalFloat(NightId)));
             // Light clouds drift strongly in wind; crisp spray drifts moderately; dense chunks barely.
             sprayForce.x = wind.x * 0.28f; sprayForce.y = wind.y * 0.28f; sprayForce.z = wind.z * 0.28f;
             cloudForce.x = wind.x * 0.52f; cloudForce.y = wind.y * 0.52f; cloudForce.z = wind.z * 0.52f;
@@ -620,7 +638,7 @@ namespace Mountain
                     rotation = Random.Range(0f, 360f),
                     startColor = new Color(1f, 1f, 1f, Random.Range(0.32f, 0.74f))
                 };
-                spray.Emit(emit, 1);
+                Lit(spray, emit);
 
                 // Every 3rd fan particle spawns a soft lingering cloud puff so the stop hangs in the air.
                 if (i % 3 == 0)
@@ -636,7 +654,7 @@ namespace Mountain
                         rotation = Random.Range(0f, 360f),
                         startColor = new Color(1f, 1f, 1f, Random.Range(0.14f, 0.28f))
                     };
-                    powderCloud.Emit(cloud, 1);
+                    Lit(powderCloud, cloud);
                 }
                 else if (i % 4 == 1)
                 {
@@ -717,7 +735,7 @@ namespace Mountain
                     rotation = Random.Range(0f, 360f),
                     startColor = new Color(1f, 1f, 1f, Random.Range(0.42f, 0.84f))
                 };
-                spray.Emit(emit, 1);
+                Lit(spray, emit);
             }
 
             for (int i = 0; i < cCount; i++)
@@ -736,7 +754,7 @@ namespace Mountain
                     rotation = Random.Range(0f, 360f),
                     startColor = new Color(1f, 1f, 1f, Random.Range(0.14f, 0.24f + 0.14f * sample.SoftSnow))
                 };
-                powderCloud.Emit(emit, 1);
+                Lit(powderCloud, emit);
             }
 
             for (int i = 0; i < kCount; i++)

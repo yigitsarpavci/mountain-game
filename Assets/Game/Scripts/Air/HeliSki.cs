@@ -27,7 +27,7 @@ namespace Mountain
         LiftPath path;
         /// <summary>Playing together: this player's own seat across the cabin.</summary>
         static Vector3 Seat(Quaternion facing) => facing * new Vector3(0.45f * Party.Side(Party.Slot), 0f, 0f);
-        float travelled, speed, power = 0.1f, spin, timer, shownSpeed, yaw, roll, pitch;
+        float travelled, speed, power = 0.1f, spin, timer, gaining, yaw, roll, pitch;
         float doorSide = 1f, walkToDoorTime = 1f, downHeading;
         Vector3 boardStart, doorOut, cabinIn, clearSpot, parkedAt;
         Quaternion parkedFacing;
@@ -216,7 +216,10 @@ namespace Mountain
             // Gather speed gently, and shed it in good time before the hover.
             float ahead = Mathf.Min(2.5f + travelled * 0.22f, 2.5f + Mathf.Max(0f, path.Length - travelled) * 0.2f);
             float target = Mathf.Min(Cruise, ahead) * (LiftInput.Hurry() ? 3f : 1f);
+            float before = speed;
             speed = Mathf.MoveTowards(speed, target, 6f * dt);
+            // Measured here, where speed changes; in LateUpdate it would be zero one frame and a spike the next.
+            gaining = (speed - before) / dt;
             travelled += speed * dt;
             if (travelled >= path.Length) { BeginDisembark(); return; }
             var tangent = path.DirectionAt(travelled);
@@ -320,7 +323,9 @@ namespace Mountain
             if (state == State.Home)
             {
                 // Climbs a little first, then heads home.
+                float before = speed;
                 speed = Mathf.MoveTowards(speed, Cruise * 1.35f, 7f * dt);
+                gaining = (speed - before) / Mathf.Max(dt, 1e-4f);
                 travelled -= speed * dt;
                 if (travelled <= 0f)
                 {
@@ -354,7 +359,7 @@ namespace Mountain
         {
             if (state is State.Parked or State.Boarding)
             {
-                craft.SetPositionAndRotation(parkedAt, Quaternion.Slerp(craft.rotation, parkedFacing, dt * 4f));
+                craft.SetPositionAndRotation(parkedAt, Quaternion.Slerp(craft.rotation, parkedFacing, 1f - Mathf.Exp(-4f * dt)));
                 yaw = craft.eulerAngles.y;
                 roll = pitch = 0f;
                 return;
@@ -369,11 +374,9 @@ namespace Mountain
                 // Banks into a turn; noses down to speed up and rears back to slow.
                 float swing = Mathf.DeltaAngle(yaw, wantedYaw);
                 wantedRoll = Mathf.Clamp(-swing * 0.8f, -24f, 24f) * Mathf.InverseLerp(3f, 14f, speed);
-                float gaining = (speed - shownSpeed) / Mathf.Max(dt, 1e-4f);
                 wantedPitch = Mathf.Clamp(speed * 0.34f + gaining * 1.6f, -12f, 15f);
             }
             else wantedPitch = Mathf.Sin(Time.time * 1.7f) * 0.7f;
-            shownSpeed = speed;
             yaw = Mathf.MoveTowardsAngle(yaw, wantedYaw, 55f * dt);
             roll = Mathf.Lerp(roll, wantedRoll, 1f - Mathf.Exp(-2.2f * dt));
             pitch = Mathf.Lerp(pitch, wantedPitch, 1f - Mathf.Exp(-1.8f * dt));

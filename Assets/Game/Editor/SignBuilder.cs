@@ -118,8 +118,10 @@ namespace Mountain.EditorTools
                 Occupancy.Claim(at - side_ * 6.5f, 1.5f);
                 var root = Root(parent, "Gate " + piste.Name, at, MountainShape.PisteDirection(p, distance));
                 const float half = 6.5f;
+                // Each post reaches down to its own snow (the run may fall away across the
+                // gate) and up to the top of the banner it carries.
                 foreach (float x in new[] { -half, half })
-                    PrototypeSceneBuilder.Part(PrimitiveType.Cylinder, root, frame, new Vector3(x, 2f, 0f), new Vector3(0.22f, 3.2f, 0.22f));
+                    GroundPost(root, PrimitiveType.Cylinder, x, 0f, 6.1f, 0.22f);
                 Panel(root, Colour(piste.Grade), new Vector3(0f, 4.9f, 0f), half * 2f, 2.4f,
                       $"{piste.Name.ToUpper(Turkish)}\n{GradeName(piste.Grade)}", 0.8f);
             }
@@ -242,7 +244,8 @@ namespace Mountain.EditorTools
             var at = map.Id == MapId.Zirve ? new Vector2(5.5f, 13f) : from + new Vector2(9f, 0f);
             taken.Add(at);
             var root = Root(parent, "Start Signpost", at, Vector3.forward);
-            PrototypeSceneBuilder.Part(PrimitiveType.Cylinder, root, frame, new Vector3(0f, 2.9f, 0f), new Vector3(0.2f, 3.3f, 0.2f));
+            // The pole carries the name board: it runs up to the board's lower frame, not short of it.
+            PrototypeSceneBuilder.Part(PrimitiveType.Cylinder, root, frame, new Vector3(0f, 3.02f, 0f), new Vector3(0.2f, 3.42f, 0.2f));
             Panel(root, neutral, new Vector3(0f, 6.9f, 0f), 5.2f, 0.9f,
                   $"{map.SpawnName.ToUpper(Turkish)}  {map.Altitude(MountainShape.Height(from.x, from.y)):0} m", 0.5f);
 
@@ -349,8 +352,23 @@ namespace Mountain.EditorTools
             Occupancy.ClaimLine(at - flat, at + flat, 1.2f);
             var root = Root(parent, "Sign", at, forward);
             foreach (float x in new[] { -width * 0.42f, width * 0.42f })
-                PrototypeSceneBuilder.Part(PrimitiveType.Cube, root, frame, new Vector3(x, 0.9f, 0.08f), new Vector3(0.12f, 2.4f, 0.12f));
+                GroundPost(root, PrimitiveType.Cube, x, 0.08f, 2.1f, 0.12f);
             Panel(root, colour, new Vector3(0f, 2.6f, 0f), width, height, text, letter);
+        }
+
+        /// <summary>
+        /// A post under a sign whose root stands on the snow at its middle: it goes from a little
+        /// below the snow where it itself stands (lower or higher than the middle on a slope)
+        /// up to <paramref name="top"/>.
+        /// </summary>
+        static void GroundPost(Transform root, PrimitiveType type, float x, float z, float top, float thick)
+        {
+            var foot = root.TransformPoint(new Vector3(x, 0f, z));
+            float bottom = Mathf.Min(MountainShape.Height(foot.x, foot.z) - root.position.y, 0.6f) - 0.3f;
+            float length = top - bottom;
+            // Unity's cylinder is two units tall, its cube one.
+            float scaleY = type == PrimitiveType.Cylinder ? length * 0.5f : length;
+            PrototypeSceneBuilder.Part(type, root, frame, new Vector3(x, (top + bottom) * 0.5f, z), new Vector3(thick, scaleY, thick));
         }
     }
 }

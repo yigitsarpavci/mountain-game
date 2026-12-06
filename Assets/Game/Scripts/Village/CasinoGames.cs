@@ -143,7 +143,7 @@ namespace Mountain
         {
             if (Over) return;
             Player.Add(Draw());
-            if (CasinoGames.HandValue(Player) > 21) Finish(0, "Battın");
+            if (CasinoGames.HandValue(Player) > 21) Finish(0, "21 aşıldı");
             else if (CasinoGames.HandValue(Player) == 21) Stand();
         }
 
@@ -155,7 +155,7 @@ namespace Mountain
             bool natural = mine == 21 && Player.Count == 2;
             bool dealerNatural = theirs == 21 && Dealer.Count == 2;
             if (natural && !dealerNatural) Finish(Stake * 5 / 2, "Blackjack!");
-            else if (theirs > 21 || mine > theirs) Finish(Stake * 2, "Kazandın");
+            else if (theirs > 21 || mine > theirs) Finish(Stake * 2, "Kazandınız");
             else if (mine == theirs && natural == dealerNatural) Finish(Stake, "Berabere");
             else Finish(0, "Kasa kazandı");
         }

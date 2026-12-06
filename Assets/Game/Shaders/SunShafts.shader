@@ -35,14 +35,25 @@ Shader "Hidden/Mountain/SunShafts"
             half4 Frag(Varyings i) : SV_Target
             {
                 float2 uv = i.texcoord;
-                float raw = SAMPLE_TEXTURE2D_X(_ShaftDepth, sampler_PointClamp, uv).r;
-            #if UNITY_REVERSED_Z
-                half sky = raw <= 1e-5 ? 1.0h : 0.0h;
-            #else
-                half sky = raw >= 0.99999 ? 1.0h : 0.0h;
-            #endif
-                half3 c = SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, uv).rgb;
-                half bright = max(0.0h, Luminance(c) - (half)_ShaftParams.z);
+                // Each quarter-size texel covers about four full-size pixels: test all four, so
+                // a ridge or a branch against the sky gives a soft share instead of a hard 0/1
+                // that crawls and flickers as the camera moves.
+                float2 quarter = float2(abs(ddx(uv.x)), abs(ddy(uv.y))) * 0.25;
+                half sky = 0.0h;
+                [unroll] for (int t = 0; t < 4; t++)
+                {
+                    float2 o = float2((t & 1) ? quarter.x : -quarter.x, (t & 2) ? quarter.y : -quarter.y);
+                    float raw = SAMPLE_TEXTURE2D_X(_ShaftDepth, sampler_PointClamp, uv + o).r;
+                #if UNITY_REVERSED_Z
+                    sky += raw <= 1e-5 ? 0.25h : 0.0h;
+                #else
+                    sky += raw >= 0.99999 ? 0.25h : 0.0h;
+                #endif
+                }
+                // Capped, so the sun disc itself (several times white in HDR) cannot blow the
+                // beams out or make them pulse as it slides across pixels.
+                half3 c = min(SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, uv).rgb, 3.0h);
+                half bright = min(max(0.0h, Luminance(c) - (half)_ShaftParams.z), 2.0h);
                 // Only sky near the sun feeds the beams; a wide soft halo around it.
                 half near = exp(-SunDistance(uv) * 2.6);
                 return half4(c * bright * sky * near, 1.0h);

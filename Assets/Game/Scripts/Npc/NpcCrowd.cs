@@ -39,6 +39,16 @@ namespace Mountain
         const float StartClearAfoot = 6f, StartClearSkiing = 30f;
         // How much room each needs to get by something, m.
         const float SkierRadius = 0.45f, WalkerRadius = 0.35f, GroupRadius = 1.15f;
+        // How near a lift's gate counts as in its queue, m; how long someone is held back near
+        // it before stepping round whoever stands there, s; how fast they shuffle out to the
+        // loading line, m/s.
+        const float QueueReach = 2.5f, BlockedWait = 8f, BoardPace = 1.6f;
+        // The fastest anyone of the crowd skis, m/s (about 60 km/h): quick, but not racing.
+        const float FastestSkier = 16.5f;
+
+        /// <summary>Where people wait for each lift at its foot, flat on the map, and whose gate it is.</summary>
+        readonly List<Vector2> liftGates = new();
+        readonly List<LiftLine> gateLines = new();
 
         public Wardrobe[] wardrobes;
         public Puppet template;                         // the figure live people are copied from
@@ -110,6 +120,11 @@ namespace Mountain
             public float reaching, waited, lingered;    // skiing: getting to the edge, since waiting, at the foot
             public bool leaving;                 // skating off to the lift at the foot of the run
             public Vector2 exit;
+            // boarding a lift at the foot of the run (see NpcCrowd.Boarding)
+            public LiftLine exitLine;            // the lift whose gate they make for, or null
+            public int boardCarrier = -1;        // the carrier they are stepping out to take
+            public float queued, seatJitter, boardBy;   // held near the gate; where on the seat; time to get on in
+            public Vector2 boardSpot;            // where on the loading line they stand
             // snow tracks
             public float lastTrackDist;
             public int lastStep;
@@ -435,6 +450,9 @@ namespace Mountain
             foreach (var line in FindObjectsByType<LiftLine>(FindObjectsInactive.Exclude))
             {
                 var kind = MountainShape.Lifts[line.lift].Kind;
+                // Skiers done with a run queue here, outside the fence, as the player does.
+                liftGates.Add(Flat(LiftSystem.Gate(line, false)));
+                gateLines.Add(line);
                 bool previous = false;
                 for (int i = 0; i < line.carriers.Length; i++)
                 {
@@ -442,90 +460,85 @@ namespace Mountain
                     previous = take;
                     if (!take) continue;
                     bool towed = LiftLayout.OnSnowAllTheWay(kind);
-                    var group = new GameObject("Passengers");
-                    group.transform.SetParent(towed ? transform : line.carriers[i], false);
-                    // A towed pair is out of sight until the lift has put them on its track.
-                    if (towed) group.SetActive(false);
+                    var group = PassengerGroup(line, i, towed);
                     int count = towed ? (kind == LiftKind.TBar && random.NextDouble() < 0.4 ? 2 : 1) : random.Next(1, 4);
                     for (int k = 0; k < count; k++)
-                    {
-                        int colour = random.Next(wardrobes.Length);
-                        var clothes = wardrobes[colour];
-                        // On a chair the skis stay on the feet; in a cabin they are off.
-                        bool chair = kind == LiftKind.Chair;
-                        // Until the bar is down their hands are in their laps, not holding it.
-                        var open = chair && clothes.chairOpen?.mesh ? clothes.chairOpen : null;
-                        Look look;
-                        if (kind == LiftKind.RopeTow)
-                            look = clothes.rope?.mesh ? clothes.rope : clothes.ski[3];
-                        else if (kind == LiftKind.Platter)
-                            look = clothes.platter?.mesh ? clothes.platter : clothes.drag?.mesh ? clothes.drag : clothes.ski[3];
-                        else if (towed)
-                            look = clothes.drag?.mesh ? clothes.drag : clothes.ski[3];
-                        else
-                            look = chair ? open ?? clothes.chairSit : clothes.sit;
-                        var person = new GameObject("Passenger");
-                        person.transform.SetParent(group.transform, false);
-                        float x = kind is LiftKind.RopeTow or LiftKind.Platter
-                                ? 0f : NpcSteering.SeatPlace(kind, count, k, Range(-1f, 1f));
-                        // Hanging below the grip: on the chair's seat, or on the cabin's rear bench.
-                        float drop = towed ? 0f : -LiftLayout.DropFor(kind);
-                        float scale = Range(0.93f, 1.05f);
-                        person.transform.localPosition = new Vector3(x, drop, 0f);      // the pose itself sits them back on the seat
-                        person.transform.localScale = Vector3.one * scale;
-                        person.transform.localRotation = Quaternion.Euler(0f, towed ? Range(-2f, 2f) : Range(-4f, 4f), 0f);
-                        var filter = person.AddComponent<MeshFilter>();
-                        var renderer = person.AddComponent<MeshRenderer>();
-                        filter.sharedMesh = look.mesh;
-                        renderer.sharedMaterials = look.materials;
-                        if (open != null)
-                            chairRiders.Add(new ChairRider { line = line, carrier = i, filter = filter, renderer = renderer, clothes = clothes });
-                        if (towed)
-                        {
-                            people.Add(new Person
-                            {
-                                role = Role.Towed,
-                                colour = colour,
-                                liftKind = kind,
-                                side = x,
-                                body = person.transform,
-                                filter = filter,
-                                renderer = renderer,
-                                clothes = clothes,
-                                current = look,
-                                phase = Range(0f, 100f),
-                                scale = scale,
-                                style = Range(0.75f, 1.1f),
-                                seed = people.Count * 13 + 5,
-                                target = new Vector3(1e6f, 0f, 1e6f)
-                            });
-                        }
-                        else
-                        {
-                            people.Add(new Person
-                            {
-                                role = Role.LiftRider,
-                                colour = colour,
-                                liftKind = kind,
-                                liftLine = line,
-                                carrier = i,
-                                side = x,
-                                body = person.transform,
-                                filter = filter,
-                                renderer = renderer,
-                                clothes = clothes,
-                                current = look,
-                                phase = Range(0f, 100f),
-                                scale = scale,
-                                style = Range(0.75f, 1.1f),
-                                seed = people.Count * 13 + 5
-                            });
-                        }
-                        OnLifts++;
-                    }
+                        AddPassenger(line, i, group.transform, count, k, random.Next(wardrobes.Length), float.NaN);
                     line.Occupy(i, group);       // the lift sees to how far off they are drawn
                 }
             }
+        }
+
+        /// <summary>What holds a carrier's passengers: the carrier itself, or for a drag lift a group the lift moves.</summary>
+        GameObject PassengerGroup(LiftLine line, int carrier, bool towed)
+        {
+            var group = new GameObject("Passengers");
+            group.transform.SetParent(towed ? transform : line.carriers[carrier], false);
+            // A towed pair is out of sight until the lift has put them on its track.
+            if (towed) group.SetActive(false);
+            return group;
+        }
+
+        /// <summary>
+        /// Puts the k-th of some passengers on a carrier, in one of the crowd's colours. "Jitter"
+        /// (-1..1) places someone alone along the seat; NaN picks it at random.
+        /// </summary>
+        Person AddPassenger(LiftLine line, int carrier, Transform group, int count, int k, int colour, float jitter)
+        {
+            var kind = line.Kind;
+            bool towed = LiftLayout.OnSnowAllTheWay(kind);
+            var clothes = wardrobes[colour];
+            // On a chair the skis stay on the feet; in a cabin they are off.
+            bool chair = kind == LiftKind.Chair;
+            // Until the bar is down their hands are in their laps, not holding it.
+            var open = chair && clothes.chairOpen?.mesh ? clothes.chairOpen : null;
+            Look look;
+            if (kind == LiftKind.RopeTow)
+                look = clothes.rope?.mesh ? clothes.rope : clothes.ski[3];
+            else if (kind == LiftKind.Platter)
+                look = clothes.platter?.mesh ? clothes.platter : clothes.drag?.mesh ? clothes.drag : clothes.ski[3];
+            else if (towed)
+                look = clothes.drag?.mesh ? clothes.drag : clothes.ski[3];
+            else
+                look = chair ? open ?? clothes.chairSit : clothes.sit;
+            var person = new GameObject("Passenger");
+            person.transform.SetParent(group, false);
+            float x = kind is LiftKind.RopeTow or LiftKind.Platter
+                    ? 0f : NpcSteering.SeatPlace(kind, count, k, float.IsNaN(jitter) ? Range(-1f, 1f) : jitter);
+            // Hanging below the grip: on the chair's seat, or on the cabin's rear bench.
+            float drop = towed ? 0f : -LiftLayout.DropFor(kind);
+            float scale = Range(0.93f, 1.05f);
+            person.transform.localPosition = new Vector3(x, drop, 0f);      // the pose itself sits them back on the seat
+            person.transform.localScale = Vector3.one * scale;
+            person.transform.localRotation = Quaternion.Euler(0f, towed ? Range(-2f, 2f) : Range(-4f, 4f), 0f);
+            var filter = person.AddComponent<MeshFilter>();
+            var renderer = person.AddComponent<MeshRenderer>();
+            filter.sharedMesh = look.mesh;
+            renderer.sharedMaterials = look.materials;
+            if (open != null)
+                chairRiders.Add(new ChairRider { line = line, carrier = carrier, filter = filter, renderer = renderer, clothes = clothes });
+            var seated = new Person
+            {
+                role = towed ? Role.Towed : Role.LiftRider,
+                colour = colour,
+                liftKind = kind,
+                liftLine = towed ? null : line,
+                carrier = towed ? 0 : carrier,
+                side = x,
+                body = person.transform,
+                filter = filter,
+                renderer = renderer,
+                clothes = clothes,
+                current = look,
+                phase = Range(0f, 100f),
+                scale = scale,
+                style = Range(0.75f, 1.1f),
+                seed = people.Count * 13 + 5
+            };
+            if (towed) seated.target = new Vector3(1e6f, 0f, 1e6f);
+            people.Add(seated);
+            OnLifts++;
+            return seated;
         }
 
         /// <summary>Hands go to the safety bar and boots to its rail only while it is down.</summary>
@@ -902,14 +915,17 @@ namespace Mountain
             var eye = viewer.position;
             Watch(dt);
             FollowBars();
+            FollowRides(dt);
             sortDue -= dt;
             if (sortDue <= 0f)
             {
                 sortDue = 0.3f;
                 ShareOutFigures(eye);
             }
-            foreach (var p in people)
+            // By index: someone getting on a lift adds their seated self to the list as it is gone through.
+            for (int i = 0; i < people.Count; i++)
             {
+                var p = people[i];
                 if (p.role == Role.Skier)
                 {
                     // Too far off to be drawn: they ski on, a few frames at a stride.
@@ -975,6 +991,7 @@ namespace Mountain
         /// <summary>Takes a skier off the mountain, when nobody would see them go.</summary>
         void Leave(Person p)
         {
+            if (p.boardCarrier >= 0) StopBoarding(p);
             if (p.live != null) Release(p.live);
             p.away = true;
             p.rest = Range(0.5f, 7f);           // how long before they are back: all differently
@@ -1068,6 +1085,8 @@ namespace Mountain
                 wanted *= Mathf.Lerp(0.93f + 0.14f * Mathf.Abs(Mathf.Sin(p.turnPhase)), 1.12f, glide);
                 // On the steeps the good let it run and the timid hold back.
                 wanted *= 1f + Mathf.InverseLerp(0.02f, 0.14f, p.steep) * (p.skill - 0.4f) * 0.45f;
+                // All those together could make a racer of anyone: nobody here skis like one.
+                wanted = Mathf.Min(wanted, FastestSkier);
             }
             // Beginners get going slowly; anyone pulling up digs in harder.
             float rate = p.stopping ? Mathf.Lerp(3.5f, 4.5f, p.skill) : Mathf.Lerp(1.1f, 2.2f, p.skill);
@@ -1088,6 +1107,8 @@ namespace Mountain
             // The faster they go the longer each turn, as on real skis.
             float longer = Mathf.Lerp(0.8f, 1.3f, Mathf.InverseLerp(3f, 13f, p.speed));
             p.turnPhase += onward / (p.swing * longer) * (0.8f + 0.4f * Mathf.PerlinNoise(p.phase, p.distance * 0.02f));
+            // Only its sine is used: kept to one turn round so that hours of skiing lose no precision.
+            p.turnPhase = Mathf.Repeat(p.turnPhase, Mathf.PI * 2f);
             float reach = p.width * (0.5f + 0.8f * Mathf.PerlinNoise(p.distance * 0.013f, p.phase + 3f)) * (1f - 0.8f * glide);
             float wantedSide = resting ? p.pull * verge
                                        : Weave(p) * reach;
@@ -1211,16 +1232,21 @@ namespace Mountain
             }
         }
 
-        /// <summary>Heads off from the foot of a run to the nearest lift's bottom station, if one is close.</summary>
+        /// <summary>Heads off from the foot of a run to the nearest lift's gate, if one is close.</summary>
         bool StartSkatingOff(Person p)
         {
+            // Without lifts in the scene, make for the stations themselves.
+            if (liftGates.Count == 0)
+                foreach (var lift in MountainShape.Lifts) { liftGates.Add(lift.Bottom); gateLines.Add(null); }
             float best = 90f * 90f;
             bool found = false;
-            foreach (var lift in MountainShape.Lifts)
+            for (int i = 0; i < liftGates.Count; i++)
             {
-                float d = (lift.Bottom - p.at).sqrMagnitude;
-                if (d < best) { best = d; p.exit = lift.Bottom; found = true; }
+                float d = (liftGates[i] - p.at).sqrMagnitude;
+                if (d < best) { best = d; p.exit = liftGates[i]; p.exitLine = gateLines[i]; found = true; }
             }
+            p.boardCarrier = -1;
+            p.queued = 0f;
             if (!found) return false;
             p.leaving = true;
             p.stopping = false;
@@ -1231,18 +1257,38 @@ namespace Mountain
 
         void SkateOff(Person p, float dt, Vector3 eye)
         {
+            if (p.boardCarrier >= 0) { Boarding(p, dt, eye); return; }
             var to = p.exit - p.at;
+            float left = to.magnitude;
             p.reaching += dt;
-            // Into the lift station (or got nowhere for too long): off up the mountain.
-            if (to.magnitude < 6f || p.reaching > 40f || (p.reaching > 8f && !sight.Notices(p.at))) { Leave(p); return; }
-            var way = NpcSteering.Around(obstacles, p.at, to.normalized, 3f, SkierRadius, ref p.hand);
+            bool queued = left < QueueReach;
+            // Standing still near the gate: in the queue, or held back by whoever stands at it.
+            if (left < QueueReach + 4f && p.speed < 0.3f) p.queued += dt;
+            // At the front they step out for the next free carrier and ride it up. Kept back a
+            // while by someone standing at the gate who is not going (the player, say), they
+            // step round them.
+            if ((queued || p.queued > BlockedWait) && TryBoard(p)) { Boarding(p, dt, eye); return; }
+            // Where that cannot be (no lift here, none free), they are away up the lift once
+            // nobody would see them vanish; on the way, the same once they have been going a
+            // while. Nobody waits for ever, and not long with the player in the way.
+            bool blocked = playerKnown && (playerAt - p.exit).sqrMagnitude < (QueueReach + 2f) * (QueueReach + 2f);
+            if (p.reaching > (blocked ? 25f : 45f) || ((queued || p.reaching > 8f) && !sight.Notices(p.at))) { Leave(p); return; }
+            var way = left > 1e-3f ? NpcSteering.Around(obstacles, p.at, to / left, 3f, SkierRadius, ref p.hand) : Flat(p.body.forward);
             var facing = Flat(p.body.forward).normalized;
             if (facing == Vector2.zero) facing = way;
             float speed = Mathf.Max(0.5f, p.speed);
             NpcSteering.Gait(ref facing, ref speed, way, 2.4f, 120f, 1.2f, dt);
-            p.speed = p.advance = speed;
             var from = p.at;
-            p.at = sliding[p.slot] = obstacles.PushOut(p.at + facing * (speed * dt), SkierRadius * 0.85f);
+            var next = obstacles.PushOut(p.at + facing * (speed * dt), SkierRadius * 0.85f);
+            // Whoever is ahead holds the next one back, so a queue forms behind the gate rather
+            // than a heap on it.
+            if (queued || NpcSpacing.Crowds(from, next, sliding, p.slot, NpcSpacing.SkierGap))
+            {
+                next = from;
+                speed = 0f;
+            }
+            p.speed = p.advance = speed;
+            p.at = sliding[p.slot] = next;
             motion[p.slot] = dt > 1e-4f ? (p.at - from) / dt : Vector2.zero;
             var position = MountainShape.OnSnow(p.at);
             p.renderer.enabled = (position - eye).sqrMagnitude < SkierSeen * SkierSeen;

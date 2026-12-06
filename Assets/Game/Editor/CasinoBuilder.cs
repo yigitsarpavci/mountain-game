@@ -285,9 +285,17 @@ namespace Mountain.EditorTools
                 Box(fixtures, roofing, at, new Vector3(Width + 1.2f, 0.22f, run), new Vector3(s * slope, 0f, 0f));
                 Box(fixtures, snowCap, at + new Vector3(0f, 0.22f, 0f), new Vector3(Width + 1f, 0.22f, run - 0.25f), new Vector3(s * slope, 0f, 0f));
             }
+            // The gable ends: one board following the underside of the roof (four stacked boxes
+            // made a staircase under it).
+            var gable = Gable(hd, Height + 0.1f + rise * (1f - hd / half) - 0.12f, Height + 0.1f + rise - 0.12f, 0.16f);
             foreach (float x in new[] { -hw + 0.1f, hw - 0.1f })
-                for (int step = 0; step < 4; step++)
-                    Box(fixtures, wood, new Vector3(x, Height + rise * (step + 0.5f) / 4.4f, 0f), new Vector3(0.16f, rise / 4.2f, Depth * (1f - (step + 0.5f) / 4.4f)));
+            {
+                var end = new GameObject("Gable");
+                end.transform.SetParent(fixtures, false);
+                end.transform.localPosition = new Vector3(x, 0f, 0f);
+                end.AddComponent<MeshFilter>().sharedMesh = gable;
+                end.AddComponent<MeshRenderer>().sharedMaterial = wood;
+            }
 
             // The front: lit windows, open doors, the sign.
             foreach (float x in new[] { -9f, -5.2f, 5.2f, 9f })
@@ -330,6 +338,71 @@ namespace Mountain.EditorTools
                 for (int i = 0; i < 8; i++)
                     Part(PrimitiveType.Sphere, fixtures, bulbOn, at + Quaternion.Euler(0f, i * 45f, 0f) * new Vector3(0f, 0.36f, 0.52f), Vector3.one * 0.13f);
             }
+        }
+
+        /// <summary>
+        /// A board shaped like a gable end, across x: from the wall top up to the roof's
+        /// underside at the eaves and the ridge. Faces are wound outward from its middle.
+        /// </summary>
+        static Mesh Gable(float halfDepth, float eave, float apex, float thickness)
+        {
+            var outline = new[]
+            {
+                new Vector2(-halfDepth, Height), new Vector2(halfDepth, Height), new Vector2(halfDepth, eave),
+                new Vector2(0f, apex), new Vector2(-halfDepth, eave)
+            };
+            var faces = new List<Vector3[]>();
+            var near = new Vector3[outline.Length];
+            var far = new Vector3[outline.Length];
+            for (int i = 0; i < outline.Length; i++)
+            {
+                near[i] = new Vector3(-thickness * 0.5f, outline[i].y, outline[i].x);
+                far[i] = new Vector3(thickness * 0.5f, outline[i].y, outline[i].x);
+            }
+            faces.Add(near);
+            faces.Add(far);
+            for (int i = 0; i < outline.Length; i++)
+            {
+                int next = (i + 1) % outline.Length;
+                faces.Add(new[] { near[i], near[next], far[next], far[i] });
+            }
+            var middle = new Vector3(0f, (Height + apex) * 0.5f, 0f);
+            var vertices = new List<Vector3>();
+            var normals = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var triangles = new List<int>();
+            foreach (var face in faces)
+            {
+                var corners = (Vector3[])face.Clone();
+                var normal = Vector3.Cross(corners[1] - corners[0], corners[2] - corners[0]).normalized;
+                var centre = Vector3.zero;
+                foreach (var corner in corners) centre += corner / corners.Length;
+                if (Vector3.Dot(normal, centre - middle) < 0f)
+                {
+                    System.Array.Reverse(corners);
+                    normal = -normal;
+                }
+                int start = vertices.Count;
+                foreach (var p in corners)
+                {
+                    vertices.Add(p);
+                    normals.Add(normal);
+                    uvs.Add(Mathf.Abs(normal.x) > 0.5f ? new Vector2(p.z, p.y) : new Vector2(p.x + p.z, p.y));
+                }
+                for (int i = 1; i < corners.Length - 1; i++)
+                {
+                    triangles.Add(start);
+                    triangles.Add(start + i);
+                    triangles.Add(start + i + 1);
+                }
+            }
+            var mesh = new Mesh { name = "Casino Gable" };
+            mesh.SetVertices(vertices);
+            mesh.SetNormals(normals);
+            mesh.SetUVs(0, uvs);
+            mesh.SetTriangles(triangles, 0);
+            mesh.RecalculateBounds();
+            return mesh;
         }
 
         // ----- things that are copied while the game runs -----

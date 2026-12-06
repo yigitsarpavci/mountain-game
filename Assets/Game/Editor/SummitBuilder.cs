@@ -639,6 +639,39 @@ namespace Mountain.EditorTools
             return bar;
         }
 
+        /// <summary>
+        /// The height of the snow under a point of a level, unscaled piece, in the piece's own
+        /// space: on a slope one leg's foot is lower (or higher) than the piece's origin.
+        /// </summary>
+        static float GroundUnder(Transform piece, Vector3 local)
+        {
+            var world = piece.TransformPoint(new Vector3(local.x, 0f, local.z));
+            return MountainShape.Height(world.x, world.z) - piece.position.y;
+        }
+
+        /// <summary>The lowest snow under a rectangle of a piece (its own x and z), in its own space.</summary>
+        static float LowestUnder(Transform piece, float minX, float maxX, float minZ, float maxZ)
+        {
+            float low = float.MaxValue;
+            for (int i = 0; i <= 4; i++)
+            for (int k = 0; k <= 4; k++)
+                low = Mathf.Min(low, GroundUnder(piece, new Vector3(Mathf.Lerp(minX, maxX, i / 4f), 0f, Mathf.Lerp(minZ, maxZ, k / 4f))));
+            return low;
+        }
+
+        static float HighestUnder(Transform piece, float minX, float maxX, float minZ, float maxZ)
+        {
+            float high = float.MinValue;
+            for (int i = 0; i <= 4; i++)
+            for (int k = 0; k <= 4; k++)
+                high = Mathf.Max(high, GroundUnder(piece, new Vector3(Mathf.Lerp(minX, maxX, i / 4f), 0f, Mathf.Lerp(minZ, maxZ, k / 4f))));
+            return high;
+        }
+
+        /// <summary>An upright box from <paramref name="bottom"/> to <paramref name="top"/> of the piece's own space.</summary>
+        static Transform Upright(Transform parent, Material mat, float x, float z, float bottom, float top, float sizeX, float sizeZ) =>
+            Box(parent, mat, new Vector3(x, (bottom + top) * 0.5f, z), new Vector3(sizeX, top - bottom, sizeZ));
+
         static void SolidBox(Transform parent, string name, Vector3 center, Vector3 size, bool blockCamera = false, bool obstacle = false)
         {
             var go = new GameObject(name);
@@ -660,13 +693,22 @@ namespace Mountain.EditorTools
             float h = compact ? 2.95f : 3.35f;
             float rise = compact ? 1.35f : 1.6f;
             float halfW = w * 0.5f, halfD = d * 0.5f;
+            float porchD = compact ? 1.05f : 1.35f;
 
-            // Deep stone plinth foundation sunk 0.65 m into snow so slopes never leave a floating corner.
-            Box(hut, stone, new Vector3(0f, 0.1f, 0f), new Vector3(w + 0.36f, 1.5f, d + 0.36f));
-            Box(hut, beam, new Vector3(0f, 0.88f, 0f), new Vector3(w + 0.24f, 0.14f, d + 0.24f));
+            // Set level on its slope, as a real hut is: raised until the snow uphill comes no
+            // higher than its stone base, which then runs down to the lowest snow under it, so
+            // no corner hangs over the slope and no wall is buried.
+            float high = HighestUnder(hut, -halfW - 0.2f, halfW + 0.2f, -halfD - 0.2f, halfD + porchD + 0.3f);
+            hut.localPosition += Vector3.up * Mathf.Max(0f, high - 0.25f);
+            float low = LowestUnder(hut, -halfW - 0.2f, halfW + 0.2f, -halfD - 0.2f, halfD + 0.2f);
+            float plinthBottom = Mathf.Min(-0.65f, low - 0.35f);
+            // The floor is 0.35 m up: the stone base stays below the door, which is full height.
+            const float floorY = 0.35f;
+            Upright(hut, stone, 0f, 0f, plinthBottom, floorY, w + 0.36f, d + 0.36f);
+            Box(hut, beam, new Vector3(0f, floorY + 0.03f, 0f), new Vector3(w + 0.24f, 0.14f, d + 0.24f));
 
             // Main thick timber wall body + corner posts & eaves beams.
-            Box(hut, boards, new Vector3(0f, 0.88f + (h - 0.88f) * 0.5f, 0f), new Vector3(w, h - 0.88f, d));
+            Box(hut, boards, new Vector3(0f, floorY + (h - floorY) * 0.5f, 0f), new Vector3(w, h - floorY, d));
             foreach (float x in new[] { -halfW, halfW })
             foreach (float z in new[] { -halfD, halfD })
                 Box(hut, beam, new Vector3(x, h * 0.5f, z), new Vector3(0.24f, h, 0.24f));
@@ -698,9 +740,13 @@ namespace Mountain.EditorTools
             Cyl(hut, snow, new Vector3(0f, h + rise + 0.24f, 0f), 0.36f, ridgeLen - 0.14f, Quaternion.Euler(0f, 0f, 90f));
 
             // Thick gable end walls closing the roof cavity.
+            // They follow the underside of the roof right out to the walls, so no slit of
+            // shadow opens between gable and roof towards the eaves.
+            float underEave = h + rise * (1f - halfD / halfSpan) - 0.12f;
             var gableProfile = new[]
             {
-                new Vector2(-halfD, h - 0.04f), new Vector2(halfD, h - 0.04f), new Vector2(0f, h + rise + 0.04f)
+                new Vector2(-halfD, h - 0.04f), new Vector2(halfD, h - 0.04f), new Vector2(halfD, underEave),
+                new Vector2(0f, h + rise - 0.06f), new Vector2(-halfD, underEave)
             };
             var gableMesh = MakePrism(gableProfile, 0.18f);
             foreach (float end in new[] { -1f, 1f })
@@ -715,11 +761,11 @@ namespace Mountain.EditorTools
             Cyl(hut, iron, chim + Vector3.up * (chimH + 0.38f), 0.28f, 0.34f, Quaternion.identity);
 
             // Front timber veranda/porch awning (+Z is front).
-            float porchD = compact ? 1.05f : 1.35f;
             float porchTop = h - 0.32f;
             foreach (float x in new[] { -halfW + 0.18f, halfW - 0.18f })
             {
-                Box(hut, beam, new Vector3(x, porchTop * 0.5f - 0.2f, halfD + porchD), new Vector3(0.18f, porchTop + 0.4f, 0.18f));
+                float postFoot = Mathf.Min(-0.4f, GroundUnder(hut, new Vector3(x, 0f, halfD + porchD)) - 0.3f);
+                Upright(hut, beam, x, halfD + porchD, postFoot, porchTop, 0.18f, 0.18f);
                 Strut(hut, beam, new Vector3(x, porchTop - 0.65f, halfD + porchD), new Vector3(x, porchTop - 0.1f, halfD + porchD * 0.45f), 0.12f);
             }
             Box(hut, beam, new Vector3(0f, porchTop - 0.06f, halfD + porchD), new Vector3(w + 0.2f, 0.16f, 0.16f));
@@ -729,14 +775,17 @@ namespace Mountain.EditorTools
 
             // Solid entry door on the left + service kiosk counter/window on the right.
             float doorX = compact ? 0f : -halfW * 0.45f;
-            Box(hut, stone, new Vector3(doorX, 0.02f, halfD + 0.42f), new Vector3(1.55f, 0.45f, 0.85f));
-            Box(hut, iron, new Vector3(doorX, 1.15f, halfD + 0.06f), new Vector3(1.06f, 2.15f, 0.12f));
-            Box(hut, beam, new Vector3(doorX, 1.15f, halfD + 0.08f), new Vector3(0.92f, 2.02f, 0.11f));
-            Box(hut, beam, new Vector3(doorX, 2.28f, halfD + 0.12f), new Vector3(1.36f, 0.18f, 0.2f));
+            // A stone step up to the floor, reaching down to the snow in front of it.
+            float stepFoot = Mathf.Min(-0.2f, GroundUnder(hut, new Vector3(doorX, 0f, halfD + 0.62f)) - 0.25f);
+            Upright(hut, stone, doorX, halfD + 0.42f, stepFoot, floorY - 0.15f, 1.55f, 0.85f);
+            // The door stands on the floor: 2.1 m of leaf in a frame, a lintel over it.
+            Box(hut, iron, new Vector3(doorX, floorY + 1.1f, halfD + 0.06f), new Vector3(1.06f, 2.2f, 0.12f));
+            Box(hut, beam, new Vector3(doorX, floorY + 1.06f, halfD + 0.08f), new Vector3(0.92f, 2.1f, 0.11f));
+            Box(hut, beam, new Vector3(doorX, floorY + 2.29f, halfD + 0.12f), new Vector3(1.36f, 0.18f, 0.2f));
             // Door lantern.
-            Box(hut, iron, new Vector3(doorX + 0.72f, 2.1f, halfD + 0.22f), new Vector3(0.06f, 0.06f, 0.28f));
-            Box(hut, lampGlow, new Vector3(doorX + 0.72f, 1.92f, halfD + 0.32f), new Vector3(0.16f, 0.24f, 0.16f));
-            Box(hut, iron, new Vector3(doorX + 0.72f, 2.07f, halfD + 0.32f), new Vector3(0.22f, 0.06f, 0.22f));
+            Box(hut, iron, new Vector3(doorX + 0.72f, floorY + 1.95f, halfD + 0.22f), new Vector3(0.06f, 0.06f, 0.28f));
+            Box(hut, lampGlow, new Vector3(doorX + 0.72f, floorY + 1.77f, halfD + 0.32f), new Vector3(0.16f, 0.24f, 0.16f));
+            Box(hut, iron, new Vector3(doorX + 0.72f, floorY + 1.92f, halfD + 0.32f), new Vector3(0.22f, 0.06f, 0.22f));
 
             if (!compact)
             {
@@ -788,8 +837,10 @@ namespace Mountain.EditorTools
             SignBuilder.Text(hut, subtitle, new Vector3(0f, signY - 0.22f, signZ + 0.08f), 180f, Mathf.Min(0.22f, signW / (subtitle.Length * 0.56f)));
 
             // Single clean collider + camera blocker for the whole hut.
-            SolidBox(hut, "Hut Shell", new Vector3(0f, (h + rise * 0.4f) * 0.5f, porchD * 0.25f),
-                     new Vector3(w + 0.5f, h + rise * 0.5f, d + porchD + 0.5f), blockCamera: true);
+            // Down to the foot of the stone base, so nobody slips under a hut standing proud of its slope.
+            float shellTop = h + rise * 0.45f;
+            SolidBox(hut, "Hut Shell", new Vector3(0f, (shellTop + plinthBottom) * 0.5f, porchD * 0.25f),
+                     new Vector3(w + 0.5f, shellTop - plinthBottom, d + porchD + 0.5f), blockCamera: true);
         }
 
         static void HutWindow(Transform hut, Vector3 at, float yaw, float w, float h)
@@ -817,7 +868,8 @@ namespace Mountain.EditorTools
             // Thick A-frame timber end trusses sunk 0.25 m into the snow.
             foreach (float x in new[] { -halfW, halfW })
             {
-                Box(rack, beam, new Vector3(x, -0.05f, 0f), new Vector3(0.13f, 0.34f, 0.92f));
+                float g = Mathf.Min(GroundUnder(rack, new Vector3(x, 0f, -0.46f)), GroundUnder(rack, new Vector3(x, 0f, 0.46f)));
+                Upright(rack, beam, x, 0f, Mathf.Min(-0.22f, g - 0.2f), 0.12f, 0.13f, 0.92f);
                 Strut(rack, beam, new Vector3(x, 0.04f, -0.38f), new Vector3(x, 1.06f, -0.1f), 0.11f);
                 Strut(rack, beam, new Vector3(x, 0.04f, 0.38f), new Vector3(x, 1.06f, 0.1f), 0.11f);
                 Box(rack, beam, new Vector3(x, 1.06f, 0f), new Vector3(0.13f, 0.12f, 0.34f));
@@ -884,9 +936,9 @@ namespace Mountain.EditorTools
 
             foreach (float leg in new[] { -0.84f, 0.84f })
             {
-                // Legs extend 0.25 m into the snow so slopes never leave them hovering.
-                Box(bench, iron, new Vector3(leg, 0.11f, -0.38f), new Vector3(0.085f, 0.66f, 0.085f));
-                Box(bench, iron, new Vector3(leg, 0.11f, -0.02f), new Vector3(0.085f, 0.66f, 0.085f));
+                // Legs reach down into the snow under each of them, so slopes never leave them hovering.
+                foreach (float z in new[] { -0.38f, -0.02f })
+                    Upright(bench, iron, leg, z, Mathf.Min(-0.22f, GroundUnder(bench, new Vector3(leg, 0f, z)) - 0.2f), 0.44f, 0.085f, 0.085f);
                 Box(bench, iron, new Vector3(leg, 0.72f, -0.51f), new Vector3(0.085f, 0.64f, 0.065f));
                 Box(bench, iron, new Vector3(leg, 0.4f, -0.2f), new Vector3(0.075f, 0.055f, 0.45f));
             }
@@ -916,8 +968,10 @@ namespace Mountain.EditorTools
             // Two heavy square posts sunk 0.55 m into snow + diagonal knee braces.
             foreach (float x in new[] { -halfW - 0.12f, halfW + 0.12f })
             {
-                Box(board, beam, new Vector3(x, postH * 0.5f - 0.25f, 0f), new Vector3(0.18f, postH + 0.5f, 0.18f));
-                Box(board, stone, new Vector3(x, -0.1f, 0f), new Vector3(0.38f, 0.55f, 0.38f));
+                // Each post and its footing stand on the snow under that post, not the board's middle.
+                float g = GroundUnder(board, new Vector3(x, 0f, 0f));
+                Upright(board, beam, x, 0f, Mathf.Min(-0.5f, g - 0.45f), postH, 0.18f, 0.18f);
+                Upright(board, stone, x, 0f, g - 0.375f, g + 0.175f, 0.38f, 0.38f);
                 Strut(board, beam, new Vector3(x, postH - 0.62f, 0f), new Vector3(x * 0.72f, postH - 0.14f, 0f), 0.1f);
             }
             // Thick framed cabinet box (0.16 m deep, finished on back too).
@@ -1003,7 +1057,8 @@ namespace Mountain.EditorTools
                 // Padded steel post: inner steel shaft + thick bright foam pad + dark retaining straps.
                 Cyl(net, steel, p + Vector3.up * 0.72f, 0.08f, 1.95f, Quaternion.identity);
                 var padMat = i % 2 == 0 ? orangeNet : rescueRed;
-                Cyl(net, padMat, p + Vector3.up * 0.78f, 0.25f, 1.48f, Quaternion.identity);
+                // The pad runs down into the snow: standing on it, it showed a gap on any slope.
+                Cyl(net, padMat, p + Vector3.up * 0.71f, 0.25f, 1.62f, Quaternion.identity);
                 foreach (float sy in new[] { 0.24f, 0.78f, 1.32f })
                     Cyl(net, dark, p + Vector3.up * sy, 0.27f, 0.07f, Quaternion.identity);
                 Cyl(net, yellow, p + Vector3.up * 1.56f, 0.23f, 0.12f, Quaternion.identity);
@@ -1047,7 +1102,7 @@ namespace Mountain.EditorTools
             var mast = Child(parent, name, foot, yaw);
 
             // Concrete/stone footing sunk into the snow.
-            Box(mast, stone, new Vector3(0f, 0.1f, 0f), new Vector3(0.95f, 1.0f, 0.95f));
+            Upright(mast, stone, 0f, 0f, Mathf.Min(-0.4f, LowestUnder(mast, -0.48f, 0.48f, -0.48f, 0.48f) - 0.3f), 0.6f, 0.95f, 0.95f);
             Box(mast, snow, new Vector3(0f, 0.62f, 0f), new Vector3(0.82f, 0.1f, 0.82f));
 
             // Braced lattice lower tower (0.4 m to 3.4 m).
@@ -1143,7 +1198,12 @@ namespace Mountain.EditorTools
 
         // ---------------------------------------------------------------- 8. Parked Piste Groomer
 
-        static void BuildGroomer(Transform parent, string name, Vector2 pos, float yaw)
+        /// <summary>
+        /// A piste groomer parked on the snow, facing <paramref name="yaw"/>. Also used by
+        /// PisteKitBuilder (after Build has set the materials up), a size larger there, as the
+        /// machines that work the long runs are.
+        /// </summary>
+        internal static void BuildGroomer(Transform parent, string name, Vector2 pos, float yaw, float size = 1f)
         {
             var foot = MountainShape.OnSnow(pos);
             var normal = MountainShape.Normal(pos.x, pos.y);
@@ -1152,6 +1212,7 @@ namespace Mountain.EditorTools
             var groomer = new GameObject(name).transform;
             groomer.SetParent(parent, false);
             groomer.SetPositionAndRotation(foot - normal * 0.08f, Quaternion.LookRotation(alignedForward, normal));
+            groomer.localScale = Vector3.one * size;
 
             // Dual wide caterpillar tracks with bogie rollers and transverse grouser cleats.
             foreach (float sx in new[] { -1.16f, 1.16f })

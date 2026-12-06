@@ -23,6 +23,14 @@ namespace Mountain
             renderer.renderMode = ParticleSystemRenderMode.Stretch;
             renderer.velocityScale = 0.045f;
             renderer.lengthScale = 1f;
+
+            // They are born in mid-air in front of the lens: fade them in, or each one pops on.
+            var fade = streaks.colorOverLifetime;
+            fade.enabled = true;
+            var gradient = new Gradient();
+            gradient.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                             new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.2f), new GradientAlphaKey(0.7f, 0.6f), new GradientAlphaKey(0f, 1f) });
+            fade.color = gradient;
         }
 
         void LateUpdate()

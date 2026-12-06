@@ -39,6 +39,30 @@ namespace Mountain.EditorTools
             return new Vector3(at.x, edgeHeight - distance * 0.09f + hills * grown, at.y);
         }
 
+        /// <summary>The distance out from the edge of a ring of the far ground (ring 1 is at the edge).</summary>
+        static float RingDistance(int ring) => Mathf.Pow((ring - 1f) / (Rings - 2f), 1.7f) * Reach;
+
+        /// <summary>
+        /// The point of the far ground's drawn triangles at a place round the edge (in edge
+        /// steps, fractions allowed) and a distance out from it.
+        /// </summary>
+        static Vector3 OnDrawn(Vector3[] vertices, float along, float distance)
+        {
+            along = Mathf.Repeat(along, Around);
+            int a = Mathf.Min(Around - 1, (int)along);
+            float u = along - a;
+            distance = Mathf.Clamp(distance, 2f, Reach - 1f);
+            int r = 1;
+            while (r < Rings - 2 && RingDistance(r + 1) <= distance) r++;
+            float w = Mathf.Clamp01((distance - RingDistance(r)) / (RingDistance(r + 1) - RingDistance(r)));
+            int j = (a + 1) % Around;
+            Vector3 v00 = vertices[r * Around + a], v10 = vertices[r * Around + j];
+            Vector3 v01 = vertices[(r + 1) * Around + a], v11 = vertices[(r + 1) * Around + j];
+            // The quad is drawn as two triangles, split along its v10 - v01 diagonal.
+            return u + w <= 1f ? v00 + (v10 - v00) * u + (v01 - v00) * w
+                               : v11 + (v01 - v11) * (1f - u) + (v10 - v11) * (1f - w);
+        }
+
         public static void Build(string folder, Material snow, float textureTile, Material bark, Material pine, Material snowCap)
         {
             var map = MountainShape.Map;
@@ -66,7 +90,7 @@ namespace Mountain.EditorTools
                 }
                 else
                 {
-                    float d = Mathf.Pow((r - 1f) / (Rings - 2f), 1.7f) * Reach;
+                    float d = RingDistance(r);
                     v = Ground(point, height, d, centre);
                     if (r == 1) v.y -= 0.35f;
                 }
@@ -121,12 +145,13 @@ namespace Mountain.EditorTools
                 int count = random.Next(5, 20);
                 for (int i = 0; i < count; i++)
                 {
-                    var spot = Ground(point, height, d + Range(-22f, 22f), centre);
-                    var side = new Vector3(-outward.y, 0f, outward.x) * Range(-22f, 22f);
-                    // The height a little to the side is near enough at this distance.
+                    // Stood on the drawn ground itself: its rings are far apart out here, and the
+                    // smooth hills between them (or the hills a step to the side) are metres off
+                    // the flat triangles that are actually drawn.
+                    var spot = OnDrawn(vertices, a + Range(-1.5f, 1.5f), d + Range(-22f, 22f));
                     var tree = new GameObject("Far Tree");
                     tree.transform.SetParent(woods, false);
-                    tree.transform.position = spot + side + Vector3.down * 1.2f;
+                    tree.transform.position = spot + Vector3.down * 1.2f;
                     tree.transform.rotation = Quaternion.Euler(0f, Range(0f, 360f), 0f);
                     tree.transform.localScale = Vector3.one * Range(1.2f, 2.3f);
                     tree.AddComponent<MeshFilter>().sharedMesh = trees;

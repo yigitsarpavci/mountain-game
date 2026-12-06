@@ -118,8 +118,10 @@ namespace Mountain
 
         public static string Clock(float seconds)
         {
-            int minutes = Mathf.FloorToInt(seconds / 60f);
-            float rest = seconds - minutes * 60f;
+            // Rounded to the hundredth first, so 59.996 s reads 1:00.00 and never 60.00 sn.
+            int hundredths = Mathf.RoundToInt(Mathf.Max(0f, seconds) * 100f);
+            int minutes = hundredths / 6000;
+            float rest = (hundredths - minutes * 6000) / 100f;
             return minutes > 0 ? $"{minutes}:{rest:00.00}" : $"{rest:0.00} sn";
         }
     }

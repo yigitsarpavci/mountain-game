@@ -193,7 +193,7 @@ namespace Mountain
                 float at = Mathf.Max(0f, course.From - 14f);
                 var way = run.DirectionAt(at);
                 list.Add((course.Name, run.PointAt(at), Mathf.Atan2(way.x, way.y) * Mathf.Rad2Deg,
-                          $"{RaceGates.Title(course.Kind)} parkuru, {run.Name} pistinde: kapılardan geç, süreni yen"));
+                          $"{RaceGates.Title(course.Kind)} parkuru, {run.Name} pistinde: kapılardan geçin, sürenizi yenin"));
             }
             list.AddRange(own);
             Places = list.ToArray();
@@ -250,7 +250,10 @@ namespace Mountain
         static Vector2 Polar(float angle, float radius) =>
             new(Mathf.Sin(angle * Mathf.Deg2Rad) * radius * Scale, Mathf.Cos(angle * Mathf.Deg2Rad) * radius * Scale);
 
-        public override Vector2[] Rounds => new[] { Vector2.zero, AkPeak, KaPeak };
+        // Made once: the edge of the world is asked about every physics step.
+        static readonly Vector2[] Peaks = { Vector2.zero, AkPeak, KaPeak }, WestPeaks = { AkPeak, KaPeak };
+
+        public override Vector2[] Rounds => Peaks;
 
         public override Vector2 SummitOf(float x, float z) => PeakAt(x, z) switch { 1 => AkPeak, 2 => KaPeak, _ => Vector2.zero };
 
@@ -278,7 +281,7 @@ namespace Mountain
         {
             if (EdgeDistance(at.x, at.y) <= Boundary) return at;
             var resort = InRound(at, Vector2.zero);
-            foreach (var peak in new[] { AkPeak, KaPeak })
+            foreach (var peak in WestPeaks)
             {
                 var west = InRound(at, peak);
                 if ((at - west).sqrMagnitude < (at - resort).sqrMagnitude) resort = west;

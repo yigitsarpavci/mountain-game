@@ -32,6 +32,16 @@ Shader "Mountain/Surface"
         _ScatterColor ("Scatter colour", Color) = (1, 0.45, 0.35, 1)
         _Sheen ("Cloth sheen", Range(0, 1)) = 0
         _Cavity ("Darker undersides", Range(0, 1)) = 0
+        // Scanned surface (Poly Haven CC0 sets, see Textures/Scanned), laid on from three sides
+        // like the relief, so it needs no UVs. Set up by ScannedTextures in the editor.
+        [Toggle(_SCANNED)] _Scanned ("Scanned surface", Float) = 0
+        [NoScaleOffset] _ScanAlbedo ("Scanned albedo", 2D) = "grey" {}
+        [NoScaleOffset][Normal] _ScanNormal ("Scanned normal", 2D) = "bump" {}
+        [NoScaleOffset] _ScanRough ("Scanned roughness", 2D) = "grey" {}
+        _ScanScale ("Scanned tile (m)", Float) = 2
+        _ScanStrength ("Scanned strength", Range(0, 1)) = 1
+        _ScanAlbedoMean ("Scanned albedo mean (linear)", Vector) = (0.214, 0.214, 0.214, 1)
+        _ScanRoughMean ("Scanned roughness mean", Range(0, 1)) = 0.5
         [HideInInspector] _Cull ("Cull", Float) = 2
     }
     SubShader
@@ -61,6 +71,11 @@ Shader "Mountain/Surface"
             half _Scatter;
             half _Sheen;
             half _Cavity;
+            half4 _ScanAlbedoMean;
+            float _ScanScale;
+            half _ScanStrength;
+            half _ScanRoughMean;
+            half _Scanned;
         CBUFFER_END
         ENDHLSL
 
@@ -75,11 +90,16 @@ Shader "Mountain/Surface"
             #pragma fragment Frag
             #pragma shader_feature_local _NORMALMAP
             #pragma shader_feature_local_fragment _EMISSION
+            #pragma shader_feature_local_fragment _SCANNED
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile _ _ADDITIONAL_LIGHTS
             #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile_fragment _ _REFLECTION_PROBE_BLENDING
+            // The snow already takes the screen-space occlusion; without this, cabins, trees and
+            // rocks did not, and their corners and undersides stayed flat next to it.
+            #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
+            #pragma multi_compile_fragment _ _MOUNTAIN_DISTANCE_FADE   // on only while DistanceCuller crossfades
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
             #pragma multi_compile_fog
 
@@ -92,6 +112,26 @@ Shader "Mountain/Surface"
             TEXTURE2D(_SnowDriftMap); SAMPLER(sampler_SnowDriftMap);
             TEXTURE2D(_SnowGrainMap); SAMPLER(sampler_SnowGrainMap);
             #include "TerrainLight.hlsl"
+            #include "DistanceFade.hlsl"
+
+            #if defined(_SCANNED)
+                // One sampler for all three: they tile and filter alike, and the light build has
+                // few sampler slots to spare.
+                TEXTURE2D(_ScanAlbedo); SAMPLER(sampler_ScanAlbedo);
+                TEXTURE2D(_ScanNormal);
+                TEXTURE2D(_ScanRough);
+
+                // One side of the scanned box projection. uv is laid so the side's normal map
+                // reads the right way round (mirrored sides flipped); the tangent-space normal is
+                // whiteout-blended onto the surface normal as seen from that side.
+                void ScanSide(float2 uv, float2 dx, float2 dy, half weight,
+                              inout half3 albedo, inout half rough, out half3 tangentNormal)
+                {
+                    albedo += SAMPLE_TEXTURE2D_GRAD(_ScanAlbedo, sampler_ScanAlbedo, uv, dx, dy).rgb * weight;
+                    rough += SAMPLE_TEXTURE2D_GRAD(_ScanRough, sampler_ScanAlbedo, uv, dx, dy).r * weight;
+                    tangentNormal = UnpackNormal(SAMPLE_TEXTURE2D_GRAD(_ScanNormal, sampler_ScanAlbedo, uv, dx, dy));
+                }
+            #endif
 
             float _MountainNight;       // set globally by the environment
 
@@ -156,6 +196,7 @@ Shader "Mountain/Surface"
 
             half4 Frag(SurfaceVaryings i) : SV_Target
             {
+                DistanceFade(i.positionCS);     // near/far woods crossfading (DistanceCuller)
                 float3 baseN = normalize(i.normalWS);
                 float3 toEye = GetCameraPositionWS() - i.positionWS;
                 float distanceToEye = length(toEye);
@@ -217,6 +258,72 @@ Shader "Mountain/Surface"
                 }
 
                 half smoothness = _Smoothness + (height - 0.5h) * _RoughVariation * 0.6h + patch * _RoughVariation * 0.4h;
+
+                // Scanned surface: the real thing's colour, relief and gloss up close, around the
+                // material's own colour and gloss (so builders and runtime dyes still rule), fading
+                // out with distance where it would only shimmer.
+                #if defined(_SCANNED)
+                {
+                    #if defined(SHADER_API_GLES3) || defined(SHADER_API_MOBILE)
+                        const float scanNear = 24.0, scanFar = 54.0;
+                    #else
+                        const float scanNear = 40.0, scanFar = 90.0;
+                    #endif
+                    half scanW = saturate((half)((scanFar - distanceToEye) / (scanFar - scanNear))) * _ScanStrength;
+                    if (scanW > 0.001h)
+                    {
+                        float3 nOS = normalize(i.normalOS);
+                        float inv = 1.0 / max(_ScanScale, 0.01);
+                        float3 sp = p * inv, sdx = dpdx * inv, sdy = dpdy * inv;
+                        float3 axisSign = step(0.0, nOS) * 2.0 - 1.0;
+                        half3 scanAlbedo = 0.0h;
+                        half scanRough = 0.0h;
+                        float3 scanN;
+                        #if defined(SHADER_API_GLES3) || defined(SHADER_API_MOBILE)
+                            // The light build reads only the side the surface faces most.
+                            float3 an = abs(nOS);
+                            half3 tn;
+                            if (an.x >= an.y && an.x >= an.z)
+                            {
+                                ScanSide(float2(sp.z * axisSign.x, sp.y), float2(sdx.z * axisSign.x, sdx.y), float2(sdy.z * axisSign.x, sdy.y), 1.0h, scanAlbedo, scanRough, tn);
+                                scanN = float3(abs(tn.z) * nOS.x, tn.y + nOS.y, tn.x * axisSign.x + nOS.z);
+                            }
+                            else if (an.y >= an.z)
+                            {
+                                ScanSide(float2(sp.x * axisSign.y, sp.z), float2(sdx.x * axisSign.y, sdx.z), float2(sdy.x * axisSign.y, sdy.z), 1.0h, scanAlbedo, scanRough, tn);
+                                scanN = float3(tn.x * axisSign.y + nOS.x, abs(tn.z) * nOS.y, tn.y + nOS.z);
+                            }
+                            else
+                            {
+                                ScanSide(float2(-sp.x * axisSign.z, sp.y), float2(-sdx.x * axisSign.z, sdx.y), float2(-sdy.x * axisSign.z, sdy.y), 1.0h, scanAlbedo, scanRough, tn);
+                                scanN = float3(-tn.x * axisSign.z + nOS.x, tn.y + nOS.y, abs(tn.z) * nOS.z);
+                            }
+                        #else
+                            float3 bw = nOS * nOS;
+                            bw *= bw;
+                            bw /= max(bw.x + bw.y + bw.z, 1e-4);
+                            half3 tnX, tnY, tnZ;
+                            ScanSide(float2(sp.z * axisSign.x, sp.y), float2(sdx.z * axisSign.x, sdx.y), float2(sdy.z * axisSign.x, sdy.y), (half)bw.x, scanAlbedo, scanRough, tnX);
+                            ScanSide(float2(sp.x * axisSign.y, sp.z), float2(sdx.x * axisSign.y, sdx.z), float2(sdy.x * axisSign.y, sdy.z), (half)bw.y, scanAlbedo, scanRough, tnY);
+                            ScanSide(float2(-sp.x * axisSign.z, sp.y), float2(-sdx.x * axisSign.z, sdx.y), float2(-sdy.x * axisSign.z, sdy.y), (half)bw.z, scanAlbedo, scanRough, tnZ);
+                            // Whiteout blend per side, each put back into object space.
+                            float3 nx = float3(abs(tnX.z) * nOS.x, tnX.y + nOS.y, tnX.x * axisSign.x + nOS.z);
+                            float3 ny = float3(tnY.x * axisSign.y + nOS.x, abs(tnY.z) * nOS.y, tnY.y + nOS.z);
+                            float3 nz = float3(-tnZ.x * axisSign.z + nOS.x, tnZ.y + nOS.y, abs(tnZ.z) * nOS.z);
+                            scanN = nx * bw.x + ny * bw.y + nz * bw.z;
+                        #endif
+                        // Its tilt from the plain surface, added onto whatever relief is there already.
+                        float3 scanNWS = TransformObjectToWorldNormal(scanN);       // normalised
+                        normal = normalize(normal + (scanNWS - baseN) * (float)scanW);
+
+                        half3 ratio = scanAlbedo / max(_ScanAlbedoMean.rgb, 0.02h);
+                        albedo *= lerp(half3(1.0h, 1.0h, 1.0h), min(ratio, 2.5h), scanW);
+                        smoothness += (_ScanRoughMean - scanRough) * scanW;
+                        // Its hollows see less sky, as the grain's do.
+                        height = lerp(height, saturate(0.5h - (_ScanAlbedoMean.g - scanAlbedo.g) * 0.8h), scanW * 0.5h);
+                    }
+                }
+                #endif
                 half metallic = _Metallic;
                 // Hollows in the grain see less sky; so do undersides and the inside of a crown.
                 half occlusion = saturate(1.0h - (0.5h - height) * relief * 0.6h);

@@ -11,7 +11,14 @@ namespace Mountain
     public struct RiderState
     {
         public const int MaxBytes = 1100;
+        /// <summary>
+        /// The layout of a state on the wire. Raised whenever Write and Read change, so a game
+        /// of another build ignores the packets instead of misreading them.
+        /// </summary>
+        public const byte Format = 2;
 
+        /// <summary>When it was sent, on the sender's own clock (unscaled seconds): orders and spaces the states.</summary>
+        public float SentAt;
         public FixedString64Bytes Map;
         public Vector3 Position, Velocity;
         public Quaternion Rotation;
@@ -42,6 +49,7 @@ namespace Mountain
                          || IndoorArea.At(rider.transform.position);
             var s = new RiderState
             {
+                SentAt = Time.unscaledTime,
                 Map = map,
                 Position = drawn.position,
                 Rotation = drawn.rotation,
@@ -82,6 +90,8 @@ namespace Mountain
 
         public void Write(FastBufferWriter w)
         {
+            w.WriteValueSafe(Format);
+            w.WriteValueSafe(SentAt);
             w.WriteValueSafe(Map);
             w.WriteValueSafe(Position);
             w.WriteValueSafe(Rotation);
@@ -92,8 +102,13 @@ namespace Mountain
                         | (p.Chair ? 32 : 0) | (p.Sledging ? 64 : 0) | (p.Mounted ? 128 : 0) | (p.Platter ? 256 : 0) | (p.Eating ? 512 : 0)
                         | (Grounded ? 1024 : 0) | (WingOpen ? 2048 : 0) | (CarryOnBack ? 4096 : 0) | (Heli ? 8192 : 0) | (Wingsuit ? 16384 : 0);
             w.WriteValueSafe(flags);
-            foreach (float f in Floats(p)) w.WriteValueSafe(f);
+            PoseWire.Floats(p, writeBuffer);
+            foreach (float f in writeBuffer) w.WriteValueSafe(f);
             w.WriteValueSafe(p.Grip);
+            // How the moment throws the body about, and what the arms are doing in passing.
+            w.WriteValueSafe(p.Lag);
+            w.WriteValueSafe(p.HandLag);
+            w.WriteValueSafe((byte)p.Gesture);
 
             w.WriteValueSafe(BodyAt);
             w.WriteValueSafe(BodyTurn);
@@ -109,9 +124,20 @@ namespace Mountain
             if (Heli) { w.WriteValueSafe(HeliAt); w.WriteValueSafe(HeliTurn); w.WriteValueSafe(HeliPower); }
         }
 
+        /// <summary>Reads a state; throws if it was written by a build with another layout (see TryRead).</summary>
         public static RiderState Read(FastBufferReader r)
         {
-            var s = new RiderState();
+            if (!TryRead(r, out var s)) throw new System.InvalidOperationException("Rider state of another format");
+            return s;
+        }
+
+        /// <summary>Reads a state, or returns false (having read only its first byte) if it is of another layout.</summary>
+        public static bool TryRead(FastBufferReader r, out RiderState s)
+        {
+            s = new RiderState();
+            r.ReadValueSafe(out byte format);
+            if (format != Format) return false;
+            r.ReadValueSafe(out s.SentAt);
             r.ReadValueSafe(out s.Map);
             r.ReadValueSafe(out s.Position);
             r.ReadValueSafe(out s.Rotation);
@@ -131,10 +157,14 @@ namespace Mountain
                 Skiing = (flags & 4) != 0, Board = (flags & 8) != 0, Atv = (flags & 16) != 0, Chair = (flags & 32) != 0,
                 Sledging = (flags & 64) != 0, Mounted = (flags & 128) != 0, Platter = (flags & 256) != 0, Eating = (flags & 512) != 0
             };
-            var values = new float[FloatCount];
+            var values = readBuffer;
             for (int i = 0; i < values.Length; i++) r.ReadValueSafe(out values[i]);
-            SetFloats(ref p, values);
+            PoseWire.SetFloats(ref p, values);
             r.ReadValueSafe(out p.Grip);
+            r.ReadValueSafe(out p.Lag);
+            r.ReadValueSafe(out p.HandLag);
+            r.ReadValueSafe(out byte gesture);
+            p.Gesture = (Gesture)gesture;
             s.Pose = p;
 
             r.ReadValueSafe(out s.BodyAt);
@@ -151,7 +181,7 @@ namespace Mountain
             r.ReadValueSafe(out s.Heading); r.ReadValueSafe(out s.FlightBank); r.ReadValueSafe(out s.FlightPitch);
             if (s.Crashed) s.Fall = ReadFall(r);
             if (s.Heli) { r.ReadValueSafe(out s.HeliAt); r.ReadValueSafe(out s.HeliTurn); r.ReadValueSafe(out s.HeliPower); }
-            return s;
+            return true;
         }
 
         static void WriteFall(FastBufferWriter w, in FallFrame f)
@@ -188,19 +218,73 @@ namespace Mountain
             return f;
         }
 
-        // The pose's numbers, in a fixed order on both ends.
-        const int FloatCount = 44;
+        // The pose's numbers pass through these (main thread only) rather than a new array each time.
+        static readonly float[] writeBuffer = new float[PoseWire.FloatCount], readBuffer = new float[PoseWire.FloatCount];
 
-        static float[] Floats(in PoseInput p) => new[]
+        /// <summary>
+        /// A state part way (t: 0..1) from a to b, for drawing between two that were heard: where
+        /// they are, which way they face, how the body and every part of the pose stand. What
+        /// cannot be in between (a mount, a flag, a fall) is that of the nearer of the two.
+        /// </summary>
+        public static RiderState Blend(in RiderState a, in RiderState b, float t)
         {
-            p.Tuck, p.Walk, p.Push, p.Brake, p.Air, p.Grab, p.Edge, p.Lean, p.CarveL, p.CarveR,
-            p.WalkPhase, p.Run, p.Compress, p.Pitch, p.Sit, p.Rope, p.Bar, p.Wing, p.SpeedBar, p.Climb,
-            p.HandCarry, p.BrakeTurn, p.RailAcross, p.Switch, p.Spin, p.Flip, p.Windmill, p.Land, p.Drag, p.Herringbone,
-            p.PushPhase, p.Plant, p.PlantSide, p.Hold, p.Sip, p.Chew, p.Still, p.Look, p.Hill, p.Uphill,
-            p.DragSide, p.Style, p.Bounce, p.Fly
-        };
+            t = Mathf.Clamp01(t);
+            var s = t < 0.5f ? a : b;
+            s.SentAt = Mathf.Lerp(a.SentAt, b.SentAt, t);
+            s.Position = Vector3.Lerp(a.Position, b.Position, t);
+            s.Velocity = Vector3.Lerp(a.Velocity, b.Velocity, t);
+            s.Rotation = Quaternion.Slerp(a.Rotation, b.Rotation, t);
+            s.Throttle = Mathf.Lerp(a.Throttle, b.Throttle, t);
+            s.Edge = Mathf.Lerp(a.Edge, b.Edge, t);
+            s.YawRate = Mathf.Lerp(a.YawRate, b.YawRate, t);
+            s.Heading = Mathf.LerpAngle(a.Heading, b.Heading, t);
+            s.FlightBank = Mathf.Lerp(a.FlightBank, b.FlightBank, t);
+            s.FlightPitch = Mathf.Lerp(a.FlightPitch, b.FlightPitch, t);
+            if (a.Heli && b.Heli)
+            {
+                s.HeliAt = Vector3.Lerp(a.HeliAt, b.HeliAt, t);
+                s.HeliTurn = Quaternion.Slerp(a.HeliTurn, b.HeliTurn, t);
+                s.HeliPower = Mathf.Lerp(a.HeliPower, b.HeliPower, t);
+            }
+            // Getting on or off something changes the whole figure: that is not blended.
+            if (a.Kind != b.Kind || a.Crashed != b.Crashed) return s;
+            s.BodyAt = Vector3.Lerp(a.BodyAt, b.BodyAt, t);
+            s.BodyTurn = Quaternion.Slerp(a.BodyTurn, b.BodyTurn, t);
+            s.Pose = PoseWire.Blend(a.Pose, b.Pose, t, s.Pose);
+            return s;
+        }
+    }
 
-        static void SetFloats(ref PoseInput p, float[] v)
+    /// <summary>
+    /// The numbers of a pose as they go over the network, in one fixed order on both ends, and
+    /// how a pose part way between two heard ones is made. Kept apart from RiderState, which
+    /// needs the network's own types, so it can be tested on its own.
+    /// </summary>
+    public static class PoseWire
+    {
+        /// <summary>How many numbers a pose sends, in the order of Floats.</summary>
+        public const int FloatCount = 47;
+        // The ones that go round a cycle: blended the short way round, not back through zero.
+        const int WalkPhaseAt = 10, PushPhaseAt = 30, PlantAt = 31;
+
+        static readonly float[] blendFrom = new float[FloatCount], blendTo = new float[FloatCount];
+
+        public static void Floats(in PoseInput p, float[] v)
+        {
+            int i = 0;
+            v[i++] = p.Tuck; v[i++] = p.Walk; v[i++] = p.Push; v[i++] = p.Brake; v[i++] = p.Air; v[i++] = p.Grab;
+            v[i++] = p.Edge; v[i++] = p.Lean; v[i++] = p.CarveL; v[i++] = p.CarveR;
+            v[i++] = p.WalkPhase; v[i++] = p.Run; v[i++] = p.Compress; v[i++] = p.Pitch; v[i++] = p.Sit; v[i++] = p.Rope;
+            v[i++] = p.Bar; v[i++] = p.Wing; v[i++] = p.SpeedBar; v[i++] = p.Climb;
+            v[i++] = p.HandCarry; v[i++] = p.BrakeTurn; v[i++] = p.RailAcross; v[i++] = p.Switch; v[i++] = p.Spin;
+            v[i++] = p.Flip; v[i++] = p.Windmill; v[i++] = p.Land; v[i++] = p.Drag; v[i++] = p.Herringbone;
+            v[i++] = p.PushPhase; v[i++] = p.Plant; v[i++] = p.PlantSide; v[i++] = p.Hold; v[i++] = p.Sip; v[i++] = p.Chew;
+            v[i++] = p.Still; v[i++] = p.Look; v[i++] = p.Hill; v[i++] = p.Uphill;
+            v[i++] = p.DragSide; v[i++] = p.Style; v[i++] = p.Bounce; v[i++] = p.Fly;
+            v[i++] = p.Act; v[i++] = p.Turn; v[i] = p.Speed;
+        }
+
+        public static void SetFloats(ref PoseInput p, float[] v)
         {
             int i = 0;
             p.Tuck = v[i++]; p.Walk = v[i++]; p.Push = v[i++]; p.Brake = v[i++]; p.Air = v[i++]; p.Grab = v[i++];
@@ -211,8 +295,36 @@ namespace Mountain
             p.Flip = v[i++]; p.Windmill = v[i++]; p.Land = v[i++]; p.Drag = v[i++]; p.Herringbone = v[i++];
             p.PushPhase = v[i++]; p.Plant = v[i++]; p.PlantSide = v[i++]; p.Hold = v[i++]; p.Sip = v[i++]; p.Chew = v[i++];
             p.Still = v[i++]; p.Look = v[i++]; p.Hill = v[i++]; p.Uphill = v[i++];
-            p.DragSide = v[i++]; p.Style = v[i++]; p.Bounce = v[i++]; p.Fly = v[i];
+            p.DragSide = v[i++]; p.Style = v[i++]; p.Bounce = v[i++]; p.Fly = v[i++];
+            p.Act = v[i++]; p.Turn = v[i++]; p.Speed = v[i];
+        }
+
+        /// <summary>Between a and b, the short way round a cycle of that length.</summary>
+        public static float Around(float a, float b, float cycle, float t)
+        {
+            float step = Mathf.Repeat(b - a + cycle * 0.5f, cycle) - cycle * 0.5f;
+            return Mathf.Repeat(a + step * t, cycle);
+        }
+
+        /// <summary>A pose part way (t) from a to b; what has no in-between (flags, the gesture) comes from nearer.</summary>
+        public static PoseInput Blend(in PoseInput a, in PoseInput b, float t, PoseInput nearer)
+        {
+            Floats(a, blendFrom);
+            Floats(b, blendTo);
+            for (int i = 0; i < FloatCount; i++)
+            {
+                float from = blendFrom[i], to = blendTo[i];
+                blendFrom[i] = i == WalkPhaseAt ? Around(from, to, Mathf.PI * 2f, t)
+                             : i == PushPhaseAt || i == PlantAt ? Around(from, to, 1f, t)
+                             : Mathf.Lerp(from, to, t);
+            }
+            // A different gesture is not halfway between two: the nearer one, as far as it had got.
+            if (a.Gesture != b.Gesture) blendFrom[FloatCount - 3] = nearer.Act;
+            SetFloats(ref nearer, blendFrom);
+            nearer.Grip = Vector3.Lerp(a.Grip, b.Grip, t);
+            nearer.Lag = Vector3.Lerp(a.Lag, b.Lag, t);
+            nearer.HandLag = Vector3.Lerp(a.HandLag, b.HandLag, t);
+            return nearer;
         }
     }
-
 }

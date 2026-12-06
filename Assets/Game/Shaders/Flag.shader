@@ -117,5 +117,38 @@ Shader "Mountain/Flag"
             half frag(float4 p : SV_POSITION) : SV_Target { return p.z; }
             ENDHLSL
         }
+
+        // With SSAO on, the depth texture comes from this pass: without it the flags were missing
+        // from it and picked up the occlusion of whatever stood behind them.
+        Pass
+        {
+            Tags { "LightMode" = "DepthNormals" }
+            HLSLPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma multi_compile_instancing
+            #pragma multi_compile_fragment _ _GBUFFER_NORMALS_OCT
+            struct NormalVaryings { float4 positionCS : SV_POSITION; float3 normalWS : TEXCOORD0; };
+            NormalVaryings vert(Attributes v)
+            {
+                UNITY_SETUP_INSTANCE_ID(v);
+                NormalVaryings o;
+                float3 p;
+                Wave(v, p, o.normalWS);
+                o.positionCS = TransformWorldToHClip(p);
+                return o;
+            }
+            half4 frag(NormalVaryings i, bool front : SV_IsFrontFace) : SV_Target
+            {
+                float3 n = normalize(i.normalWS) * (front ? 1.0 : -1.0);
+                #if defined(_GBUFFER_NORMALS_OCT)
+                    float2 oct = saturate(PackNormalOctQuadEncode(n) * 0.5 + 0.5);
+                    return half4(PackFloat2To888(oct), 0.0);
+                #else
+                    return half4(n, 0.0);
+                #endif
+            }
+            ENDHLSL
+        }
     }
 }

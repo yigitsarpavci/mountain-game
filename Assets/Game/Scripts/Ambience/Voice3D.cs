@@ -76,16 +76,66 @@ namespace Mountain
             reach = Reach(decibels);
             source.minDistance = reach;
             source.maxDistance = reach * 500f;
+            if (shots != null)
+                foreach (var shot in shots) CopySettings(source, shot);
+        }
+
+        // Single strokes each get a source (and filter) of their own on a child, so a new one's
+        // pitch, loudness or muffling never bends the tail of one still ringing.
+        const int ShotVoices = 3;
+        AudioSource[] shots;
+        AudioLowPassFilter[] shotDull;
+        int shotNext;
+
+        static void CopySettings(AudioSource from, AudioSource to)
+        {
+            to.spatialBlend = from.spatialBlend;
+            to.dopplerLevel = from.dopplerLevel;
+            to.spread = from.spread;
+            to.rolloffMode = from.rolloffMode;
+            to.priority = from.priority;
+            to.minDistance = from.minDistance;
+            to.maxDistance = from.maxDistance;
+        }
+
+        void MakeShots()
+        {
+            shots = new AudioSource[ShotVoices];
+            shotDull = new AudioLowPassFilter[ShotVoices];
+            for (int i = 0; i < ShotVoices; i++)
+            {
+                var go = new GameObject("Stroke");
+                go.transform.SetParent(transform, false);
+                var shot = go.AddComponent<AudioSource>();
+                shot.playOnAwake = false;
+                shot.loop = false;
+                CopySettings(source, shot);
+                shots[i] = shot;
+                shotDull[i] = go.AddComponent<AudioLowPassFilter>();
+            }
         }
 
         public float Pitch { set => source.pitch = value; }
 
+        // A clip asked for while the old one is still sounding: put on once that has faded out
+        // (stopping a loop mid-sound clicks).
+        AudioClip pending;
+        bool hasPending;
+
         public AudioClip Clip
         {
-            get => source.clip;
+            get => hasPending ? pending : source.clip;
             set
             {
-                if (source.clip == value) return;
+                if (source.clip == value) { hasPending = false; pending = null; return; }
+                if (loops && source.isPlaying && source.volume > 0.002f)
+                {
+                    pending = value;
+                    hasPending = true;
+                    return;
+                }
+                hasPending = false;
+                pending = null;
                 source.Stop();
                 source.clip = value;
             }
@@ -101,9 +151,21 @@ namespace Mountain
             float d = Vector3.Distance(listener.position, transform.position);
             if (volume * reach / Mathf.Max(reach, d) < Faintest) return;
             Muffle(d, true);
-            source.volume = Setting * (indoors != earIndoors ? 0.18f : 1f);
-            source.pitch = pitch;
-            source.PlayOneShot(clip, Mathf.Clamp01(volume));
+            if (shots == null) MakeShots();
+            int pick = -1;
+            for (int i = 0; i < shots.Length; i++)
+                if (!shots[i].isPlaying) { pick = i; break; }
+            if (pick < 0)
+            {
+                pick = shotNext;            // all ringing: the one started longest ago gives way
+                shotNext = (shotNext + 1) % shots.Length;
+            }
+            var shot = shots[pick];
+            shotDull[pick].cutoffFrequency = dull.cutoffFrequency;
+            shot.clip = clip;
+            shot.volume = Mathf.Clamp01(volume) * Setting * (indoors != earIndoors ? 0.18f : 1f);
+            shot.pitch = pitch;
+            shot.Play();
         }
 
         void Muffle(float distance, bool now)
@@ -114,16 +176,28 @@ namespace Mountain
                 indoors = IndoorArea.At(transform.position);
             }
             // Air and snow take the highs first; a wall takes nearly all of them.
-            dull.cutoffFrequency = indoors != earIndoors ? 750f : Mathf.Clamp(21000f / (1f + distance / 45f), 900f, 21000f);
+            float cutoff = indoors != earIndoors ? 750f : Mathf.Clamp(21000f / (1f + distance / 45f), 900f, 21000f);
+            // A loop glides to it (stepping through a door would otherwise snap the tone);
+            // a single stroke takes it at once.
+            dull.cutoffFrequency = now ? cutoff
+                : Mathf.Lerp(dull.cutoffFrequency, cutoff, 1f - Mathf.Exp(-10f * Time.unscaledDeltaTime));
         }
 
         void Update()
         {
             if (!loops || AudioListener.pause) return;
             var listener = Ear();
-            if (!listener || !source.clip) return;
+            if (!listener) return;
+            if (hasPending && (!source.isPlaying || source.volume < 0.002f))
+            {
+                source.Stop();
+                source.clip = pending;
+                hasPending = false;
+                pending = null;
+            }
+            if (!source.clip) return;
             float d = Vector3.Distance(listener.position, transform.position);
-            bool near = level * reach / Mathf.Max(reach, d) >= Faintest;
+            bool near = !hasPending && level * reach / Mathf.Max(reach, d) >= Faintest;
             if (!near && !source.isPlaying) return;
             Muffle(d, false);
             float wanted = near ? Mathf.Clamp01(level) * Setting * (indoors != earIndoors ? 0.18f : 1f) : 0f;

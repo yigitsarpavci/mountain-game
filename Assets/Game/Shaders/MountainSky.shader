@@ -154,6 +154,12 @@ Shader "Mountain/Sky"
                     colour += starTint * (half)(star * roundDot * (0.55 + 1.55 * Hash3(cell + 3.0)) * _Stars * skyFade);
                 }
 
+                // The desktop draws into an 11/11/10-bit HDR buffer (5-bit mantissa in blue) and the
+                // web into 8 bits: a smooth sky gradient there falls into visible bands. A fixed
+                // per-pixel dither of about one step breaks them up without any visible grain.
+                half dither = (half)Hash2(floor(i.positionCS.xy)) - 0.5h;
+                colour = max(colour * (1.0h + dither * 0.022h) + dither * (1.0h / 255.0h), 0.0h);
+
                 return half4(colour, 1.0h);
             }
             ENDHLSL

@@ -29,6 +29,7 @@ namespace Mountain.EditorTools
         public static void SetUpSnow(string folder, Material snow, List<(Vector3 foot, Vector3 aim)> posts)
         {
             snow.shader = Shader.Find("Mountain/Snow");
+            ScannedTextures.ApplySnow(snow);
 
             var area = MountainShape.Map;
             var values = new float[LightMapWide * LightMapDeep];
@@ -495,6 +496,8 @@ namespace Mountain.EditorTools
                     case "RailSteel": material.SetFloat("_Metallic", 0.55f); break;
                     case "CasinoGold": material.SetFloat("_Metallic", 0.7f); break;
                 }
+                // Photographed surface detail (CC0 scans) for timber, stone, roofs, bark and steel.
+                ScannedTextures.Apply(material);
                 EditorUtility.SetDirty(material);
                 dressed++;
             }

@@ -19,7 +19,9 @@ Shader "Mountain/LampGlow"
             #pragma vertex Vert
             #pragma fragment Frag
             #pragma multi_compile_fog
+            #pragma multi_compile_fragment _ _MOUNTAIN_DISTANCE_FADE   // on only while DistanceCuller crossfades
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "DistanceFade.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
                 half4 _DayColor, _NightColor;
@@ -57,6 +59,7 @@ Shader "Mountain/LampGlow"
 
             half4 Frag(Varyings i) : SV_Target
             {
+                DistanceFade(i.positionCS);     // lit windows fade with the village (DistanceCuller)
                 half night = saturate((half)_MountainNight);
                 half3 colour = lerp(_DayColor.rgb, _NightColor.rgb, night);
                 if (_Glass > 0.5h)

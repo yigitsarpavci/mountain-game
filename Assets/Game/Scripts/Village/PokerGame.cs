@@ -112,7 +112,7 @@ namespace Mountain
     public class PokerGame
     {
         public const int Seats = 4;                 // you, then three others
-        public static readonly string[] SeatNames = { "Sen", "Mira", "Kaya", "Deniz" };
+        public static readonly string[] SeatNames = { "Siz", "Mira", "Kaya", "Deniz" };
         static readonly float[] Boldness = { 0f, 0.5f, 0.35f, 0.65f };
 
         public enum Street { PreFlop, Flop, Turn, River }
@@ -244,7 +244,7 @@ namespace Mountain
         public void Check()
         {
             if (Over || ToCall > 0) return;
-            Said[0] = "Bekledin";
+            Said[0] = "Beklediniz";
             for (int s = 1; s < Seats; s++)
             {
                 if (!In[s]) continue;
@@ -262,7 +262,7 @@ namespace Mountain
         {
             if (Over || ToCall > 0) return;
             Pay(0);
-            Said[0] = "Bahis açtın";
+            Said[0] = "Bahis açtınız";
             OthersAnswer(0);
             NextRound();
         }
@@ -271,7 +271,7 @@ namespace Mountain
         {
             if (Over || ToCall <= 0) return;
             Pay(0);
-            Said[0] = "Gördün";
+            Said[0] = "Gördünüz";
             ToCall = 0;
             OthersAnswer(bettor);
             NextRound();
@@ -283,7 +283,7 @@ namespace Mountain
             In[0] = false;
             Folded = true;
             Said[0] = "Pas";
-            Finish(0, "Pas geçtin");
+            Finish(0, "Pas geçtiniz");
         }
 
         void NextRound()
@@ -296,7 +296,7 @@ namespace Mountain
             if (left == 0)
             {
                 Winner = 0;
-                Finish(Pot, "Herkes pas geçti: pot senin");
+                Finish(Pot, "Herkes pas geçti: pot sizin");
                 return;
             }
             if (Round == Street.River)
@@ -326,7 +326,7 @@ namespace Mountain
             if (scores[0] == best)
             {
                 Winner = 0;
-                Finish(Pot / winners, winners > 1 ? $"Berabere ({name}): pot bölündü" : $"{name} ile kazandın");
+                Finish(Pot / winners, winners > 1 ? $"Berabere ({name}): pot bölündü" : $"{name} ile kazandınız");
             }
             else
             {

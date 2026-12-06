@@ -54,7 +54,8 @@ namespace Mountain
             GUI.depth = -5;
             nav.Begin();
             ui.Begin(900f);
-            var card = new Rect(ui.Width * 0.5f - 430f, 190f, 860f, 640f);
+            // In the middle of the screen, but never up over the message line above it.
+            var card = new Rect(ui.Width * 0.5f - 430f, Mathf.Max(200f, ui.Height * 0.5f - 320f), 860f, 640f);
             ui.Sheet(card, new Color(0.045f, 0.062f, 0.095f, 0.95f));
             ui.Panel(new Rect(card.x + 40f, card.y + 70f, 56f, 4f), UiKit.Accent);
             ui.Label(new Rect(card.x + 40, card.y + 18, 500, 48), Title(), 34, Color.white, TextAnchor.MiddleLeft, true);

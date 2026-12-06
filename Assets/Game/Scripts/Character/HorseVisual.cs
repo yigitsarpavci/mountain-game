@@ -19,7 +19,7 @@ namespace Mountain
 
         const float ForeUpper = 0.52f, ForeLower = 0.56f, HindUpper = 0.56f, HindLower = 0.57f;
 
-        float phase, blendBounce, pitch;
+        float phase, blendBounce, pitch, aloft;
         GaitBlend gaits;
         float stood, landing, fallSpeed;
         bool wasAirborne, snorting;
@@ -115,6 +115,7 @@ namespace Mountain
             float speed = new Vector2(v.x, v.z).magnitude;
             gaits.Step(speed, Time.deltaTime);
             bool airborne = !loose && !feed.Grounded;
+            aloft = Mathf.Lerp(aloft, airborne ? 1f : 0f, 1f - Mathf.Exp(-12f * Time.deltaTime));
             // Standing is drawn as a walk that has stopped. Everything that differs between two
             // gaits is mixed while the one passes into the other.
             Gait was = gaits.From == Gait.Halt ? Gait.Walk : gaits.From, now = gaits.To == Gait.Halt ? Gait.Walk : gaits.To;
@@ -225,11 +226,12 @@ namespace Mountain
                 float restHind = stood > 4f && i == 2 + ((int)(stood / 17f) + seed) % 2
                     ? Mathf.SmoothStep(0f, 1f, Mathf.Min(stood % 17f, 17f - stood % 17f) - 1f) : 0f;
                 hoof += new Vector3(0f, 0.05f, 0.1f) * restHind;
-                if (airborne)
+                if (aloft > 0.001f)
                 {
-                    // Leaping: forelegs tucked, hind legs trailing.
-                    hoof = front ? new Vector3(x, 0.55f, rest + 0.18f) : new Vector3(x, 0.32f, rest - 0.4f);
-                    hoof = On(hoof);
+                    // Leaping: forelegs tucked, hind legs trailing. Folded and stretched out again
+                    // over a moment, not in one frame as the hooves leave and meet the snow.
+                    var tucked = On(front ? new Vector3(x, 0.55f, rest + 0.18f) : new Vector3(x, 0.32f, rest - 0.4f));
+                    hoof = Vector3.Lerp(hoof, tucked, Mathf.SmoothStep(0f, 1f, aloft));
                 }
                 float upper = front ? ForeUpper : HindUpper, lower = front ? ForeLower : HindLower;
                 // A fore knee bends forward; a hock points backward.

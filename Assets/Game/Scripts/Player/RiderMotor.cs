@@ -557,6 +557,7 @@ namespace Mountain
             putDown = !grounded;
             settleLeft = grounded ? 0f : GroundContact.SettleTime;
             sinceTouch = grounded ? 0f : 1f;
+            Jumped = false;         // being put somewhere is not a take-off
         }
 
         /// <summary>Just left the snow: a jump pressed a moment late still counts.</summary>
@@ -832,6 +833,7 @@ namespace Mountain
             Climbing = false;
             WingOpen = false;
             Wingsuit = false;
+            Rocketing = false;      // a fall or a mode change must not leave the motor lit
             FlightBank = FlightPitch = FlightBankRate = FlightPitchRate = 0f;
             stroker.Reset();
             Braking = Pushing = Herringbone = Grabbing = false;
@@ -955,6 +957,22 @@ namespace Mountain
                 if (takeOffSpeed >= TrickRunUp) Award(Tricks.Evaluate());
             }
             Tricks.Reset();
+            AbsorbLanding(impact);
+        }
+
+        /// <summary>
+        /// Legs and snow soak up the drop, and that costs a little speed: landing on the steep
+        /// part of a landing hill keeps it all, coming down hard on the flat does not.
+        /// </summary>
+        void AbsorbLanding(float impact)
+        {
+            float loss = Mathf.Clamp(impact - 2f, 0f, 10f) * 0.1f;     // m/s along the snow
+            if (loss <= 0f) return;
+            var velocity = Body.linearVelocity;
+            var along = Vector3.ProjectOnPlane(velocity, GroundNormal);
+            float speed = along.magnitude;
+            if (speed < 1e-3f) return;
+            Body.linearVelocity = velocity - along * (Mathf.Min(loss, speed) / speed);
         }
 
         /// <summary>Whether this time in the air began with a jump (the key, a lip popped, a rail left).</summary>
@@ -1133,6 +1151,8 @@ namespace Mountain
                     target = Quaternion.Euler(prone, Heading, -FlightBank);
                 }
             }
+            bool vehicleAir = !Grounded && IsDriving && Kind != MoveKind.Horse && !Crashed && !Carried && Body;
+            if (vehicleAir) target = VehicleAirAttitude();
             if (Grinding)
             {
                 // Follow the rail's slope without lag: any delay lets an end dip into it.
@@ -1161,8 +1181,29 @@ namespace Mountain
                     bodyDip = Mathf.Lerp(bodyDip, dip, 1f - Mathf.Exp(-5f * Time.deltaTime));
                     target *= Quaternion.Euler(bodyDip + jolt.Pitch, 0f, roll + jolt.Roll);
                 }
-                visual.rotation = Quaternion.Slerp(visual.rotation, target, 1f - Mathf.Exp(-14f * Time.deltaTime));
+                // A machine in the air turns slowly: it keeps the attitude it left the lip with
+                // and only gradually comes round, rather than snapping level.
+                float rate = vehicleAir ? 3.5f : 14f;
+                visual.rotation = Quaternion.Slerp(visual.rotation, target, 1f - Mathf.Exp(-rate * Time.deltaTime));
             }
+        }
+
+        /// <summary>
+        /// How a vehicle flies off a jump: its nose follows the line of flight (up off the lip,
+        /// dropping as it falls), and close to the snow the rider's weight and the springs bring it
+        /// round to meet the slope below, so it comes down on its wheels or track.
+        /// </summary>
+        Quaternion VehicleAirAttitude()
+        {
+            var flight = Body.linearVelocity;
+            float level = Mathf.Max(3f, new Vector2(flight.x, flight.z).magnitude);
+            float nose = Mathf.Clamp(-Mathf.Atan2(flight.y, level) * Mathf.Rad2Deg * 0.7f, -25f, 30f);
+            var alongFlight = Quaternion.Euler(nose, Heading, 0f);
+            var at = Body.position;
+            float height = at.y - MountainShape.Height(at.x, at.z);
+            var below = MountainShape.Normal(at.x, at.z);
+            var onSlope = Quaternion.LookRotation(ForwardOn(below), below);
+            return Quaternion.Slerp(alongFlight, onSlope, Mathf.InverseLerp(3f, 0.6f, height));
         }
     }
 }

@@ -34,7 +34,7 @@ namespace Mountain
         float speedShown;
         CachedText<(int altitude, string map, string mode)> detailText;
         CachedText<string> placeName;
-        CachedText<int> sky, score, coins, speed, trickPoints;
+        CachedText<int> sky, score, coins, speed, trickPoints, rocket;
         string shownPrompt;
         List<Choice> choices;
         readonly List<string> shownWords = new();
@@ -224,7 +224,13 @@ namespace Mountain
                 };
             if (rider.Grinding) return "RAY";
             if (rider.Wingsuit && !rider.Grounded)
-                return rider.Rocketing ? $"ROKET %{Mathf.RoundToInt(rider.RocketFuel / WingsuitPhysics.RocketSeconds * 100f)}" : "WINGSUIT";
+            {
+                if (!rider.Rocketing) return "WINGSUIT";
+                // The fuel changes every frame, the shown percentage only now and then.
+                int fuel = Mathf.RoundToInt(rider.RocketFuel / WingsuitPhysics.RocketSeconds * 100f);
+                if (rocket.Stale(fuel)) rocket.Text = $"ROKET %{fuel}";
+                return rocket.Text;
+            }
             if (rider.WingOpen && !rider.Grounded) return "SÜZÜLÜŞ";
             if (!rider.IsSliding || !rider.Grounded) return rider.Climbing ? "TIRMANIŞ" : "";
             if (rider.Herringbone) return "TIRMANIŞ";

@@ -74,6 +74,8 @@ namespace Mountain
         float transitionT = 1f, transitionDuration = 0.22f;
         MoveKind lastKind = MoveKind.Walk;
         bool lastChair, hasMode;
+        RiderPose fallWorld;            // the fall as last drawn, in the world
+        bool hasFallWorld, risingFromFall;
         HorseReins reins;
 
         /// <summary>The pose as last drawn on their feet (or seat), set in the world with the feet at a place.</summary>
@@ -400,6 +402,20 @@ namespace Mountain
                 lastKind = motor.Kind;
                 lastChair = pose.Chair;
                 hasMode = true;
+                // Just back on their feet: ease out of the last drawn moment of getting up, which
+                // never quite matches the living stance (breath, glances, the slope underfoot).
+                if (risingFromFall)
+                {
+                    risingFromFall = false;
+                    var lying = InBody(fallWorld);
+                    if (lying.Hip.sqrMagnitude < 2.5f * 2.5f)        // not after a move somewhere else
+                    {
+                        lying.Free = false;
+                        transitionFrom = lying;
+                        transitionT = 0f;
+                        transitionDuration = 0.3f;
+                    }
+                }
                 var computed = RiderPoser.Compute(pose);
                 if (transitionT < 1f)
                 {
@@ -434,6 +450,8 @@ namespace Mountain
             float alpha = Mathf.Clamp01((Time.time - Time.fixedTime) / Mathf.Max(1e-4f, Time.fixedDeltaTime));
             var world = fall.Pose(alpha);
             Apply(InBody(world), motor.Kind, null);
+            fallWorld = world;
+            hasFallWorld = true;
 
             var kind = motor.Kind;
             if (kind == MoveKind.Snowboard) LayInWorld(board, RiderFall.SkiLeft, world, alpha);
@@ -484,6 +502,9 @@ namespace Mountain
             fallen = false;
             hasDrawn = false;
             transitionT = 1f;
+            // The next pose drawn on the feet eases out of the last one drawn on the snow.
+            risingFromFall = hasFallWorld && motor;
+            hasFallWorld = false;
             if (horse) { horse.transform.localPosition = Vector3.zero; horse.transform.localRotation = Quaternion.identity; }
             if (sledge) { sledge.transform.localPosition = Vector3.zero; sledge.transform.localRotation = Quaternion.identity; }
             ShowReins(true);
@@ -717,7 +738,8 @@ namespace Mountain
             }
 
             head.localPosition = p.Head;
-            head.localRotation = Quaternion.LookRotation(p.Gaze);
+            // A zero gaze (a pose never given one) would log an error every frame and face nowhere.
+            if (p.Gaze.sqrMagnitude > 1e-6f) head.localRotation = Quaternion.LookRotation(p.Gaze);
             if (neck && neck.gameObject.activeInHierarchy)
             {
                 neck.localPosition = Vector3.Lerp(p.Chest, p.Head, 0.5f);
@@ -810,6 +832,17 @@ namespace Mountain
             {
                 p.PoleTipL = OnSnow(p.HandL, p.PoleTipL, snow, ref raisedL);
                 p.PoleTipR = OnSnow(p.HandR, p.PoleTipR, snow, ref raisedR);
+            }
+            // On a chairlift both poles end up in the left hand; the right one is passed
+            // across as the body sits, keeping its length (both tips hang the same way).
+            float together = skiing && !p.Free ? RiderPoser.ChairPoleHand(pose.Sit, pose.Chair) : 0f;
+            if (together > 0f)
+            {
+                var handB = Vector3.Lerp(p.HandR, p.HandL + new Vector3(-0.032f, -0.01f, 0.012f), together);
+                var tipB = Vector3.Lerp(p.PoleTipR, p.PoleTipL + new Vector3(-0.06f, 0.03f, 0.01f), together);
+                Bone(poleL, p.HandL, p.PoleTipL, 0.025f);
+                Bone(poleR, handB, tipB, 0.025f);
+                return;
             }
             Bone(poleL, p.HandL, p.PoleTipL, 0.025f);
             Bone(poleR, p.HandR, p.PoleTipR, 0.025f);

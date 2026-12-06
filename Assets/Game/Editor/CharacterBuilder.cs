@@ -1061,7 +1061,7 @@ namespace Mountain.EditorTools
             animator.skiL = Ski("Ski L", skiTop);
             animator.skiR = Ski("Ski R", skiTop);
             animator.board = Ski("Snowboard", boardTop);
-            animator.board.halfLength = 0.76f;
+            animator.board.halfLength = 0.775f;         // a 155 cm all-mountain board
             animator.board.waistHalfWidth = 0.125f;
             animator.board.endHalfWidth = 0.15f;
             animator.board.mountOffset = 0f;

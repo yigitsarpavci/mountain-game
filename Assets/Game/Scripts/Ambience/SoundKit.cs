@@ -47,16 +47,20 @@ namespace Mountain
             var steps = SoundBank.Set("step-snow");
             if (steps.Length == 0) return;
             var clip = steps[random.Next(steps.Length)];
-            var from = new float[clip.samples * clip.channels];
+            int channels = Mathf.Max(1, clip.channels);
+            var from = new float[clip.samples * channels];
             if (!clip.GetData(from, 0)) return;
-            float step = speed * clip.frequency / Rate * clip.channels;
+            // Step frame by frame and read the first channel: stepping through interleaved
+            // stereo samples blended left and right at random and buzzed.
+            float step = speed * clip.frequency / Rate;
+            int frames = clip.samples;
             int start = Samples(at);
             for (int i = 0; start + i < data.Length; i++)
             {
                 float x = i * step;
                 int k = (int)x;
-                if (k + 1 >= from.Length) break;
-                data[start + i] += Mathf.Lerp(from[k], from[k + 1], x - k) * level;
+                if (k + 1 >= frames) break;
+                data[start + i] += Mathf.Lerp(from[k * channels], from[(k + 1) * channels], x - k) * level;
             }
         }
 

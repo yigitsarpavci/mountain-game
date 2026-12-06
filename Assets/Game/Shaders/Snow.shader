@@ -16,10 +16,44 @@ Shader "Mountain/Snow"
         [NoScaleOffset] _PisteLight ("Floodlight map", 2D) = "black" {}
         _PisteLightRect ("Floodlight map: corner, one over size", Vector) = (-768, -768, 0.00065, 0.00065)
         _LampColor ("Floodlight colour", Color) = (1, 0.86, 0.62, 1)
+        // Scanned snow (Poly Haven snow_02, CC0): one more, finer octave of relief up close,
+        // desktop only. Set up by ScannedTextures.ApplySnow in the editor.
+        [Toggle(_SCANNED)] _Scanned ("Scanned snow", Float) = 0
+        [NoScaleOffset] _ScanAlbedo ("Scanned albedo", 2D) = "grey" {}
+        [NoScaleOffset][Normal] _ScanNormal ("Scanned normal", 2D) = "bump" {}
+        [NoScaleOffset] _ScanRough ("Scanned roughness", 2D) = "grey" {}
+        _ScanScale ("Scanned tile (m)", Float) = 2.5
+        _ScanStrength ("Scanned strength", Range(0, 1)) = 1
+        _ScanAlbedoMean ("Scanned albedo mean (linear)", Vector) = (0.214, 0.214, 0.214, 1)
+        _ScanRoughMean ("Scanned roughness mean", Range(0, 1)) = 0.5
     }
     SubShader
     {
         Tags { "RenderType" = "Opaque" "RenderPipeline" = "UniversalPipeline" "Queue" = "Geometry" }
+
+        // Shared by every pass so the SRP Batcher sees one material layout (UsePass from Lit
+        // brought Lit's own, different UnityPerMaterial and made the snow unbatchable).
+        HLSLINCLUDE
+        #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+
+        CBUFFER_START(UnityPerMaterial)
+            float4 _BaseMap_ST;
+            half4 _BaseColor;
+            half4 _ShadowTint;
+            half _Smoothness;
+            half _Relief;
+            half _Corduroy;
+            half _Grain;
+            half _Glitter;
+            float4 _PisteLightRect;
+            half4 _LampColor;
+            half4 _ScanAlbedoMean;
+            float _ScanScale;
+            half _ScanStrength;
+            half _ScanRoughMean;
+            half _Scanned;
+        CBUFFER_END
+        ENDHLSL
 
         Pass
         {
@@ -36,8 +70,16 @@ Shader "Mountain/Snow"
             #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
             #pragma multi_compile_fog
+            #pragma shader_feature_local_fragment _SCANNED
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+
+            #if defined(_SCANNED) && !defined(SHADER_API_GLES3) && !defined(SHADER_API_MOBILE)
+                #define SNOW_SCANNED 1
+                TEXTURE2D(_ScanAlbedo); SAMPLER(sampler_ScanAlbedo);    // shared by all three
+                TEXTURE2D(_ScanNormal);
+                TEXTURE2D(_ScanRough);
+            #endif
 
             TEXTURE2D(_BaseMap);    SAMPLER(sampler_BaseMap);
             // Drawn by SnowTextures when the game starts, shared by every snow material.
@@ -45,19 +87,6 @@ Shader "Mountain/Snow"
             TEXTURE2D(_SnowGrainMap); SAMPLER(sampler_SnowGrainMap);
             TEXTURE2D(_PisteLight); SAMPLER(sampler_PisteLight);
             #include "TerrainLight.hlsl"
-
-            CBUFFER_START(UnityPerMaterial)
-                float4 _BaseMap_ST;
-                half4 _BaseColor;
-                half4 _ShadowTint;
-                half _Smoothness;
-                half _Relief;
-                half _Corduroy;
-                half _Grain;
-                half _Glitter;
-                float4 _PisteLightRect;
-                half4 _LampColor;
-            CBUFFER_END
 
             float _MountainNight;       // set globally by the environment
 
@@ -193,13 +222,41 @@ Shader "Mountain/Snow"
                 // Untouched powder lies in soft pillows, not wind-packed clods: off the runs the lumps are low and round.
                 half clodH = (clodS.r - 0.42h) * saturate((half)(1.0 - distanceToEye / 120.0)) * _Grain * offPiste * 0.4h;
 
+                // Scanned snow: a finer octave of real crust and grain at your feet (desktop only).
+                // Laid flat from above, turned off the grid of the other layers.
+                float3 scanSlope = float3(0.0, 0.0, 0.0);
+                half scanTone = 1.0h, scanGloss = 0.0h;
+                #if defined(SNOW_SCANNED)
+                {
+                    float inv = 1.0 / max(_ScanScale, 0.01);
+                    float2 uvScan = float2(wp.x * 0.9205 - wp.y * 0.3907, wp.x * 0.3907 + wp.y * 0.9205) * inv;
+                    float2 scanDx = ddx(uvScan), scanDy = ddy(uvScan);
+                    half scanW = saturate((half)((60.0 - distanceToEye) / 35.0)) * _ScanStrength;
+                    if (scanW > 0.001h)
+                    {
+                        half3 tn = UnpackNormal(SAMPLE_TEXTURE2D_GRAD(_ScanNormal, sampler_ScanAlbedo, uvScan, scanDx, scanDy));
+                        half3 sa = SAMPLE_TEXTURE2D_GRAD(_ScanAlbedo, sampler_ScanAlbedo, uvScan, scanDx, scanDy).rgb;
+                        half sr = SAMPLE_TEXTURE2D_GRAD(_ScanRough, sampler_ScanAlbedo, uvScan, scanDx, scanDy).r;
+                        // Back from the turned frame to the world's x and z. Groomed snow is
+                        // rolled flatter than the loose snow beside the runs.
+                        half lay = scanW * (0.55h + 0.45h * offPiste);
+                        scanSlope = float3(tn.x * 0.9205 + tn.y * 0.3907, 0.0, -tn.x * 0.3907 + tn.y * 0.9205) * (float)(lay * 0.6h);
+                        // Only a little of its light and dark: the snow stays white.
+                        half lum = dot(sa, half3(0.2126h, 0.7152h, 0.0722h));
+                        half meanLum = max(dot(_ScanAlbedoMean.rgb, half3(0.2126h, 0.7152h, 0.0722h)), 0.05h);
+                        scanTone = lerp(1.0h, clamp(lum / meanLum, 0.88h, 1.08h), lay * 0.5h);
+                        scanGloss = (_ScanRoughMean - sr) * 0.25h * lay;
+                    }
+                }
+                #endif
+
                 half macroFade = saturate((half)(1.0 - distanceToEye / 760.0)) * (0.36h + 0.64h * offPiste);
                 half midFade = saturate((half)(1.0 - distanceToEye / 145.0)) * (0.26h + 0.74h * offPiste);
                 half2 totalGrad = gradMacroWS * (0.40h * macroFade)
                                 + gradMidWS * (0.62h * midFade)
                                 + gradFineWS * (0.80h * grainWeight)
                                 + gradClodWS * (0.42h * saturate((half)(1.0 - distanceToEye / 95.0)) * _Grain * (0.15h + 0.3h * offPiste));
-                float3 detailSlope = float3(-totalGrad.x, 0.0, -totalGrad.y) * (float)(_Relief * 0.62h);
+                float3 detailSlope = float3(-totalGrad.x, 0.0, -totalGrad.y) * (float)(_Relief * 0.62h) + scanSlope * (float)_Relief;
                 float3 normal = normalize(baseN + detailSlope - baseN * dot(baseN, detailSlope));
 
                 // Groomed piste corduroy: physical tilted normal ridges (~18 cm spacing) with
@@ -240,7 +297,7 @@ Shader "Mountain/Snow"
 
                 half3 warmCool = lerp(half3(0.975h, 0.99h, 1.02h), half3(1.015h, 1.005h, 0.99h),
                                       saturate(0.5h + macroH * 1.4h + midH * 0.6h));
-                half3 albedo = _BaseColor.rgb * warmCool * (1.0h + shadeVar);
+                half3 albedo = _BaseColor.rgb * warmCool * (1.0h + shadeVar) * scanTone;
                 albedo = lerp(albedo, _BaseColor.rgb * 1.015h, groomed * 0.35h);
                 // Between the grains the light is blue; so is the little shade each one throws.
                 albedo *= lerp(half3(1.0h, 1.0h, 1.0h), half3(0.865h, 0.905h, 0.97h), hollow * 0.75h);
@@ -254,7 +311,7 @@ Shader "Mountain/Snow"
                 // off-piste powder reads softer and more velvety.
                 half windScour = smoothstep(0.88h, 0.66h, (half)baseN.y) * offPiste;
                 half smoothness = saturate(_Smoothness + groomed * 0.08h - offPiste * 0.06h
-                                           + windScour * 0.07h + microGrain * 0.12h);
+                                           + windScour * 0.07h + microGrain * 0.12h + scanGloss);
 
                 InputData data = (InputData)0;
                 data.positionWS = i.positionWS;
@@ -350,8 +407,52 @@ Shader "Mountain/Snow"
             ENDHLSL
         }
 
-        UsePass "Universal Render Pipeline/Lit/ShadowCaster"
-        UsePass "Universal Render Pipeline/Lit/DepthOnly"
-        UsePass "Universal Render Pipeline/Lit/DepthNormals"
+        Pass
+        {
+            Name "ShadowCaster"
+            Tags { "LightMode" = "ShadowCaster" }
+            ZWrite On
+            ZTest LEqual
+            ColorMask 0
+            Cull Back
+
+            HLSLPROGRAM
+            #pragma vertex ShadowPassVertex
+            #pragma fragment ShadowPassFragment
+            #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
+            #include "Packages/com.unity.render-pipelines.universal/Shaders/ShadowCasterPass.hlsl"
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "DepthOnly"
+            Tags { "LightMode" = "DepthOnly" }
+            ZWrite On
+            ColorMask R
+            Cull Back
+
+            HLSLPROGRAM
+            #pragma vertex DepthOnlyVertex
+            #pragma fragment DepthOnlyFragment
+            #include "Packages/com.unity.render-pipelines.universal/Shaders/DepthOnlyPass.hlsl"
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "DepthNormals"
+            Tags { "LightMode" = "DepthNormals" }
+            ZWrite On
+            Cull Back
+
+            HLSLPROGRAM
+            #pragma vertex DepthNormalsVertex
+            #pragma fragment DepthNormalsFragment
+            #pragma multi_compile_fragment _ _GBUFFER_NORMALS_OCT
+            #include "Packages/com.unity.render-pipelines.universal/Shaders/DepthNormalsPass.hlsl"
+            ENDHLSL
+        }
     }
+    FallBack "Universal Render Pipeline/Lit"
 }

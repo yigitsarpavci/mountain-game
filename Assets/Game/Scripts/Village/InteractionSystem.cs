@@ -61,7 +61,7 @@ namespace Mountain
         {
             if (!casino || !casino.room) return;
             bool inside = casino.room.Contains(rider.transform.position, 0.3f);
-            if (inCasino && !inside && Wallet.Chips > 0) Say($"Çıkarken fişlerin bozduruldu: +{UiKit.FormatNumber(Wallet.CashOut())}");
+            if (inCasino && !inside && Wallet.Chips > 0) Say($"Çıkarken fişleriniz bozduruldu: +{UiKit.FormatNumber(Wallet.CashOut())}");
             inCasino = inside;
         }
 

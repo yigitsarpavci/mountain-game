@@ -324,7 +324,7 @@ namespace Mountain
                 int needed = station.game == CasinoGame.Poker ? PokerTable.MostExposure(stake) : stake;
                 if (idle && Wallet.Chips < needed && station.game != CasinoGame.Roulette)
                 {
-                    if (needText.Stale(needed)) needText.Text = $"En az {needed} fiş gerekir: girişteki kasadan fiş al.";
+                    if (needText.Stale(needed)) needText.Text = $"En az {needed} fiş gerekir: girişteki kasadan fiş alın.";
                     ui.Label(new Rect(body.x + 450, body.y, body.width - 450, 40), needText.Text, 21, UiKit.Soft);
                 }
             }
@@ -385,7 +385,7 @@ namespace Mountain
             {
                 int amount = Wallet.CashOut();
                 counter.Exchange(amount, false);
-                system.Say($"{UiKit.FormatNumber(amount)} kar parası cüzdanına döndü");
+                system.Say($"{UiKit.FormatNumber(amount)} kar parası cüzdanınıza döndü");
             }
             ui.Label(new Rect(body.x, body.y + 112, body.width, 36), "Yalnızca oyun parası: gerçek parayla alınmaz ve paraya çevrilmez.", 19, UiKit.Soft, TextAnchor.MiddleCenter);
         }
@@ -401,7 +401,7 @@ namespace Mountain
             if (Button(new Rect(area.x, area.y, 300, 62), station.Busy ? "Dönüyor..." : "ÇEVİR", idle && Wallet.Chips >= stake)) SpinSlot();
             Result(new Rect(area.x, area.y + 10, area.width, 40), outcome);
             if (machineRule.Stale(station.machine))
-                machineRule.Text = $"Üç aynı: {machine.Lowest}x - {machine.Top}x" + (machine.PairPay > 0 ? $"   |   İki {machine.Symbols[0]}: bahsin geri" : "");
+                machineRule.Text = $"Üç aynı: {machine.Lowest}x - {machine.Top}x" + (machine.PairPay > 0 ? $"   |   İki {machine.Symbols[0]}: bahis iade" : "");
             ui.Label(new Rect(area.x, area.y + 70, area.width, 32), machineRule.Text, 20, UiKit.Soft);
         }
 
@@ -431,7 +431,7 @@ namespace Mountain
             if (outcome.Length > 0) ui.Label(new Rect(area.x, area.y + 110, area.width, 36), outcome, 26, UiKit.Accent, TextAnchor.MiddleCenter, true);
             else if (idle && Wallet.Chips < stake)
             {
-                if (needText.Stale(stake)) needText.Text = $"En az {stake} fiş gerekir: girişteki kasadan fiş al.";
+                if (needText.Stale(stake)) needText.Text = $"En az {stake} fiş gerekir: girişteki kasadan fiş alın.";
                 ui.Label(new Rect(area.x, area.y + 110, area.width, 36), needText.Text, 21, UiKit.Soft, TextAnchor.MiddleCenter);
             }
         }

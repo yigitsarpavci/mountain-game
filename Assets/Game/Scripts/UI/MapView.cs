@@ -64,6 +64,10 @@ namespace Mountain
         static readonly Color ControlBg = new(0.055f, 0.088f, 0.14f, 0.90f);
         static readonly Color HoverCardBg = new(0.04f, 0.065f, 0.108f, 0.96f);
 
+        const string MouseHint = "Tıkla: ışınlan   |   Fare tekerleği: yakınlaştır   |   Sürükle: kaydır   |   M / Esc: kapat";
+        const string PadHint = "Sol çubuk: imleç   |   A: ışınlan   |   Sağ çubuk: kaydır   |   LT / RT: yakınlaştır   |   Y: dağ değiştir   |   B: kapat";
+        const string PadHintOneMap = "Sol çubuk: imleç   |   A: ışınlan   |   Sağ çubuk: kaydır   |   LT / RT: yakınlaştır   |   B: kapat";
+
         static readonly string[] LegendPisteNames =
         {
             "Mavi - Kolay", "Kırmızı - Orta", "Siyah - Zor", "Turuncu - Park", "Bağlantı Yolu"
@@ -406,9 +410,9 @@ namespace Mountain
 
             // 6. Bottom hint footer.
             ui.Flat(new Rect(sheet.x + pad, footerRect.y, sheet.width - pad * 2f, 1f), DividerCol);
-            GUI.Label(footerRect, onPad
-                ? "Sol çubuk: imleç   |   A: ışınlan   |   Sağ çubuk: kaydır   |   LT / RT: yakınlaştır   |   Y: dağ değiştir   |   B: kapat"
-                : "Tıkla: ışınlan   |   Fare tekerleği: yakınlaştır   |   Sürükle: kaydır   |   M / Esc: kapat", footerStyle);
+            // Y only switches mountains where the other one is in the build.
+            GUI.Label(footerRect, !onPad ? MouseHint
+                : Application.CanStreamedLevelBeLoaded(catalog.SwitchSceneName) ? PadHint : PadHintOneMap, footerStyle);
             if (onPad && type == EventType.Repaint)
             {
                 ui.Panel(new Rect(padCursor.x - 9f, padCursor.y - 9f, 18f, 18f), UiKit.Accent);
@@ -810,7 +814,7 @@ namespace Mountain
 
             // Player icon row
             GUI.DrawTexture(new Rect(x + 1f, y + 1f, 20f, 20f), MapIcons.PlayerArrow, ScaleMode.StretchToFill, true);
-            GUI.Label(new Rect(x + 30f, y, w - 30f, 22f), "Konumun (yön oku)", legendRowStyle);
+            GUI.Label(new Rect(x + 30f, y, w - 30f, 22f), "Konumunuz (yön oku)", legendRowStyle);
         }
 
         void DrawLegendLandmark(float x, ref float y, float w, MapLandmarkKind kind, string label)

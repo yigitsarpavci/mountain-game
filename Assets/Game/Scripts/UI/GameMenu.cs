@@ -47,6 +47,7 @@ namespace Mountain
         float timeScaleBefore = 1f;
         Font font;
         RectTransform panel;
+        VerticalLayoutGroup column;     // the panel's rows
         Transform edge;
         Image backdrop;
         GameObject root;
@@ -247,6 +248,8 @@ namespace Mountain
                 Destroy(c.gameObject);
             }
             refreshers.Clear();
+            // The settings are the longest page: tighter rows keep its lettering large enough to read.
+            column.spacing = page == Page.Settings ? 8f : 16f;
             Selectable first = null;
             switch (page)
             {
@@ -255,7 +258,7 @@ namespace Mountain
                     Note(GameSettings.T("Açık dağ: kayak, snowboard, lift, köy", "An open mountain: skis, board, lifts, village"));
                     string here = SceneManager.GetActiveScene().name;
                     bool been = GameSave.Load(here, out _);
-                    first = MenuButton(been ? GameSettings.T("Kaldığın yerden devam et", "Carry on where you were")
+                    first = MenuButton(been ? GameSettings.T("Kaldığınız yerden devam", "Carry on where you were")
                                             : GameSettings.T($"{here}'{Locative(here)} başla", $"Start at {here}"), Close);
                     if (been) MenuButton(GameSettings.T("Zirveden yeniden başla", "Start over at the top"), () => { Close(); SaveKeeper.StartAfresh(); });
                     string other = here == "Zirve" ? "Bansko" : "Zirve";
@@ -277,7 +280,7 @@ namespace Mountain
                     MenuButton(GameSettings.T("Kontroller", "Controls"), () => { Close(); helpFromPause = true; PrototypeHud.OpenHelp(); });
                     MenuButton(GameSettings.T("Başlangıca dön", "Respawn"), () => { Close(); FindAnyObjectByType<RiderMotor>()?.Respawn(); });
                     MenuButton(GameSettings.T("Ana menü", "Main menu"), () => Show(Page.Start));
-                    if (CanQuit) MenuButton(GameSettings.T("Oyundan Çık", "Quit game"), Quit);
+                    if (CanQuit) MenuButton(GameSettings.T("Oyundan çık", "Quit game"), Quit);
                     Note(GameSettings.T("Esc: devam", "Esc: resume"));
                     break;
                 case Page.Settings:
@@ -353,11 +356,16 @@ namespace Mountain
             Size(code.gameObject, 620f, 90f);
             var players = Label(panel, "", 24, Soft);
             Size(players.gameObject, 620f, 36f);
+            int shownPlayers = -1;
             refreshers.Add(() =>
             {
                 status.text = net.Status;
                 code.text = NetSession.Online || net.State == NetSession.Phase.Hosting ? net.Code : "";
-                players.text = NetSession.Online ? GameSettings.T($"{net.Players} oyuncu", $"{net.Players} players") : "";
+                // Put into words only when the count changes, not every frame.
+                int count = NetSession.Online ? net.Players : 0;
+                if (count == shownPlayers) return;
+                shownPlayers = count;
+                players.text = count > 0 ? GameSettings.T($"{count} oyuncu", $"{count} players") : "";
             });
 
             if (NetSession.Online)
@@ -450,11 +458,12 @@ namespace Mountain
             layout.childControlWidth = layout.childControlHeight = true;
             layout.childForceExpandWidth = false;
             Size(row, 980f, 36f);
-            Size(Label(row.transform, nameA, 24, Soft, TextAnchor.MiddleLeft).gameObject, 190f, 36f);
-            Size(Label(row.transform, valueA, 26, Color.white, TextAnchor.MiddleRight).gameObject, 250f, 36f);
+            // A long value ("12 sa 5 dk · 140,2 km") or name is drawn smaller rather than cut off.
+            Size(Fit(Label(row.transform, nameA, 24, Soft, TextAnchor.MiddleLeft)).gameObject, 190f, 36f);
+            Size(Fit(Label(row.transform, valueA, 26, Color.white, TextAnchor.MiddleRight)).gameObject, 250f, 36f);
             Size(Label(row.transform, "", 24, Soft).gameObject, 20f, 36f);
-            Size(Label(row.transform, nameB, 24, Soft, TextAnchor.MiddleLeft).gameObject, 190f, 36f);
-            Size(Label(row.transform, valueB, 26, Color.white, TextAnchor.MiddleRight).gameObject, 250f, 36f);
+            Size(Fit(Label(row.transform, nameB, 24, Soft, TextAnchor.MiddleLeft)).gameObject, 190f, 36f);
+            Size(Fit(Label(row.transform, valueB, 26, Color.white, TextAnchor.MiddleRight)).gameObject, 250f, 36f);
         }
 
         /// <summary>Turkish "-da/-de" by the word's last vowel: Bansko'da, Zirve'de.</summary>
@@ -504,6 +513,7 @@ namespace Mountain
             panel = card.rectTransform;
             panel.anchorMin = panel.anchorMax = panel.pivot = new Vector2(0.5f, 0.5f);
             var layout = card.gameObject.AddComponent<VerticalLayoutGroup>();
+            column = layout;
             layout.padding = new RectOffset(56, 56, 44, 44);
             layout.spacing = 16f;
             layout.childAlignment = TextAnchor.UpperCenter;
@@ -560,6 +570,16 @@ namespace Mountain
             return label;
         }
 
+        /// <summary>Lets a label shrink (down to a readable size) to stay on one line in its box.</summary>
+        static Text Fit(Text label)
+        {
+            label.horizontalOverflow = HorizontalWrapMode.Wrap;
+            label.resizeTextForBestFit = true;
+            label.resizeTextMinSize = 14;
+            label.resizeTextMaxSize = label.fontSize;
+            return label;
+        }
+
         static void Size(GameObject go, float width, float height)
         {
             var element = go.GetComponent<LayoutElement>() ?? go.AddComponent<LayoutElement>();
@@ -590,7 +610,7 @@ namespace Mountain
             var button = image.gameObject.AddComponent<Button>();
             button.colors = Colors(Button, ButtonHover);
             button.onClick.AddListener(() => onClick());
-            Stretch(Label(image.transform, text, fontSize, Color.white).rectTransform);
+            Stretch(Fit(Label(image.transform, text, fontSize, Color.white)).rectTransform);
             Size(image.gameObject, width, height);
             return button;
         }
@@ -606,6 +626,9 @@ namespace Mountain
             return colors;
         }
 
+        // One setting a row: low enough that the whole page fits without being shrunk much.
+        const float RowHeight = 52f;
+
         RectTransform Row(string label)
         {
             var row = new GameObject("Row", typeof(RectTransform));
@@ -615,8 +638,8 @@ namespace Mountain
             layout.childAlignment = TextAnchor.MiddleLeft;
             layout.childControlWidth = layout.childControlHeight = true;
             layout.childForceExpandWidth = layout.childForceExpandHeight = false;
-            Size(row, 900f, 64f);
-            Size(Label(row.transform, label, 28, Soft, TextAnchor.MiddleLeft).gameObject, 340f, 64f);
+            Size(row, 900f, RowHeight);
+            Size(Fit(Label(row.transform, label, 28, Soft, TextAnchor.MiddleLeft)).gameObject, 340f, RowHeight);
             return (RectTransform)row.transform;
         }
 
@@ -646,7 +669,7 @@ namespace Mountain
             slider.SetValueWithoutNotify(get());
 
             var value = Label(row, format(get()), 28, Color.white, TextAnchor.MiddleRight);
-            Size(value.gameObject, 110f, 64f);
+            Size(value.gameObject, 110f, RowHeight);
             slider.onValueChanged.AddListener(v => { set(v); value.text = format(get()); });
             return slider;
         }
@@ -659,7 +682,7 @@ namespace Mountain
             for (int i = 0; i < options.Length; i++)
             {
                 int index = i;
-                var button = MakeButton(row, options[i], () => { set(index); Refresh(); }, width, 54f, 23);
+                var button = MakeButton(row, options[i], () => { set(index); Refresh(); }, width, RowHeight - 6f, 23);
                 buttons[i] = button.GetComponent<Image>();
             }
             void Refresh()

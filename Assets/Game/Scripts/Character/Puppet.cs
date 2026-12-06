@@ -9,8 +9,6 @@ namespace Mountain
     /// </summary>
     public class Puppet : MonoBehaviour
     {
-        const float StepRadiansPerMetre = 3.1f;
-
         public RiderAnimator animator;
         public RiderLook look;
 
@@ -145,6 +143,11 @@ namespace Mountain
             p.Windmill = F(from.Windmill, to.Windmill); p.Land = F(from.Land, to.Land);
             p.Sit = F(from.Sit, to.Sit); p.Bar = F(from.Bar, to.Bar); p.Climb = F(from.Climb, to.Climb);
             p.Wing = F(from.Wing, to.Wing); p.Grab = F(from.Grab, to.Grab);
+            // Taken as they were, these snapped a figure straight into a hockey stop, across a
+            // rail, into the wingsuit or onto the speed bar, and its stance on a steep pitch.
+            p.BrakeTurn = F(from.BrakeTurn, to.BrakeTurn); p.RailAcross = F(from.RailAcross, to.RailAcross);
+            p.Fly = F(from.Fly, to.Fly); p.SpeedBar = F(from.SpeedBar, to.SpeedBar);
+            p.Pitch = F(from.Pitch, to.Pitch);
             p.Look = F(from.Look, to.Look);
             p.Act = F(from.Act, to.Act);
             if (to.Gesture == Gesture.None) p.Gesture = from.Gesture;      // lowering the arms again
@@ -200,8 +203,13 @@ namespace Mountain
             animator.Strike(pose, kind, snow);
         }
 
-        /// <summary>Advances a walk cycle by the ground covered, so the feet do not skate.</summary>
-        public static float Stride(float phase, float metres) => Mathf.Repeat(phase + metres * StepRadiansPerMetre, Mathf.PI * 2f);
+        /// <summary>
+        /// Advances a walk cycle by the ground covered, so the feet do not skate. The cycle is
+        /// as long as the stride the pose draws for that walk (a fixed rate made a planted
+        /// foot slide along at half the ground's speed).
+        /// </summary>
+        public static float Stride(float phase, float metres, float walk = 0.85f, float run = 0f) =>
+            Mathf.Repeat(phase + metres * (Mathf.PI * 2f / RiderPoser.WalkCycleDistance(walk, run)), Mathf.PI * 2f);
 
         /// <summary>Next time it is shown it starts straight in the new pose.</summary>
         public void Snap() { posed = false; hasLast = false; dynamics = default; }

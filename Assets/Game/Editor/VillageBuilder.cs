@@ -150,7 +150,10 @@ namespace Mountain.EditorTools
             var tower = Child(root, "Clock Tower", new Vector3(0f, 0f, -62f), 0f);
             Solid(tower, "Shaft", new Vector3(0f, 5f, 0f), new Vector3(3.6f, 10f, 3.6f));
             Tiled(tower, masonry, new Vector3(0f, 5f, 0f), new Vector3(3.6f, 10f, 3.6f));
-            Tiled(tower, ledge, new Vector3(0f, 0.45f, 0f), new Vector3(4f, 0.9f, 4f));
+            // The plinth stops either side of the door, which would otherwise lose its lower 0.9 m behind it.
+            Tiled(tower, ledge, new Vector3(0f, 0.45f, -0.1f), new Vector3(4f, 0.9f, 3.8f));
+            foreach (float s in new[] { -1f, 1f })
+                Tiled(tower, ledge, new Vector3(s * 1.35f, 0.45f, 1.9f), new Vector3(1.3f, 0.9f, 0.2f));
             Tiled(tower, ledge, new Vector3(0f, 9.85f, 0f), new Vector3(4.4f, 0.3f, 4.4f));
             // Corner stones, long and short by turns.
             foreach (float x in new[] { -1.8f, 1.8f })
@@ -232,9 +235,18 @@ namespace Mountain.EditorTools
             float front = depth * 0.5f;
             float signY = Mathf.Min(height - 0.65f, 3.55f), signWidth = width * 0.82f;
 
-            // A footing of rough stone with a timber sill on it.
-            Tiled(house, masonry, new Vector3(0f, 0.5f, 0f), new Vector3(width + 0.3f, 1f, depth + 0.3f));
-            Tiled(house, beam, new Vector3(0f, 1.03f, 0f), new Vector3(width + 0.22f, 0.1f, depth + 0.22f));
+            // A footing of rough stone with a timber sill on it. Both stop either side of the
+            // door: run straight across, they stood in front of its lower metre, and the door
+            // looked 1.4 m high.
+            Tiled(house, masonry, new Vector3(0f, 0.5f, -0.1f), new Vector3(width + 0.3f, 1f, depth + 0.1f));
+            Tiled(house, beam, new Vector3(0f, 1.03f, -0.08f), new Vector3(width + 0.22f, 0.1f, depth + 0.06f));
+            const float doorway = 1.0f;     // half the width of the door and its frame
+            foreach (float s in new[] { -1f, 1f })
+            {
+                float stone = (width + 0.3f) * 0.5f - doorway, sill = (width + 0.22f) * 0.5f - doorway;
+                Tiled(house, masonry, new Vector3(s * (doorway + stone * 0.5f), 0.5f, front + 0.05f), new Vector3(stone, 1f, 0.2f));
+                Tiled(house, beam, new Vector3(s * (doorway + sill * 0.5f), 1.03f, front + 0.03f), new Vector3(sill, 0.1f, 0.16f));
+            }
             // What stops people is a plain box the size of the walls.
             Solid(house, "Walls", new Vector3(0f, height * 0.5f, 0f), new Vector3(width, height, depth));
             Tiled(house, wall, new Vector3(0f, height * 0.5f, 0f), new Vector3(width, height, depth));
@@ -467,24 +479,25 @@ namespace Mountain.EditorTools
         static void FrontDoor(Transform house, float front, Material paint)
         {
             Tiled(house, ledge, new Vector3(0f, 0.06f, front + 0.45f), new Vector3(2.3f, 0.12f, 0.7f));
-            Box(house, door, new Vector3(0f, 1.2f, front + 0.05f), new Vector3(1.6f, 2.4f, 0.1f));
+            // A double door 2.2 m high (the step covers its foot), in a frame with a lintel.
+            Box(house, door, new Vector3(0f, 1.1f, front + 0.05f), new Vector3(1.6f, 2.2f, 0.1f));
             for (int i = -2; i <= 2; i++)
-                Box(house, beam, new Vector3(i * 0.3f, 1.2f, front + 0.105f), new Vector3(0.025f, 2.36f, 0.012f));
-            foreach (float y in new[] { 0.5f, 2.05f })
+                Box(house, beam, new Vector3(i * 0.3f, 1.1f, front + 0.105f), new Vector3(0.025f, 2.16f, 0.012f));
+            foreach (float y in new[] { 0.5f, 1.85f })
                 Box(house, iron, new Vector3(-0.3f, y, front + 0.118f), new Vector3(0.95f, 0.07f, 0.015f));
-            Shape(house, shutters[3], gem, new Vector3(0.55f, 1.15f, front + 0.15f), Quaternion.identity, Vector3.one * 0.11f);
+            Shape(house, shutters[3], gem, new Vector3(0.55f, 1.08f, front + 0.15f), Quaternion.identity, Vector3.one * 0.11f);
             foreach (float x in new[] { -0.9f, 0.9f })
-                Tiled(house, beam, new Vector3(x, 1.28f, front + 0.1f), new Vector3(0.2f, 2.56f, 0.18f));
-            Tiled(house, beam, new Vector3(0f, 2.58f, front + 0.12f), new Vector3(2.2f, 0.2f, 0.24f));
+                Tiled(house, beam, new Vector3(x, 1.18f, front + 0.1f), new Vector3(0.2f, 2.36f, 0.18f));
+            Tiled(house, beam, new Vector3(0f, 2.38f, front + 0.12f), new Vector3(2.2f, 0.2f, 0.24f));
             // A wreath with a ribbon.
             for (int i = 0; i < 14; i++)
             {
                 float a = i / 14f * Mathf.PI * 2f;
-                Shape(house, green, gem, new Vector3(Mathf.Cos(a) * 0.25f, 1.75f + Mathf.Sin(a) * 0.25f, front + 0.15f),
+                Shape(house, green, gem, new Vector3(Mathf.Cos(a) * 0.25f, 1.6f + Mathf.Sin(a) * 0.25f, front + 0.15f),
                       Quaternion.Euler(i * 23f, i * 31f, i * 17f), Vector3.one * 0.17f);
             }
             foreach (float turn in new[] { -35f, 35f })
-                Box(house, red, new Vector3(turn * 0.002f, 1.47f, front + 0.22f), new Vector3(0.07f, 0.24f, 0.02f))
+                Box(house, red, new Vector3(turn * 0.002f, 1.32f, front + 0.22f), new Vector3(0.07f, 0.24f, 0.02f))
                     .localRotation = Quaternion.Euler(0f, 0f, turn);
             // A lantern by the door and a little fir in a tub at each side.
             Box(house, iron, new Vector3(1.18f, 2.2f, front + 0.17f), new Vector3(0.05f, 0.05f, 0.3f));

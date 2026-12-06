@@ -316,7 +316,7 @@ namespace Mountain
                     Metric2Label = "Bölge",
                     Metric2Value = map.Name,
                     AltitudeText = $"Rakım: {FormatMetres(spawnAlt)}",
-                    ActionHint = "Işınlanmak için tıkla",
+                    ActionHint = "Işınlanmak için tıklayın",
                     Uv = uv
                 });
                 placedLabelUvs.Add(uv);
@@ -342,7 +342,7 @@ namespace Mountain
                     Metric2Label = "Bölge",
                     Metric2Value = map.Name,
                     AltitudeText = $"Rakım: {FormatMetres(alt)}",
-                    ActionHint = "Işınlanmak için tıkla",
+                    ActionHint = "Işınlanmak için tıklayın",
                     Uv = uv
                 });
                 placedLabelUvs.Add(uv);
@@ -367,7 +367,7 @@ namespace Mountain
                 Metric2Label = "Hizmet",
                 Metric2Value = "Mağaza | Bar | Büfe",
                 AltitudeText = $"Rakım: {FormatMetres(villageAlt)}",
-                ActionHint = "Işınlanmak için tıkla",
+                ActionHint = "Işınlanmak için tıklayın",
                 Uv = villageUv,
                 // A gondola's foot sits beside the village (south of it on Bansko, south-west on Zirve):
                 // nudge the village icon away from it in the overview.
@@ -395,7 +395,7 @@ namespace Mountain
                 Metric2Label = "İkram",
                 Metric2Value = "Ücretsiz Bar",
                 AltitudeText = $"Rakım: {FormatMetres(villageAlt)}",
-                ActionHint = "Çarşıya ışınlanmak için tıkla",
+                ActionHint = "Çarşıya ışınlanmak için tıklayın",
                 Uv = casinoUv,
                 OverviewSpreadDir = spawnIsVillage ? new Vector2(0.92f, 0.39f) : new Vector2(casinoSpread.x, -casinoSpread.y),
                 OverviewSpreadPx = spawnIsVillage ? 32f : 28f
@@ -420,7 +420,7 @@ namespace Mountain
                 Metric2Label = "Konum",
                 Metric2Value = "Çarşı Terası",
                 AltitudeText = $"Rakım: {FormatMetres(villageAlt)}",
-                ActionHint = "Çarşıya ışınlanmak için tıkla",
+                ActionHint = "Çarşıya ışınlanmak için tıklayın",
                 Uv = cafeUv,
                 OverviewSpreadDir = spawnIsVillage ? new Vector2(-0.96f, 0.28f) : new Vector2(cafeSpread.x, -cafeSpread.y),
                 OverviewSpreadPx = spawnIsVillage ? 32f : 28f
@@ -449,7 +449,7 @@ namespace Mountain
                     Metric2Label = "Erişim",
                     Metric2Value = "F tuşuyla bin",
                     AltitudeText = $"Rakım: {FormatMetres(padAlt)}",
-                    ActionHint = "Işınlanmak için tıkla",
+                    ActionHint = "Işınlanmak için tıklayın",
                     Uv = padUv,
                     OverviewSpreadDir = spawnIsVillage ? new Vector2(0.95f, -0.30f) : new Vector2(padSpread.x, -padSpread.y),
                     OverviewSpreadPx = spawnIsVillage ? 22f : 26f
@@ -475,7 +475,7 @@ namespace Mountain
                     Metric2Label = "İrtifa Farkı",
                     Metric2Value = FormatMetres(heliDropDiff),
                     AltitudeText = $"{FormatMetres(dropAlt)} -> {FormatMetres(outletAlt)}",
-                    ActionHint = Stations.PlaceNamed(MapDefinition.HeliDropPlace) >= 0 ? "Işınlanmak için tıkla" : "Çarşıdaki helikopterle ulaşılır",
+                    ActionHint = Stations.PlaceNamed(MapDefinition.HeliDropPlace) >= 0 ? "Işınlanmak için tıklayın" : "Çarşıdaki helikopterle ulaşılır",
                     Uv = dropUv
                 });
                 placedLabelUvs.Add(dropUv);
@@ -531,7 +531,7 @@ namespace Mountain
                     Metric2Label = "Tür",
                     Metric2Value = "Spor alanı",
                     AltitudeText = $"Rakım: {FormatMetres(alt)}",
-                    ActionHint = "Işınlanmak için tıkla",
+                    ActionHint = "Işınlanmak için tıklayın",
                     Uv = uv
                 });
                 placedLabelUvs.Add(uv);
@@ -1066,11 +1066,6 @@ namespace Mountain
             $"{Mathf.RoundToInt(metres).ToString("N0", Turkish)} m";
 
         /// <summary>
-        /// Screen-local position of a landmark inside the viewport, applying a gentle overview
-        /// separation for tightly clustered village buildings that smoothly collapses to exact
-        /// coordinates as the player zooms in.
-        /// </summary>
-        /// <summary>
         /// Where a click on the map takes you: near the top of a run, to its start; on a lift,
         /// to whichever station is nearer the click; otherwise where the element itself says.
         /// </summary>
@@ -1091,6 +1086,11 @@ namespace Mountain
             return hover.StationIndex;
         }
 
+        /// <summary>
+        /// Screen-local position of a landmark inside the viewport, applying a gentle overview
+        /// separation for tightly clustered village buildings that smoothly collapses to exact
+        /// coordinates as the player zooms in.
+        /// </summary>
         public Vector2 LandmarkLocalPosition(int index, Rect viewport, float mapAspect, MapViewport view)
         {
             var lm = Landmarks[index];
@@ -1120,6 +1120,8 @@ namespace Mountain
             {
                 var pos = LandmarkLocalPosition(i, viewport, mapAspect, view);
                 float d = Vector2.Distance(localMouse, pos);
+                // Its name on the map answers the pointer as the icon does.
+                if (layoutValid && OnLabel(LandmarkLabels[i], localMouse)) d = Mathf.Min(d, 0f);
                 if (d < bestLandmarkDist)
                 {
                     bestLandmarkDist = d;
@@ -1154,7 +1156,7 @@ namespace Mountain
                 float d = Mathf.Min(dBot, Mathf.Min(dMid + 2f, dLine));
                 if (layoutValid && LiftLabels[l].Visible)
                 {
-                    float dLbl = Vector2.Distance(localMouse, LiftLabels[l].Center) * 0.78f;
+                    float dLbl = OnLabel(LiftLabels[l], localMouse) ? LabelHit : Vector2.Distance(localMouse, LiftLabels[l].Center) * 0.78f;
                     if (dLbl < d) d = dLbl;
                 }
                 if (d < bestLiftDist)
@@ -1174,7 +1176,7 @@ namespace Mountain
                 float d = Vector2.Distance(localMouse, labelPos) * 0.78f;
                 if (layoutValid && PisteLabels[p].Visible)
                 {
-                    float dLbl = Vector2.Distance(localMouse, PisteLabels[p].Center) * 0.75f;
+                    float dLbl = OnLabel(PisteLabels[p], localMouse) ? LabelHit : Vector2.Distance(localMouse, PisteLabels[p].Center) * 0.75f;
                     if (dLbl < d) d = dLbl;
                 }
                 var pts = piste.UvPoints;
@@ -1215,11 +1217,28 @@ namespace Mountain
                     piste.Name, piste.GradeLabel,
                     "Uzunluk", piste.LengthText,
                     "İrtifa Farkı", piste.DropText,
-                    piste.AltitudeText, "Tıkla: üst ucuna tıklarsan başlangıcına ışınlan",
+                    piste.AltitudeText, "Tıkla: ışınlan (üst kısmına tıklarsanız pist başına)",
                     MapData.RunColour(piste.Grade), piste.LabelUv);
             }
 
             return default;
+        }
+
+        // The pointer on a drawn name: closer than any line can be, so a long name is picked
+        // along its whole length (not only near its middle) and a run or cable passing under
+        // it does not take the click.
+        const float LabelHit = -3f;
+
+        /// <summary>Whether a point lies on a placed (possibly tilted) name, as it is drawn.</summary>
+        static bool OnLabel(in MapLabelPlacement label, Vector2 point)
+        {
+            if (!label.Visible) return false;
+            var d = point - label.Center;
+            float rad = label.AngleDeg * Mathf.Deg2Rad;
+            float cos = Mathf.Cos(rad), sin = Mathf.Sin(rad);
+            // Same axes as MapObb and the drawing's rotation: local x along (cos, sin).
+            float along = d.x * cos + d.y * sin, across = -d.x * sin + d.y * cos;
+            return Mathf.Abs(along) <= label.Width * 0.5f + 1f && Mathf.Abs(across) <= label.Height * 0.5f + 1f;
         }
 
         public static Color LandmarkAccent(MapLandmarkKind kind) => kind switch

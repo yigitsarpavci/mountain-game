@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 
 namespace Mountain
@@ -156,8 +157,10 @@ namespace Mountain
             if (keys != null && (keys.qKey.isPressed || keys.eKey.isPressed)) turn = keys.qKey.isPressed ? 110f : -110f;
             if (pad != null && Mathf.Abs(pad.rightStick.x.ReadValue()) > 0.2f) turn = -pad.rightStick.x.ReadValue() * 130f;
             yaw += turn * dt;
-            // Dragged with the mouse on the open side of the screen.
-            if (mouse != null && mouse.leftButton.isPressed && mouse.position.ReadValue().x > Screen.width * 0.5f)
+            // Dragged with the mouse anywhere off the page: on a narrow screen the page reaches past
+            // the middle, and a click on one of its tiles must not swing the camera round.
+            bool overPage = EventSystem.current && EventSystem.current.IsPointerOverGameObject();
+            if (mouse != null && mouse.leftButton.isPressed && !overPage)
                 yaw += mouse.delta.ReadValue().x * 0.35f - turn * dt;
 
             var figure = rider.visual ? rider.visual : rider.transform;

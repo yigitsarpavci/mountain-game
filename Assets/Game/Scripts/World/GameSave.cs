@@ -129,7 +129,10 @@ namespace Mountain
                 surroundings.Set((TimeOfDay)Mathf.Clamp(spot.time, 0, 3), (Weather)Mathf.Clamp(spot.weather, 0, 4));
             }
             rider.RestoreScore(spot.score);
-            if (!spot.placed) return;
+            if (!spot.placed || float.IsNaN(spot.heading) || float.IsInfinity(spot.heading)) return;
+            // A place the map has since been shrunk away from is no place to be put back.
+            var flat = new Vector2(spot.position.x, spot.position.z);
+            if ((MountainShape.Map.Inside(flat) - flat).sqrMagnitude > 1f) return;
             var from = spot.position + Vector3.up * 1.2f;
             float ground = Physics.Raycast(from, Vector3.down, out var hit, 6f, ~0, QueryTriggerInteraction.Ignore)
                            && hit.rigidbody != rider.Body ? hit.point.y : MountainShape.Height(spot.position.x, spot.position.z);

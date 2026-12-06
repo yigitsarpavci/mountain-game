@@ -59,6 +59,16 @@ namespace Mountain.EditorTools
             return rod;
         }
 
+        /// <summary>A round tube between two points of the world.</summary>
+        static Transform Tube(Transform parent, Material material, Vector3 from, Vector3 to, float diameter)
+        {
+            var tube = Part(parent, PrimitiveType.Cylinder, material, Vector3.zero, Vector3.one);
+            tube.position = (from + to) * 0.5f;
+            tube.rotation = Quaternion.FromToRotation(Vector3.up, to - from);
+            tube.localScale = new Vector3(diameter, Vector3.Distance(from, to) * 0.5f, diameter);
+            return tube;
+        }
+
         static Vector3 OnSnow(Vector3 p) => new(p.x, MountainShape.Height(p.x, p.z), p.z);
 
         static void BuildStructure(int lift, LiftLoop loop, Transform parent, Look look)
@@ -104,12 +114,35 @@ namespace Mountain.EditorTools
                 }
                 else if (!drag)
                 {
-                    var mast = Rod(parent, look.steel, OnSnow(top) + Vector3.down * 0.35f, top + Vector3.up * 0.3f, 0.5f);
+                    // A round steel tube, as the towers of real detachable lifts are.
+                    var mast = Tube(parent, look.steel, OnSnow(top) + Vector3.down * 0.35f, top + Vector3.up * 0.3f, 0.55f);
                     mast.gameObject.AddComponent<BoxCollider>();
                     mast.gameObject.AddComponent<Obstacle>();
-                    // The thick foam pad round a tower's foot, as on every run a tower stands beside.
-                    if (look.pad) Rod(parent, look.pad, OnSnow(top) + Vector3.down * 0.1f, OnSnow(top) + Vector3.up * 2.2f, 0.95f);
+                    // The thick foam pad wrapped round a tower's foot, as on every run a tower stands beside.
+                    if (look.pad) Tube(parent, look.pad, OnSnow(top) + Vector3.down * 0.1f, OnSnow(top) + Vector3.up * 2.2f, 1.05f);
                     Rod(parent, look.steel, top - side * 3f + Vector3.up * 0.2f, top + side * 3f + Vector3.up * 0.2f, 0.26f);
+                    // Under each end of the crossarm, the sheave train the rope runs over: two side
+                    // plates hung from the arm with a row of wheels inside each. The middle stays
+                    // open, so a carrier's hanger passes between them without touching.
+                    var ropeWay = (cable[i + 1] - cable[i - 1]).normalized;
+                    var trainTurn = Quaternion.LookRotation(ropeWay);
+                    foreach (float s in new[] { -1f, 1f })
+                    {
+                        var rope = top + side * (s * LiftLoop.HalfGap);
+                        foreach (float lateral in new[] { -1f, 1f })
+                        {
+                            var plateAt = rope + side * (lateral * 0.2f);
+                            Rod(parent, look.steel, plateAt + Vector3.up * 0.08f, plateAt + Vector3.up * 0.3f, 0.07f);
+                            var plate = Part(parent, PrimitiveType.Cube, look.dark, Vector3.zero, new Vector3(0.03f, 0.22f, 2.1f));
+                            plate.SetPositionAndRotation(plateAt + Vector3.down * 0.03f, trainTurn);
+                            foreach (float along in new[] { -0.75f, -0.25f, 0.25f, 0.75f })
+                            {
+                                var sheave = Part(parent, PrimitiveType.Cylinder, look.steel, Vector3.zero, new Vector3(0.34f, 0.03f, 0.34f));
+                                sheave.SetPositionAndRotation(rope + side * (lateral * 0.12f) + ropeWay * along + Vector3.down * 0.13f,
+                                                              trainTurn * Quaternion.Euler(0f, 0f, 90f));
+                            }
+                        }
+                    }
                 }
                 else
                 {
@@ -142,9 +175,16 @@ namespace Mountain.EditorTools
                 var snow = Part(parent, PrimitiveType.Cube, look.seat, Vector3.zero, Vector3.one);
                 snow.SetPositionAndRotation(centre + Vector3.up * 0.22f, Quaternion.LookRotation(direction));
                 snow.localScale = new Vector3(11.2f, 0.16f, 8f);
-                var band = Part(parent, PrimitiveType.Cube, look.paint, Vector3.zero, Vector3.one);
-                band.SetPositionAndRotation(centre + Vector3.up * 0.2f + direction * 4.2f, Quaternion.LookRotation(direction));
-                band.localScale = new Vector3(11.8f, 0.55f, 0.3f);
+                // A painted fascia all the way round the roof's edge, as a station's canopy has.
+                foreach (float edge in new[] { -1f, 1f })
+                {
+                    var band = Part(parent, PrimitiveType.Cube, look.paint, Vector3.zero, Vector3.one);
+                    band.SetPositionAndRotation(centre + Vector3.up * 0.2f + direction * (edge * 4.2f), Quaternion.LookRotation(direction));
+                    band.localScale = new Vector3(11.8f, 0.55f, 0.3f);
+                    var flank = Part(parent, PrimitiveType.Cube, look.paint, Vector3.zero, Vector3.one);
+                    flank.SetPositionAndRotation(centre + Vector3.up * 0.2f + side * (edge * 5.8f), Quaternion.LookRotation(direction));
+                    flank.localScale = new Vector3(0.3f, 0.55f, 8.1f);
+                }
             }
         }
 
@@ -214,7 +254,11 @@ namespace Mountain.EditorTools
             if (kind == LiftKind.Gondola)
             {
                 float floor = -LiftLayout.CabinDrop;
-                Box(root, look.steel, new Vector3(0f, -0.55f, 0f), new Vector3(0.14f, 1.1f, 0.14f));
+                // The hanger runs from the grip right down into the roof (whose dome tops out at
+                // floor + 2.56): stopping short, the cabin hung in the air below it.
+                float roofTop = floor + 2.5f;
+                Box(root, look.steel, new Vector3(0f, roofTop * 0.5f, 0f), new Vector3(0.14f, -roofTop, 0.14f));
+                Box(root, look.dark, new Vector3(0f, -0.08f, 0f), new Vector3(0.2f, 0.2f, 0.5f));     // the grip
                 Box(root, look.paint, new Vector3(0f, floor + 2.3f, 0f), new Vector3(2.15f, 0.2f, 2.15f));     // roof
                 Part(root, PrimitiveType.Sphere, look.paint, new Vector3(0f, floor + 2.36f, 0f), new Vector3(2f, 0.4f, 2f));
                 Box(root, look.dark, new Vector3(0f, floor - 0.06f, 0f), new Vector3(2.05f, 0.1f, 2.05f));     // floor

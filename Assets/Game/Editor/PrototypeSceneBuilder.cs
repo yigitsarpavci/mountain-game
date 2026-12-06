@@ -163,7 +163,9 @@ namespace Mountain.EditorTools
 
             // Fuse everything that stands still, so thousands of objects draw as a few hundred.
             int meshes = 0;
-            foreach (var group in new[] { "Rocks", "Floodlights", "Signs", "Park Rails", "Boundary", "Village", "Summit", "Helipad" })
+            // The piste kit must be among them: its groomers are drawn with the summit's own
+            // meshes, which only exist in the scene once fused.
+            foreach (var group in new[] { "Rocks", "Floodlights", "Signs", "Park Rails", "Boundary", "Village", "Summit", "Helipad", "Piste Kit" })
             {
                 var root = GameObject.Find(group);
                 if (root) meshes += StaticMerger.Merge(Folder, group, root.transform, 320f);

@@ -1,19 +1,38 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Mountain
 {
     /// <summary>
-    /// Another player drawn here: a figure with every mount, glided toward where they were last
-    /// heard of (and on along their velocity), posed as they are, with their name floating above.
+    /// Another player drawn here: a figure with every mount, posed as they are, with their name
+    /// floating above. Their states arrive about twenty times a second, unevenly; they are kept
+    /// in a short buffer and drawn a moment in the past, between the two states either side of
+    /// that moment, so the motion is smooth whatever the timing of the packets.
     /// </summary>
     public class RemoteRider
     {
+        // Drawn this far behind the newest state (in the sender's own time), so that nearly
+        // always there is a state on either side of the moment drawn.
+        public const float Delay = 0.1f;
+        // When the states stop coming, carried on along their velocity this long, then held still.
+        public const float Ahead = 0.25f;
+        // After guessing ahead, the figure glides back onto the real path over about this long.
+        const float EaseBack = 0.3f;
+        // A gap bigger than this (plus half a second's travel at their speed) is a teleport, not
+        // lag: they are put there at once rather than seen sliding across the mountain.
+        const float SnapDistance = 6f;
+        const int Kept = 16;
+
         public readonly ulong Id;
         public float HeardAt { get; private set; }
 
-        RiderState last;
+        readonly List<RiderState> snapshots = new(Kept);
+        RiderState newest;              // the latest state heard
+        RiderState last;                // the state being drawn: in between two heard ones
+        readonly SnapshotClock clock = new();
+        bool extrapolating;
+        float easing;
         bool known, fallShown, worn;
-        float age;
         Puppet puppet;
         NameTag tag;
         Transform holder, craft, mainRotor, tailRotor;
@@ -33,25 +52,84 @@ namespace Mountain
         /// <summary>Their figure here, if drawn (for tests).</summary>
         public Puppet Figure => holder && holder.gameObject.activeSelf ? puppet : null;
         public Transform Craft => craft && craft.gameObject.activeInHierarchy ? craft : null;
+        /// <summary>The state being drawn now.</summary>
         public RiderState Last => last;
+        /// <summary>How many states are waiting in the buffer (for tests).</summary>
+        public int Buffered => snapshots.Count;
 
         string lastMap;
 
-        public void Take(in RiderState state)
+        public void Take(in RiderState state) => Take(state, Time.unscaledTime);
+
+        /// <param name="now">Our own clock when it arrived (tests pass their own).</param>
+        public void Take(in RiderState state, float now)
         {
-            if (lastMap == null || last.Map != state.Map) lastMap = state.Map.ToString();
-            last = state;
-            age = 0f;
-            HeardAt = Time.unscaledTime;
+            bool newMap = lastMap == null || newest.Map != state.Map;
+            // Their game started again: its clock went back to zero.
+            bool restarted = known && state.SentAt < newest.SentAt - 5f;
+            if (newMap || restarted)
+            {
+                if (newMap) lastMap = state.Map.ToString();
+                snapshots.Clear();
+                clock.Reset();
+            }
+            // A repeated or overtaken packet adds nothing.
+            else if (snapshots.Count > 0 && state.SentAt <= snapshots[snapshots.Count - 1].SentAt) return;
+
+            clock.Hear(state.SentAt, now);
+            snapshots.Add(state);
+            if (snapshots.Count > Kept) snapshots.RemoveAt(0);
+            newest = state;
+            if (!known) last = state;
+            HeardAt = now;
             known = true;
+        }
+
+        static float SnapOf(in RiderState state) => SnapDistance + state.Velocity.magnitude * 0.5f;
+
+        /// <summary>
+        /// What to draw at a moment of our clock: between the two states either side of it,
+        /// or, past the newest, carried on along its velocity for a moment and then held.
+        /// </summary>
+        public RiderState Sample(float now, out bool guessed)
+        {
+            guessed = false;
+            if (snapshots.Count == 0) return newest;
+            float at = clock.DrawAt(now, Delay);
+            // Only one state at or before the moment drawn is needed.
+            while (snapshots.Count > 2 && snapshots[1].SentAt <= at) snapshots.RemoveAt(0);
+            int n = snapshots.Count;
+            if (at <= snapshots[0].SentAt) return snapshots[0];
+            for (int i = 0; i + 1 < n; i++)
+            {
+                var a = snapshots[i];
+                var b = snapshots[i + 1];
+                if (at > b.SentAt) continue;
+                float span = b.SentAt - a.SentAt;
+                float f = span > 1e-4f ? (at - a.SentAt) / span : 1f;
+                // Too far apart to have travelled between: a teleport, not to be slid across.
+                float snap = SnapOf(b);
+                if ((b.Position - a.Position).sqrMagnitude > snap * snap) return f < 1f ? a : b;
+                return RiderState.Blend(a, b, f);
+            }
+            var end = snapshots[n - 1];
+            guessed = true;
+            float over = Mathf.Min(at - end.SentAt, Ahead);
+            end.Position += end.Velocity * over;
+            if (end.Heli) end.HeliAt += end.Velocity * over;
+            return end;
         }
 
         public void Tick(float dt, string map)
         {
             if (!known) return;
-            age += dt;
             bool here = lastMap == map;
             if (!here) { if (holder) holder.gameObject.SetActive(false); return; }
+            var shown = Sample(Time.unscaledTime, out bool guessed);
+            // New states after a guess: glide back onto the real path rather than jump to it.
+            if (extrapolating && !guessed) easing = EaseBack;
+            extrapolating = guessed;
+            last = shown;
             if (!holder && !Build()) return;
             if (!holder.gameObject.activeSelf) { holder.gameObject.SetActive(true); puppet.Snap(); worn = false; }
 
@@ -65,15 +143,23 @@ namespace Mountain
                 puppet.look.Mirror(outfit, palette, skis, board);
             }
 
-            // Glide on at their velocity and ease out what is left of the error, so a fast skier
-            // is not drawn trailing behind where they are.
-            var target = last.Position + last.Velocity * Mathf.Min(age, 0.25f);
+            // Drawn exactly where the buffer says, except just after a guess ahead, when the
+            // figure eases back onto the path (moving on with the rider as it does).
             var t = puppet.transform;
-            bool jumped = (t.position - target).sqrMagnitude > 36f;
-            float k = jumped ? 1f : 1f - Mathf.Exp(-12f * dt);
-            var guess = jumped || age > 0.25f ? t.position : t.position + last.Velocity * dt;
-            t.SetPositionAndRotation(Vector3.Lerp(guess, target, k), Quaternion.Slerp(t.rotation, last.Rotation, jumped ? 1f : 1f - Mathf.Exp(-14f * dt)));
+            float snap = SnapOf(last);
+            bool jumped = (t.position - last.Position).sqrMagnitude > snap * snap;
+            if (jumped) easing = 0f;
+            if (easing > 0f)
+            {
+                easing -= dt;
+                float ease = 1f - Mathf.Exp(-14f * dt);
+                t.SetPositionAndRotation(Vector3.Lerp(t.position + last.Velocity * dt, last.Position, ease),
+                                         Quaternion.Slerp(t.rotation, last.Rotation, ease));
+            }
+            else t.SetPositionAndRotation(last.Position, last.Rotation);
             if (jumped) puppet.Snap();
+            // The body inside the figure follows quickly; it only needs smoothing where the mount changes.
+            float k = jumped ? 1f : 1f - Mathf.Exp(-30f * dt);
 
             var animator = puppet.animator;
             animator.ShowMount(last.Kind);
@@ -93,7 +179,7 @@ namespace Mountain
                 if (fallShown) { fallShown = false; animator.StandUp(); puppet.Snap(); }
                 var body = animator.body;
                 body.localPosition = Vector3.Lerp(body.localPosition, last.BodyAt, k);
-                body.localRotation = Quaternion.Slerp(body.localRotation, last.BodyTurn, jumped ? 1f : 1f - Mathf.Exp(-18f * dt));
+                body.localRotation = Quaternion.Slerp(body.localRotation, last.BodyTurn, k);
                 puppet.Pose(last.Pose, last.Kind, dt, 14f, Snow(t.position));
             }
 
@@ -176,10 +262,8 @@ namespace Mountain
             var mine = HeliSki.Current;
             bool shared = mine && mine.craft && (mine.craft.position - last.HeliAt).sqrMagnitude < 36f;
             craft.gameObject.SetActive(!shared);
-            float k = (craft.position - last.HeliAt).sqrMagnitude > 100f ? 1f : 1f - Mathf.Exp(-12f * dt);
-            var guess = craft.position + last.Velocity * (k < 1f ? dt : 0f);
-            craft.SetPositionAndRotation(Vector3.Lerp(guess, last.HeliAt + last.Velocity * Mathf.Min(age, 0.25f), k),
-                                         Quaternion.Slerp(craft.rotation, last.HeliTurn, k));
+            // Already smooth: it comes from the same buffer as the rider.
+            craft.SetPositionAndRotation(last.HeliAt, last.HeliTurn);
             rotor = Mathf.Repeat(rotor + dt * 2100f * last.HeliPower * last.HeliPower, 360f);
             rotorNoise.level = 0.3f + 0.6f * last.HeliPower;
             rotorNoise.Pitch = 0.5f + 0.5f * last.HeliPower;
@@ -236,5 +320,31 @@ namespace Mountain
         {
             if (holder) Object.Destroy(holder.gameObject);
         }
+    }
+
+    /// <summary>
+    /// How another player's clock lies against ours. The quickest any packet has come sets it;
+    /// a slow drift up follows a connection that has become slower for good. Pure, for tests.
+    /// </summary>
+    public sealed class SnapshotClock
+    {
+        float offset;                   // our clock minus theirs
+        bool known;
+
+        public bool Known => known;
+        public float Offset => offset;
+
+        public void Reset() => known = false;
+
+        public void Hear(float sentAt, float now)
+        {
+            float sample = now - sentAt;
+            if (!known || sample < offset) offset = sample;
+            else offset += (sample - offset) * 0.01f;
+            known = true;
+        }
+
+        /// <summary>The moment of their clock to draw at, that long behind the quickest arrival.</summary>
+        public float DrawAt(float now, float delay) => now - offset - delay;
     }
 }

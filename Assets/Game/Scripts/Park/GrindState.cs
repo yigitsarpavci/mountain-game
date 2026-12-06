@@ -6,7 +6,7 @@ namespace Mountain
     public class GrindState
     {
         const float CatchSideways = 0.50f, CatchBelow = 0.34f, CatchAbove = 0.55f, MinimumSpeed = 2f;
-        const float Friction = 0.7f;
+        const float Friction = 0.08f;       // ski or board base on steel: sliding friction coefficient
 
         public readonly LiftPath Path;
         public readonly RailKind Kind;
@@ -66,7 +66,9 @@ namespace Mountain
         {
             var direction = Path.DirectionAt(Along);
             Speed += Vector3.Dot(Physics.gravity, direction) * dt;
-            Speed = Mathf.MoveTowards(Speed, 0f, Friction * dt);
+            // Friction grows with how hard the rider presses on the rail: less on a steep one.
+            float pressing = Physics.gravity.magnitude * Mathf.Sqrt(Mathf.Max(0f, 1f - direction.y * direction.y));
+            Speed = Mathf.MoveTowards(Speed, 0f, Friction * pressing * dt);
             Along = Mathf.Clamp(Along + Speed * dt, 0f, Path.Length);
             Distance += Mathf.Abs(Speed) * dt;
             MostSideways = Mathf.Max(MostSideways, SkiPhysics.Misalignment(skiForward, direction));

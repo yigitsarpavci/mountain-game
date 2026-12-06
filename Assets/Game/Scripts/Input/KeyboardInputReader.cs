@@ -121,12 +121,18 @@ namespace Mountain
             float pedals = pad.rightTrigger.ReadValue() - pad.leftTrigger.ReadValue();
             float forward = Mathf.Abs(pedals) > 0.25f ? pedals : stick.y;
             // Whichever is pushed further wins, so a drifting stick can't overrule the keys.
-            if (Mathf.Abs(stick.x) > 0.18f && Mathf.Abs(stick.x) > Mathf.Abs(input.Steer)) input.Steer = stick.x;
-            if (Mathf.Abs(forward) > 0.25f && Mathf.Abs(forward) > Mathf.Abs(input.Throttle)) input.Throttle = forward;
+            // Past the dead zone the stick starts again from zero, so a turn or a push can be
+            // gentle instead of jumping straight to a fifth of full.
+            float steer = OutOfDeadZone(stick.x, 0.18f), drive = OutOfDeadZone(forward, 0.25f);
+            if (steer != 0f && Mathf.Abs(steer) > Mathf.Abs(input.Steer)) input.Steer = steer;
+            if (drive != 0f && Mathf.Abs(drive) > Mathf.Abs(input.Throttle)) input.Throttle = drive;
             input.Sprint |= pad.leftShoulder.isPressed;
             input.Grab |= pad.rightShoulder.isPressed;
             return input;
         }
+
+        static float OutOfDeadZone(float value, float dead) =>
+            Mathf.Abs(value) <= dead ? 0f : Mathf.Sign(value) * Mathf.Clamp01((Mathf.Abs(value) - dead) / (1f - dead));
 
         static float Axis(bool negative, bool positive) => (positive ? 1f : 0f) - (negative ? 1f : 0f);
     }

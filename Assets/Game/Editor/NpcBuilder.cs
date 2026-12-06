@@ -84,14 +84,14 @@ namespace Mountain.EditorTools
                 (new Color(0.12f, 0.32f, 0.75f), new Color(0.08f, 0.09f, 0.12f), new Color(0.9f, 0.9f, 0.92f)),
                 (new Color(0.7f, 0.08f, 0.12f), new Color(0.1f, 0.1f, 0.11f), new Color(0.12f, 0.12f, 0.14f)),
                 (new Color(0.1f, 0.45f, 0.22f), new Color(0.22f, 0.18f, 0.12f), new Color(0.95f, 0.75f, 0.1f)),
-                (new Color(0.95f, 0.78f, 0.12f), new Color(0.09f, 0.12f, 0.24f), new Color(0.1f, 0.1f, 0.1f)),
-                (new Color(0.46f, 0.18f, 0.6f), new Color(0.12f, 0.12f, 0.14f), new Color(0.1f, 0.75f, 0.7f)),
+                (new Color(0.86f, 0.66f, 0.12f), new Color(0.09f, 0.12f, 0.24f), new Color(0.1f, 0.1f, 0.1f)),
+                (new Color(0.46f, 0.18f, 0.6f), new Color(0.12f, 0.12f, 0.14f), new Color(0.12f, 0.6f, 0.57f)),
                 // Real slopes: white, grey and earth tones as much as bright colours, and light trousers too.
                 (new Color(0.9f, 0.9f, 0.88f), new Color(0.16f, 0.17f, 0.2f), new Color(0.75f, 0.12f, 0.1f)),
                 (new Color(0.34f, 0.37f, 0.4f), new Color(0.78f, 0.78f, 0.76f), new Color(0.95f, 0.45f, 0.1f)),
                 (new Color(0.55f, 0.42f, 0.28f), new Color(0.2f, 0.22f, 0.18f), new Color(0.92f, 0.88f, 0.8f)),
                 (new Color(0.08f, 0.2f, 0.32f), new Color(0.62f, 0.12f, 0.14f), new Color(0.95f, 0.95f, 0.95f)),
-                (new Color(0.95f, 0.45f, 0.55f), new Color(0.9f, 0.9f, 0.92f), new Color(0.15f, 0.15f, 0.2f))
+                (new Color(0.84f, 0.4f, 0.5f), new Color(0.9f, 0.9f, 0.92f), new Color(0.15f, 0.15f, 0.2f))
             };
             var jackets = new Material[colours.Length];
             var trousers = new Material[colours.Length];

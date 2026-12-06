@@ -22,6 +22,19 @@ namespace Mountain.EditorTools
         };
         const int Around = 28;
 
+        // The boom behind the cabin is drawn this much longer than its sections say: as first
+        // laid out the whole craft was under 8 m, where a light helicopter of this kind (an
+        // AS350) is near 11 m from nose to tail rotor. The cabin, where people sit, is unchanged.
+        const float TailStart = -2.05f, TailStretch = 1.73f;
+        static float Aft(float z) => z < TailStart ? TailStart + (z - TailStart) * TailStretch : z;
+        /// <summary>How far the parts at the end of the boom (fin, tail rotor) move back.</summary>
+        static readonly float TailShift = Aft(-5.15f) + 5.15f, PlaneShift = Aft(-3.95f) + 3.95f;
+        static Vector3[] Back(float shift, params Vector3[] points)
+        {
+            for (int i = 0; i < points.Length; i++) points[i].z += shift;
+            return points;
+        }
+
         static Mesh Save(string folder, string name, Mesh mesh)
         {
             mesh.name = name;
@@ -40,7 +53,7 @@ namespace Mountain.EditorTools
             float x = Mathf.Sign(c) * Mathf.Pow(Mathf.Abs(c), 0.72f) * s.y * shrink;
             float middle = (s.z + s.w) * 0.5f, half = (s.w - s.z) * 0.5f * shrink;
             float y = middle + Mathf.Sign(si) * Mathf.Pow(Mathf.Abs(si), 0.72f) * half;
-            return new Vector3(x, y, s.x);
+            return new Vector3(x, y, Aft(s.x));
         }
 
         /// <summary>The outer skin (and a lining inside it), split into paint, glass and stripe.</summary>
@@ -208,21 +221,18 @@ namespace Mountain.EditorTools
                      new Vector3(0.5f, 0.06f, z), new Vector3(0.82f, -0.05f, z), new Vector3(1.08f, -0.36f, z));
 
             // Fin, tailplane and the tail rotor's guard.
-            Shaped(hull, "Fin", Save(folder, "HeliFin", Surface(new[]
-            {
+            Shaped(hull, "Fin", Save(folder, "HeliFin", Surface(Back(TailShift,
                 new Vector3(0f, 1.62f, -4.35f), new Vector3(0f, 2.72f, -5.15f), new Vector3(0f, 2.72f, -5.5f), new Vector3(0f, 1.58f, -5.1f)
-            }, new Vector3(0.08f, 0f, 0f))), paint);
-            Shaped(hull, "Lower Fin", Save(folder, "HeliKeel", Surface(new[]
-            {
+            ), new Vector3(0.08f, 0f, 0f))), paint);
+            Shaped(hull, "Lower Fin", Save(folder, "HeliKeel", Surface(Back(TailShift,
                 new Vector3(0f, 1.52f, -4.55f), new Vector3(0f, 1.52f, -5.05f), new Vector3(0f, 0.98f, -5.3f), new Vector3(0f, 0.98f, -5.02f)
-            }, new Vector3(0.07f, 0f, 0f))), stripe);
-            Shaped(hull, "Tailplane", Save(folder, "HeliTailplane", Surface(new[]
-            {
+            ), new Vector3(0.07f, 0f, 0f))), stripe);
+            Shaped(hull, "Tailplane", Save(folder, "HeliTailplane", Surface(Back(PlaneShift,
                 new Vector3(-1.15f, 1.52f, -3.82f), new Vector3(-0.1f, 1.52f, -3.55f), new Vector3(0.1f, 1.52f, -3.55f), new Vector3(1.15f, 1.52f, -3.82f),
                 new Vector3(1.15f, 1.52f, -4.08f), new Vector3(-1.15f, 1.52f, -4.08f)
-            }, new Vector3(0f, 0.055f, 0f))), paint);
+            ), new Vector3(0f, 0.055f, 0f))), paint);
             foreach (float x in new[] { -1.15f, 1.15f })
-                Add(hull, PrimitiveType.Cube, stripe, new Vector3(x, 1.62f, -3.96f), new Vector3(0.045f, 0.42f, 0.3f), new Vector3(-12f, 0f, 0f));
+                Add(hull, PrimitiveType.Cube, stripe, new Vector3(x, 1.62f, -3.96f + PlaneShift), new Vector3(0.045f, 0.42f, 0.3f), new Vector3(-12f, 0f, 0f));
 
             // Navigation lights.
             foreach (var (x, colour) in new[] { (-1.04f, new Color(1f, 0.05f, 0.05f)), (1.04f, new Color(0.05f, 1f, 0.2f)) })
@@ -234,7 +244,7 @@ namespace Mountain.EditorTools
             }
             var beacon = new GameObject("Beacon").AddComponent<Light>();
             beacon.transform.SetParent(hull, false);
-            beacon.transform.localPosition = new Vector3(0f, 2.9f, -5.35f);
+            beacon.transform.localPosition = new Vector3(0f, 2.9f, -5.35f + TailShift);
             beacon.type = LightType.Point;
             beacon.color = new Color(1f, 0.12f, 0.08f);
             beacon.range = 9f;
@@ -244,12 +254,12 @@ namespace Mountain.EditorTools
             // Rotors: tapered blades with pale tips on a hub, drooping a little.
             var blade = Save(folder, "HeliBlade", Surface(new[]
             {
-                new Vector3(0.25f, 0f, 0.1f), new Vector3(4.35f, -0.1f, 0.07f), new Vector3(4.35f, -0.1f, -0.09f), new Vector3(0.25f, 0f, -0.16f)
-            }, new Vector3(0f, 0.032f, 0f)));
+                new Vector3(0.25f, 0f, 0.13f), new Vector3(4.95f, -0.12f, 0.1f), new Vector3(4.95f, -0.12f, -0.12f), new Vector3(0.25f, 0f, -0.2f)
+            }, new Vector3(0f, 0.035f, 0f)));
             var tip = Save(folder, "HeliBladeTip", Surface(new[]
             {
-                new Vector3(4.35f, -0.1f, 0.07f), new Vector3(4.72f, -0.11f, 0.055f), new Vector3(4.72f, -0.11f, -0.09f), new Vector3(4.35f, -0.1f, -0.09f)
-            }, new Vector3(0f, 0.033f, 0f)));
+                new Vector3(4.95f, -0.12f, 0.1f), new Vector3(5.35f, -0.13f, 0.08f), new Vector3(5.35f, -0.13f, -0.12f), new Vector3(4.95f, -0.12f, -0.12f)
+            }, new Vector3(0f, 0.036f, 0f)));
             var main = new GameObject("Main Rotor").transform;
             main.SetParent(root, false);
             main.localPosition = new Vector3(0f, 2.78f, -0.08f);
@@ -268,19 +278,19 @@ namespace Mountain.EditorTools
             blur.localPosition = new Vector3(0f, 2.7f, -0.08f);
             var ring = new Vector3[40];
             for (int i = 0; i < ring.Length; i++)
-                ring[i] = new Vector3(Mathf.Cos(i * Mathf.PI * 2f / ring.Length), 0f, Mathf.Sin(i * Mathf.PI * 2f / ring.Length)) * 4.7f;
+                ring[i] = new Vector3(Mathf.Cos(i * Mathf.PI * 2f / ring.Length), 0f, Mathf.Sin(i * Mathf.PI * 2f / ring.Length)) * 5.35f;
             var blurRenderer = Shaped(blur, "Disc", Save(folder, "HeliDisc", Sheet(ring)), disc).GetComponent<MeshRenderer>();
             blurRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             blurRenderer.enabled = false;
 
             var tail = new GameObject("Tail Rotor").transform;
             tail.SetParent(root, false);
-            tail.localPosition = new Vector3(0.17f, 1.82f, -5.12f);
+            tail.localPosition = new Vector3(0.17f, 1.82f, -5.12f + TailShift);
             Add(tail, PrimitiveType.Cylinder, metal, Vector3.zero, new Vector3(0.18f, 0.06f, 0.18f), new Vector3(0f, 0f, 90f));
             foreach (float turn in new[] { 0f, 90f })
             {
-                Add(tail, PrimitiveType.Cube, black, Vector3.zero, new Vector3(0.025f, 1.26f, 0.1f), new Vector3(turn, 0f, 0f));
-                foreach (float end in new[] { -0.66f, 0.66f })
+                Add(tail, PrimitiveType.Cube, black, Vector3.zero, new Vector3(0.025f, 1.66f, 0.11f), new Vector3(turn, 0f, 0f));
+                foreach (float end in new[] { -0.86f, 0.86f })
                     Add(tail, PrimitiveType.Cube, stripe, Quaternion.Euler(turn, 0f, 0f) * new Vector3(0f, end, 0f), new Vector3(0.027f, 0.13f, 0.1f), new Vector3(turn, 0f, 0f));
             }
 

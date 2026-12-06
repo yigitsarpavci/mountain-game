@@ -282,7 +282,7 @@ namespace Mountain
         {
             if (!Waiting || ToCall > 0) return;
             acted[0] = true;
-            Said[0] = "Bekledin";
+            Said[0] = "Beklediniz";
             turn = 1;
             Advance();
         }

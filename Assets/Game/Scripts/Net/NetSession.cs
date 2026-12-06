@@ -128,12 +128,15 @@ namespace Mountain
             }
         }
 
-        public async void Leave()
+        public void Leave() => LeaveSaying(GameSettings.T("Çevrimdışı", "Offline"));
+
+        /// <summary>Leaves, and only once it has left says why: a reason set earlier would be overwritten.</summary>
+        async void LeaveSaying(string status)
         {
             await StopSession();
             phase = Phase.Offline;
             Code = "";
-            Status = GameSettings.T("Çevrimdışı", "Offline");
+            Status = status;
         }
 
         async Task StopSession()
@@ -220,8 +223,7 @@ namespace Mountain
             else if (client == manager.LocalClientId || client == NetworkManager.ServerClientId)
             {
                 // Lost the host.
-                Leave();
-                Status = GameSettings.T("Oyun kapandı ya da bağlantı koptu", "The game closed or the connection dropped");
+                LeaveSaying(GameSettings.T("Oyun kapandı ya da bağlantı koptu", "The game closed or the connection dropped"));
             }
         }
 
@@ -248,7 +250,7 @@ namespace Mountain
 
             float now = Time.unscaledTime;
             List<ulong> stale = null;
-            string map = remotes.Count > 0 ? SceneManager.GetActiveScene().name : null;
+            string map = remotes.Count > 0 ? ActiveMap() : null;
             foreach (var pair in remotes)
             {
                 pair.Value.Tick(Mathf.Min(Time.unscaledDeltaTime, 0.1f), map);     // others move on behind our menus
@@ -278,7 +280,7 @@ namespace Mountain
         {
             var rider = FindRider();
             if (!rider) return;
-            var state = RiderState.From(rider, SceneManager.GetActiveScene().name);
+            var state = RiderState.From(rider, ActiveMap());
             using var writer = new FastBufferWriter(RiderState.MaxBytes, Allocator.Temp);
             writer.WriteValueSafe(manager.LocalClientId);
             state.Write(writer);
@@ -286,6 +288,23 @@ namespace Mountain
                 manager.CustomMessagingManager.SendNamedMessageToAll(StateMessage, writer, NetworkDelivery.UnreliableSequenced);
             else
                 manager.CustomMessagingManager.SendNamedMessage(StateMessage, NetworkManager.ServerClientId, writer, NetworkDelivery.UnreliableSequenced);
+        }
+
+        Scene mapScene;
+        bool hasMap;
+        string mapName;
+
+        /// <summary>The map being played here. A scene's name is a new string each time it is asked for: kept until the map changes.</summary>
+        string ActiveMap()
+        {
+            var scene = SceneManager.GetActiveScene();
+            if (!hasMap || scene != mapScene)
+            {
+                mapScene = scene;
+                hasMap = true;
+                mapName = scene.name;
+            }
+            return mapName;
         }
 
         RiderMotor rider;
@@ -303,9 +322,10 @@ namespace Mountain
                 // "Send to all" from the host comes back to the host too: never draw yourself.
                 if (sender == manager.LocalClientId) return;
                 who = sender;      // the host trusts the connection, not what the packet says
+                // A player on another build of the game: their packets cannot be read.
+                if (!RiderState.TryRead(reader, out var state)) return;
                 // Pass it on to everyone else, with who it is from.
                 using var writer = new FastBufferWriter(RiderState.MaxBytes, Allocator.Temp);
-                var state = RiderState.Read(reader);
                 writer.WriteValueSafe(who);
                 state.Write(writer);
                 foreach (var client in manager.ConnectedClientsIds)
@@ -315,7 +335,7 @@ namespace Mountain
                 return;
             }
             if (who == manager.LocalClientId) return;
-            Heard(who, RiderState.Read(reader));
+            if (RiderState.TryRead(reader, out var heard)) Heard(who, heard);
         }
 
         void OnLeft(ulong sender, FastBufferReader reader)

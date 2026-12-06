@@ -28,6 +28,9 @@ namespace Mountain
 
         readonly List<Cable> cables = new();
         readonly List<NpcCrowd.Heard> heard = new();
+        readonly List<Transform> wantedScratch = new();
+        Vector3 sortFrom;
+        System.Comparison<NpcCrowd.Heard> byDistance;
         readonly Voice3D[] skiers = new Voice3D[Skiers], boots = new Voice3D[Walkers], talk = new Voice3D[Talkers], flags = new Voice3D[Flags];
         readonly Transform[] skiing = new Transform[Skiers], walking = new Transform[Walkers];
         readonly float[] skiSpeed = new float[Skiers];
@@ -184,7 +187,9 @@ namespace Mountain
         {
             heard.Clear();
             if (crowd) crowd.Listen(at, 70f, heard);
-            heard.Sort((a, b) => (a.body.position - at).sqrMagnitude.CompareTo((b.body.position - at).sqrMagnitude));
+            sortFrom = at;
+            byDistance ??= (a, b) => (a.body.position - sortFrom).sqrMagnitude.CompareTo((b.body.position - sortFrom).sqrMagnitude);
+            heard.Sort(byDistance);
 
             Hand(skiing, NpcCrowd.Doing.Skiing);
             Hand(walking, NpcCrowd.Doing.Walking);
@@ -249,7 +254,8 @@ namespace Mountain
         /// <summary>Those who have a voice keep it while they are among the nearest; the rest are shared out.</summary>
         void Hand(Transform[] slots, NpcCrowd.Doing doing)
         {
-            var wanted = new List<Transform>();
+            var wanted = wantedScratch;      // reused: this runs four times a second
+            wanted.Clear();
             foreach (var person in heard)
                 if (person.doing == doing && wanted.Count < slots.Length) wanted.Add(person.body);
             for (int i = 0; i < slots.Length; i++)

@@ -54,10 +54,13 @@ namespace Mountain
         public const float ChairDrop = 4f;          // a chair passenger's feet below the cable: the seat meets the knees
         public const float StationCableHeight = 4.15f, GondolaTower = 12f, ChairTower = 10f, TBarCableHeight = 5f;
 
-        /// <summary>Speed out on the line, m/s.</summary>
+        /// <summary>
+        /// Speed out on the line, m/s, as real lifts run: a detachable gondola 6, a detachable
+        /// chair at most 5, drags about 3, and a beginners' rope slow enough to hold on to.
+        /// </summary>
         public static float Speed(LiftKind kind) => kind switch
         {
-            LiftKind.Gondola => 6.0f, LiftKind.Chair => 5.2f, LiftKind.TBar => 3.4f, LiftKind.Platter => 3.2f, _ => 2.2f
+            LiftKind.Gondola => 6.0f, LiftKind.Chair => 5.0f, LiftKind.TBar => 3.2f, LiftKind.Platter => 3.0f, _ => 1.8f
         };
 
         /// <summary>Speed through a station: cabins and chairs slow right down; drags only ease off.</summary>

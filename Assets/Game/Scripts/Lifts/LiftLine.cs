@@ -156,6 +156,38 @@ namespace Mountain
         /// <summary>Whether someone else already sits on a carrier.</summary>
         public bool Taken(int carrier) => people != null && people[carrier];
 
+        bool[] reserved;
+
+        /// <summary>Whether someone of the crowd is stepping out to take a carrier as it comes.</summary>
+        public bool Reserved(int carrier) => reserved != null && reserved[carrier];
+
+        /// <summary>Keeps a carrier for someone walking out to it (or gives it back), so nobody else takes it.</summary>
+        public void Reserve(int carrier, bool on)
+        {
+            reserved ??= new bool[carriers.Length];
+            reserved[carrier] = on;
+        }
+
+        bool Free(int carrier) => !Taken(carrier) && !Reserved(carrier);
+
+        /// <summary>The player is on their way onto a carrier, and which one is not yet settled.</summary>
+        public bool PlayerStepping => Held && ridden < 0;
+
+        /// <summary>The next carrier nobody has, nor the player rides, to reach a point; -1 if none.</summary>
+        public int NextFree(float distance, out float seconds)
+        {
+            float due = Loop.TimeAtDistance(distance);
+            int best = -1;
+            seconds = float.MaxValue;
+            for (int i = 0; i < carriers.Length; i++)
+            {
+                if (!Free(i) || i == ridden) continue;
+                float s = Mathf.Repeat(due - clock - i * Loop.Period / carriers.Length, Loop.Period) / Rate;
+                if (s < seconds) { seconds = s; best = i; }
+            }
+            return best;
+        }
+
         /// <summary>Puts other people on a carrier. They are scenery on it, nothing more.</summary>
         public void Occupy(int carrier, GameObject passengers)
         {
@@ -183,9 +215,11 @@ namespace Mountain
 
         void FixedUpdate()
         {
-            clock += Time.fixedDeltaTime * Rate;
-            if (SharedTime < 0d || !Mathf.Approximately(Rate, 1f)) return;
+            // Kept within one round of the loop: a clock left to grow for hours would lose so
+            // much precision that every step, and so every carrier, would judder.
             float period = Loop.Period;
+            clock = Mathf.Repeat(clock + Time.fixedDeltaTime * Rate, period);
+            if (SharedTime < 0d || !Mathf.Approximately(Rate, 1f)) return;
             float error = Mathf.Repeat((float)(SharedTime % period) - clock + period * 0.5f, period) - period * 0.5f;
             // Far out (just joined, or after hurrying a ride): jump, but never under the player.
             if (Mathf.Abs(error) > 2f) { if (ridden < 0 && !Held) clock += error; }
@@ -198,7 +232,7 @@ namespace Mountain
             float due = Loop.TimeAtDistance(distance);
             for (int i = 0; i < carriers.Length; i++)
             {
-                if (Taken(i)) continue;
+                if (!Free(i)) continue;
                 float offset = i * Loop.Period / carriers.Length;
                 // LiftLine.FixedUpdate advances clock before LiftSystem checks Arriving, so measure how far past due it is.
                 float past = Mathf.Repeat(clock + offset - due, Loop.Period);
@@ -215,7 +249,7 @@ namespace Mountain
         {
             float due = Loop.TimeAtDistance(distance), best = float.MaxValue;
             for (int i = 0; i < carriers.Length; i++)
-                if (!Taken(i)) best = Mathf.Min(best, Mathf.Repeat(due - clock - i * Loop.Period / carriers.Length, Loop.Period));
+                if (Free(i)) best = Mathf.Min(best, Mathf.Repeat(due - clock - i * Loop.Period / carriers.Length, Loop.Period));
             return best / Rate;
         }
 

@@ -15,7 +15,12 @@ namespace Mountain
         [Range(0f, 1f)] public float windVolume = 0.55f, snowVolume = 0.4f;
         [Range(0f, 1f)] public float knockVolume = 0.6f;
 
-        AudioSource air, wind, howl, carve, skid, powder, engine, thumps, steps;
+        AudioSource air, wind, howl, carve, skid, powder, engine;
+        // Single sounds each get a source of their own, so a new one's pitch never bends
+        // the tail of one still ringing.
+        const int ShotVoices = 6;
+        AudioSource[] shots;
+        int shotNext;
         AudioClip[] landings, tumbles;
         RiderAnimator animator;
         HorseVisual horse;
@@ -33,8 +38,8 @@ namespace Mountain
             skid = Loop(SoundBank.Get("ski-skid"));
             powder = Loop(SoundBank.Get("powder"));
             engine = Loop(SoundBank.Get("engine-quad"));
-            thumps = Voice();
-            steps = Voice();
+            shots = new AudioSource[ShotVoices];
+            for (int i = 0; i < ShotVoices; i++) shots[i] = Voice();
 
             landings = new[]
             {
@@ -86,24 +91,65 @@ namespace Mountain
             source.clip = clip;
             source.loop = true;
             source.volume = 0f;
-            if (clip) source.Play();
+            StartLoop(source);
             return source;
         }
 
-        static void Swap(AudioSource source, string name)
+        /// <summary>Starts a loop somewhere inside it, so the loops never run in step or start the same.</summary>
+        static void StartLoop(AudioSource source)
+        {
+            if (!source.clip) return;
+            source.Play();
+            if (source.clip.samples > 1) source.timeSamples = Random.Range(0, source.clip.samples - 1);
+        }
+
+        /// <summary>
+        /// Puts another recording on a loop. One still sounding is first taken down over a few
+        /// hundredths of a second (cutting it off loud clicks); until then this says false and
+        /// the caller holds the loop silent.
+        /// </summary>
+        static bool Swap(AudioSource source, string name)
         {
             var clip = SoundBank.Get(name);
-            if (source.clip == clip) return;
+            if (source.clip == clip) return true;
+            if (source.isPlaying && source.volume > 0.004f)
+            {
+                source.volume = Mathf.MoveTowards(source.volume, 0f, Time.deltaTime * 10f);
+                return false;
+            }
+            source.Stop();
             source.clip = clip;
-            if (clip) source.Play();
+            StartLoop(source);
+            return true;
         }
 
         /// <summary>One of several recordings, never at quite the same pitch or loudness.</summary>
-        static void Play(AudioSource source, AudioClip[] clips, float volume, float pitch)
+        void Play(AudioClip[] clips, float volume, float pitch)
         {
-            source.pitch = pitch * Random.Range(0.93f, 1.07f);
-            if (clips.Length == 0) return;
-            source.PlayOneShot(clips[Random.Range(0, clips.Length)], Mathf.Clamp01(volume * Random.Range(0.85f, 1.1f)) * GameSettings.Effects);
+            if (clips == null || clips.Length == 0) return;
+            Shot(clips[Random.Range(0, clips.Length)], Mathf.Clamp01(volume * Random.Range(0.85f, 1.1f)),
+                 pitch * Random.Range(0.93f, 1.07f));
+        }
+
+        /// <summary>
+        /// Plays one sound on a free source of the pool; with all busy, the one started longest
+        /// ago gives way (by then it is nearly over).
+        /// </summary>
+        void Shot(AudioClip clip, float volume, float pitch)
+        {
+            if (!clip || shots == null) return;
+            AudioSource source = null;
+            for (int i = 0; i < shots.Length; i++)
+                if (!shots[i].isPlaying) { source = shots[i]; break; }
+            if (!source)
+            {
+                source = shots[shotNext];
+                shotNext = (shotNext + 1) % shots.Length;
+            }
+            source.clip = clip;
+            source.volume = Mathf.Clamp01(volume) * GameSettings.Effects;
+            source.pitch = pitch;
+            source.Play();
         }
 
         /// <summary>How loud a landing is, 0..1, from the speed into the snow.</summary>
@@ -114,7 +160,7 @@ namespace Mountain
             float loud = LandingLoudness(impact);
             if (loud <= 0f) return;
             // The harder it is, the deeper it sounds.
-            Play(thumps, landings, loud * knockVolume, Mathf.Lerp(1.25f, 0.8f, loud));
+            Play(landings, loud * knockVolume, Mathf.Lerp(1.25f, 0.8f, loud));
             knockedAt = Time.time;
         }
 
@@ -122,7 +168,7 @@ namespace Mountain
         {
             float speed = motor.Body.linearVelocity.magnitude;
             bool inside = IndoorArea.At(motor.Body.position, 0.2f);
-            Play(steps, SoundBank.Set(inside ? "step-wood" : "step-snow"), (0.16f + 0.05f * speed) * knockVolume,
+            Play(SoundBank.Set(inside ? "step-wood" : "step-snow"), (0.16f + 0.05f * speed) * knockVolume,
                  motor.SnowFrictionScale > 1.1f ? 0.85f : 1f);       // fresh snow sounds softer and lower
         }
 
@@ -130,14 +176,13 @@ namespace Mountain
         {
             if (motor.Crashed) return;
             bool front = leg < 2;
-            Play(steps, SoundBank.Set("hoof"), (0.2f + 0.055f * speed) * knockVolume, (front ? 1.06f : 0.94f) * (1f + speed * 0.008f));
+            Play(SoundBank.Set("hoof"), (0.2f + 0.055f * speed) * knockVolume, (front ? 1.06f : 0.94f) * (1f + speed * 0.008f));
         }
 
         void OnSnort()
         {
             if (motor.Crashed) return;
-            steps.pitch = Random.Range(0.85f, 1.15f);
-            steps.PlayOneShot(SoundBank.Get("horse-snort"), 0.8f * knockVolume * GameSettings.Effects);
+            Shot(SoundBank.Get("horse-snort"), 0.8f * knockVolume, Random.Range(0.85f, 1.15f));
         }
 
         /// <summary>
@@ -160,7 +205,7 @@ namespace Mountain
 
         void FixedUpdate()
         {
-            if (!motor || !motor.Body || thumps == null) return;
+            if (!motor || !motor.Body || shots == null) return;
             var velocity = motor.Body.linearVelocity;
             var place = motor.Body.position;
             // Blows are felt as sudden changes of speed. Being moved elsewhere is not one.
@@ -171,14 +216,14 @@ namespace Mountain
             bool crashed = motor.Crashed;
             if (crashed && !wasCrashed)
             {
-                Play(thumps, tumbles, (0.5f + motor.CrashSpeed * 0.04f) * knockVolume, 0.9f);
+                Play(tumbles, (0.5f + motor.CrashSpeed * 0.04f) * knockVolume, 0.9f);
                 knockedAt = Time.time;
             }
             wasCrashed = crashed;
             if (moved || motor.Carried || motor.Grinding || Time.time - knockedAt < (crashed ? 0.13f : 0.3f)) return;
             float least = crashed ? CrashJolt : RideJolt;
             if (jolt < least || (!crashed && motor.Kind == MoveKind.Walk)) return;
-            Play(thumps, tumbles, Mathf.Lerp(0.2f, 0.9f, Mathf.InverseLerp(least, least + 7f, jolt)) * knockVolume,
+            Play(tumbles, Mathf.Lerp(0.2f, 0.9f, Mathf.InverseLerp(least, least + 7f, jolt)) * knockVolume,
                  Mathf.Lerp(1.2f, 0.85f, Mathf.InverseLerp(least, least + 7f, jolt)));
             knockedAt = Time.time;
         }
@@ -227,33 +272,33 @@ namespace Mountain
             if (motor.Grinding)
             {
                 // Steel on a rail: the scrape, high and thin.
-                Swap(skid, "board-slide");
-                Ease(skid, snowVolume * 0.9f * chatter, 1.6f);
+                float rail = Swap(skid, "board-slide") ? 1f : 0f;
+                Ease(skid, snowVolume * 0.9f * chatter * rail, 1.6f);
                 Ease(carve, 0f, 1f);
                 Ease(powder, 0f, 1f);
             }
             else
             {
-                Swap(carve, board ? "ski-glide2" : "ski-glide");
-                Swap(skid, board ? "board-slide" : "ski-skid");
+                float carveOn = Swap(carve, board ? "ski-glide2" : "ski-glide") ? 1f : 0f;
+                float skidOn = Swap(skid, board ? "board-slide" : "ski-skid") ? 1f : 0f;
                 float loud = amount * 1.7f;
-                Ease(carve, loud * (1f - soft * 0.8f) * (1f - skidding * 0.6f) * (0.75f + 0.45f * Mathf.Abs(motor.Edge)),
+                Ease(carve, carveOn * loud * (1f - soft * 0.8f) * (1f - skidding * 0.6f) * (0.75f + 0.45f * Mathf.Abs(motor.Edge)),
                      (0.88f + 0.28f * fast + 0.08f * Mathf.Abs(motor.Edge)) * voice * (board ? 0.92f : 1f));
-                Ease(skid, loud * skidding * (1f - soft * 0.6f) * chatter * 1.2f, (0.88f + 0.22f * fast) * voice);
+                Ease(skid, skidOn * loud * skidding * (1f - soft * 0.6f) * chatter * 1.2f, (0.88f + 0.22f * fast) * voice);
                 Ease(powder, loud * soft * (0.9f + 0.4f * skidding) * chatter, (0.85f + 0.3f * fast) * voice);
             }
 
             bool driving = motor.IsDriving && motor.Kind != MoveKind.Horse;
             float gas = Mathf.Abs(motor.Throttle);
             var tuning = VehicleTuning.For(motor.Kind);
-            if (driving) Swap(engine, EngineOf(motor.Kind));
+            float engineOn = !driving || Swap(engine, EngineOf(motor.Kind)) ? 1f : 0f;
             float wanted = driving ? Revs(motor.Kind, speed / Mathf.Max(1f, tuning.MaxSpeed), gas) : 0f;
             // With the wheels off the ground there is nothing to hold it back.
             if (driving && !motor.Grounded) wanted = Mathf.Min(1.15f, wanted + gas * 0.4f);
             revs = Mathf.MoveTowards(revs, wanted, Time.deltaTime * (wanted > revs ? 2.2f : 3.5f));
             float lumpy = (Mathf.PerlinNoise(now * 11f, 2.2f) - 0.5f) * Mathf.Lerp(0.14f, 0.04f, revs);
             float uphill = Mathf.Clamp01(velocity.y * 0.25f);
-            Ease(engine, driving ? 0.22f + 0.18f * gas + 0.09f * uphill + 0.07f * revs + lumpy * 0.25f : 0f,
+            Ease(engine, driving ? (0.22f + 0.18f * gas + 0.09f * uphill + 0.07f * revs + lumpy * 0.25f) * engineOn : 0f,
                  0.82f + 0.85f * revs + lumpy);
         }
 
