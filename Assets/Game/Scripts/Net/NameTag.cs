@@ -19,6 +19,9 @@ namespace Mountain
         /// <summary>Where in the world the card points.</summary>
         public Vector3 At { get; set; }
         public ulong Player { get; set; }
+        /// <summary>When set, the card follows this figure live, up by Raise, at the moment it is drawn.</summary>
+        public Transform Follow { get; set; }
+        public float Raise { get; set; }
 
         CachedText<int> far;
         string number, title;
@@ -31,6 +34,7 @@ namespace Mountain
             if (Event.current.type != EventType.Repaint || GameMenu.IsOpen || MapView.IsOpen || InteractionSystem.MenuOpen || PrototypeHud.HelpOpen) return;
             var eye = Camera.main;
             if (!eye) return;
+            if (Follow) At = Follow.position + Vector3.up * Raise;
             var screen = eye.WorldToScreenPoint(At);
             if (screen.z <= 0.3f) return;
 

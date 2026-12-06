@@ -38,6 +38,7 @@ namespace Mountain
         public Vector3 HeliAt;
         public Quaternion HeliTurn;
         public float HeliPower;
+        public int HeliSeed;                // which way the flight goes, so a friend can take the same
 
         public static RiderState From(RiderMotor rider, string map)
         {
@@ -84,6 +85,7 @@ namespace Mountain
                 s.HeliAt = heli.craft.position;
                 s.HeliTurn = heli.craft.rotation;
                 s.HeliPower = heli.RotorPower;
+                s.HeliSeed = heli.Seed;
             }
             return s;
         }
@@ -121,7 +123,7 @@ namespace Mountain
             w.WriteValueSafe(Throttle); w.WriteValueSafe(Edge); w.WriteValueSafe(YawRate);
             w.WriteValueSafe(Heading); w.WriteValueSafe(FlightBank); w.WriteValueSafe(FlightPitch);
             if (Crashed) WriteFall(w, Fall);
-            if (Heli) { w.WriteValueSafe(HeliAt); w.WriteValueSafe(HeliTurn); w.WriteValueSafe(HeliPower); }
+            if (Heli) { w.WriteValueSafe(HeliAt); w.WriteValueSafe(HeliTurn); w.WriteValueSafe(HeliPower); w.WriteValueSafe(HeliSeed); }
         }
 
         /// <summary>Reads a state; throws if it was written by a build with another layout (see TryRead).</summary>
@@ -180,7 +182,7 @@ namespace Mountain
             r.ReadValueSafe(out s.Throttle); r.ReadValueSafe(out s.Edge); r.ReadValueSafe(out s.YawRate);
             r.ReadValueSafe(out s.Heading); r.ReadValueSafe(out s.FlightBank); r.ReadValueSafe(out s.FlightPitch);
             if (s.Crashed) s.Fall = ReadFall(r);
-            if (s.Heli) { r.ReadValueSafe(out s.HeliAt); r.ReadValueSafe(out s.HeliTurn); r.ReadValueSafe(out s.HeliPower); }
+            if (s.Heli) { r.ReadValueSafe(out s.HeliAt); r.ReadValueSafe(out s.HeliTurn); r.ReadValueSafe(out s.HeliPower); r.ReadValueSafe(out s.HeliSeed); }
             return true;
         }
 
@@ -245,6 +247,7 @@ namespace Mountain
                 s.HeliAt = Vector3.Lerp(a.HeliAt, b.HeliAt, t);
                 s.HeliTurn = Quaternion.Slerp(a.HeliTurn, b.HeliTurn, t);
                 s.HeliPower = Mathf.Lerp(a.HeliPower, b.HeliPower, t);
+                s.HeliSeed = b.HeliSeed;
             }
             // Getting on or off something changes the whole figure: that is not blended.
             if (a.Kind != b.Kind || a.Crashed != b.Crashed) return s;

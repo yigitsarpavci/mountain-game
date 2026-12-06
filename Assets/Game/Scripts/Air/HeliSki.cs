@@ -105,22 +105,37 @@ namespace Mountain
         }
 
         /// <summary>No two flights go the same way: wide to one side or the other, higher or lower.</summary>
-        LiftPath AnotherWay()
+        public int Seed { get; private set; }
+
+        LiftPath AnotherWay(int? seed = null)
         {
             var (pad, drop) = Ends();
             // Playing together, flights that set off in the same minute fly the same way.
-            var chance = LiftLine.SharedTime >= 0d ? new System.Random((int)(LiftLine.SharedTime / 60d)) : new System.Random(Random.Range(0, int.MaxValue));
+            // A friend already setting off from the pad hands over their way: we fly the same.
+            if (seed.HasValue) Seed = seed.Value;
+            var chance = new System.Random(Seed);
             float Between(float a, float b) => Mathf.Lerp(a, b, (float)chance.NextDouble());
             return Route(pad, drop, Between(25f, 110f) * (chance.NextDouble() < 0.5 ? -1f : 1f), Between(58f, 96f));
         }
 
         static float Heading(Vector3 direction) => Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg;
 
+        /// <summary>The way a friend near the pad is flying, or a fresh one.</summary>
+        int FriendsWay()
+        {
+            if (NetSession.Online && NetSession.Instance)
+                foreach (var other in NetSession.Instance.Others.Values)
+                    if (other.Last.Heli && other.Last.HeliSeed != 0
+                        && (other.Last.HeliAt - parkedAt).sqrMagnitude < 90f * 90f)
+                        return other.Last.HeliSeed;
+            return Random.Range(1, int.MaxValue);
+        }
+
         public void Board()
         {
             if (state != State.Parked || rider.Crashed || rider.IsDriving || rider.Carried) return;
             state = State.Boarding;
-            path = AnotherWay();
+            path = AnotherWay(FriendsWay());
             timer = travelled = speed = 0f;
 
             // Choose the open side door nearest the player so they never walk through the hull.
@@ -180,7 +195,7 @@ namespace Mountain
             view.LookAhead();
             state = State.Home;
             // And home by another way again: both start from where it hovers now.
-            path = AnotherWay();
+            path = AnotherWay(Random.Range(1, int.MaxValue));
             travelled = path.Length;
         }
 

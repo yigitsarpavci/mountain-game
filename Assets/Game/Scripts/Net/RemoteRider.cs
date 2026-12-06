@@ -192,6 +192,9 @@ namespace Mountain
 
             var head = last.Crashed ? fall.World.Head : t.position + Vector3.up * 1.7f;
             tag.At = head + Vector3.up * (last.WingOpen ? 6.5f : 0.35f);
+            // Upright, the card follows the figure itself as it is drawn, so it cannot trail behind.
+            tag.Follow = last.Crashed ? null : t;
+            tag.Raise = 1.7f + (last.WingOpen ? 6.5f : 0.35f);
         }
 
         /// <summary>Tells the horse, vehicle wheels and wing how their rider is moving.</summary>
