@@ -215,14 +215,22 @@ namespace Mountain.EditorTools
                     float t = r / (rings - 1f);
                     float reach = edge + PeakGap + t * PeakSpan;
                     float x = peakMiddle.x + cx * reach, z = peakMiddle.y + cz * reach;
-                    float ridges = Ridged(x / 820f + 31.7f, z / 820f + 17.2f);
-                    // Two crests, one behind the other, so near spurs stand against farther summits.
-                    float front = Mathf.Exp(-Mathf.Pow((t - 0.3f) / 0.15f, 2f)), back = Mathf.Exp(-Mathf.Pow((t - 0.66f) / 0.19f, 2f));
-                    float shape = Mathf.Max(front * 0.55f, back);
-                    float rise = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0f, 0.22f, t));
-                    float fall = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(1f, 0.88f, t));
-                    float range = -150f + shape * (520f + massif * 650f + ridges * 950f)
-                                  + (Ridged(x / 230f + 3.3f, z / 230f + 71f) - 0.4f) * 220f * rise;
+                    // Real ranges: broad massifs whose ridges have been worn by ice, not needles. A
+                    // warped, wide ridge pattern carries the crests, a gentle swell the massifs, and a
+                    // little fine relief the spurs; the ground climbs to them over a kilometre and more.
+                    float warpX = (Mathf.PerlinNoise(x / 3100f + 5.1f, z / 3100f + 9.4f) - 0.5f) * 1.3f;
+                    float warpZ = (Mathf.PerlinNoise(x / 3100f + 61.7f, z / 3100f + 2.8f) - 0.5f) * 1.3f;
+                    float crest = Ridged(x / 1550f + 31.7f + warpX, z / 1550f + 17.2f + warpZ);
+                    float swell = Mathf.PerlinNoise(x / 2700f + 70.3f, z / 2700f + 12.9f);
+                    float spurs = Ridged(x / 420f + 3.3f + warpX * 2f, z / 420f + 71f + warpZ * 2f);
+                    float rise = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0f, 0.55f, t));
+                    float fall = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(1f, 0.86f, t));
+                    // Further back the ranges stand higher, so the near ones never hide them all.
+                    float depth = Mathf.Lerp(0.7f, 1f, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.3f, 0.7f, t)));
+                    // The crest's fold is eased so the tops are worn horns and cols, not needles.
+                    float worn = Mathf.SmoothStep(0f, 1f, crest);
+                    float range = -120f + rise * depth * (220f + massif * 380f + swell * 360f + worn * crest * 820f)
+                                  + (spurs - 0.45f) * 80f * rise;
                     float height = Mathf.Lerp(foot, range, rise);
                     height = Mathf.Lerp(-900f, height, fall);
                     vertices[r * around + a] = new Vector3(x, height, z);
