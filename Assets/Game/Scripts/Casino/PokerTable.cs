@@ -131,6 +131,8 @@ namespace Mountain
         Random random;
         readonly List<int> deck = new();
         readonly bool[] acted = new bool[Seats];
+        // A fold told out of turn waits for that seat's turn, so every machine does it at the same moment.
+        readonly bool[] pending = new bool[Seats];
         // Inside, seats are the same on every machine.
         readonly List<int>[] cards = { new(), new(), new(), new() };
         readonly bool[] inHand = new bool[Seats];
@@ -219,6 +221,7 @@ namespace Mountain
                 inHand[s] = true;
                 said[s] = "";
                 won[s] = 0;
+                pending[s] = false;
             }
             Round = PokerGame.Street.PreFlop;
             Pot = stake * Seats;
@@ -340,6 +343,12 @@ namespace Mountain
         public bool Apply(int seat, Act act, int amount)
         {
             if (Over || seat < 0 || seat >= Seats || !human[seat] || !inHand[seat]) return false;
+            if (act == Act.Fold && turn != seat && !(seat == me && !Shared))
+            {
+                pending[seat] = true;
+                Mirror();
+                return true;
+            }
             if (act == Act.Fold)
             {
                 inHand[seat] = false;
@@ -384,6 +393,14 @@ namespace Mountain
             return true;
         }
 
+        /// <summary>This machine's player has left the table: the hand is over for them whatever the others do.</summary>
+        public void Abandon()
+        {
+            if (Over) return;
+            Over = true;
+            Result = "";
+        }
+
         void FinishIfNoFriends()
         {
             for (int s = 0; s < Seats; s++)
@@ -426,6 +443,17 @@ namespace Mountain
                 }
                 int seat = turn;
                 if (!Owes(seat)) { turn = (seat + 1) % Seats; continue; }
+                if (human[seat] && pending[seat])
+                {
+                    pending[seat] = false;
+                    inHand[seat] = false;
+                    acted[seat] = true;
+                    said[seat] = "Pas";
+                    if (seat == me) Folded = true;
+                    turn = (seat + 1) % Seats;
+                    FinishIfNoFriends();
+                    continue;
+                }
                 if (human[seat])
                 {
                     // With no chips left there is nothing to decide: the cards just run out.

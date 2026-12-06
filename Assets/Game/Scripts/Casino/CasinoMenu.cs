@@ -43,6 +43,8 @@ namespace Mountain
         CasinoStation played;           // the table the last action was at
         // Friends at the poker table: who is dealt in (in seat order), and where we have said we sit.
         long[] handIds;
+        int handSeed;
+        float turnWaited, lastBeat;
         CardStation sitAt;
         int sitId, sitChips;
 
@@ -216,10 +218,11 @@ namespace Mountain
             return live;
         }
 
-        static bool IsDealer(Dictionary<ulong, int> friends)
+        bool IsDealer(Dictionary<ulong, int> friends)
         {
+            // Friends too poor to be dealt in cannot deal either.
             foreach (var friend in friends)
-                if (friend.Key < PokerNet.Me) return false;
+                if (friend.Key < PokerNet.Me && friend.Value >= PokerTable.MostExposure(stake)) return false;
             return true;
         }
 
@@ -227,11 +230,12 @@ namespace Mountain
         void StartHand(CardStation table, int seed, long[] ids, int[] chips)
         {
             handIds = ids;
+            handSeed = seed;
             int mine = System.Array.IndexOf(ids, (long)PokerNet.Me);
             var bySeat = new int[PokerTable.Seats];
             var names = new string[PokerTable.Seats];
             for (int i = 0; i < PokerTable.Seats; i++)
-                if (ids[i] >= 0) { bySeat[i] = Mathf.Max(1, chips[i]); names[i] = "Oyuncu " + (ids[i] + 1); }
+                if (ids[i] >= 0) { bySeat[i] = Mathf.Max(1, ids[i] == (long)PokerNet.Me ? Mathf.Min(chips[i], Wallet.Chips) : chips[i]); names[i] = "Oyuncu " + (ids[i] + 1); }
             played = table;
             table.Clear();
             poker.DealTable(stake, seed, mine, bySeat, names);
@@ -245,7 +249,7 @@ namespace Mountain
         void TellMove(PokerTable.Act act, int amount)
         {
             if (handIds == null || !PokerNet.Online || !sitAt) return;
-            PokerNet.Send(new PokerMsg { Kind = PokerMsg.Kinds.Move, Table = sitId, A = (int)act, B = amount });
+            PokerNet.Send(new PokerMsg { Kind = PokerMsg.Kinds.Move, Table = sitId, A = (int)act, B = amount, Ids = new long[] { handSeed, -1, -1, -1 } });
         }
 
         /// <summary>Keeps friends told where we sit and how many chips we have.</summary>
@@ -264,8 +268,9 @@ namespace Mountain
                     PokerNet.Send(new PokerMsg { Kind = PokerMsg.Kinds.Sit, Table = sitId, A = sitChips });
                 }
             }
-            else if (sitAt && poker.Over && !Waiting && Wallet.Chips != sitChips)
+            else if (sitAt && poker.Over && !Waiting && (Wallet.Chips != sitChips || Time.unscaledTime - lastBeat > 3f))
             {
+                lastBeat = Time.unscaledTime;
                 sitChips = Wallet.Chips;
                 PokerNet.Send(new PokerMsg { Kind = PokerMsg.Kinds.Sit, Table = sitId, A = sitChips });
             }
@@ -300,8 +305,7 @@ namespace Mountain
                         if (!poker.Over || Waiting || !blackjack.Over)
                         {
                             // Dealt in but not ready: sit this hand out, so the others do not wait for us.
-                            handIds = m.Ids;
-                            PokerNet.Send(new PokerMsg { Kind = PokerMsg.Kinds.Move, Table = sitId, A = (int)PokerTable.Act.Fold });
+                            PokerNet.Send(new PokerMsg { Kind = PokerMsg.Kinds.Move, Table = sitId, A = (int)PokerTable.Act.Fold, Ids = new long[] { m.B, -1, -1, -1 } });
                             break;
                         }
                         stake = m.A;
@@ -312,6 +316,8 @@ namespace Mountain
                 case PokerMsg.Kinds.Leave:
                     {
                         if (handIds == null || poker.Over) break;
+                        // Only words about the hand being played here.
+                        if (m.Kind == PokerMsg.Kinds.Move && (m.Ids == null || m.Ids[0] != handSeed)) break;
                         int seat = System.Array.IndexOf(handIds, (long)m.From);
                         if (seat < 0) break;
                         int before = poker.PlayerPaid;
@@ -375,7 +381,7 @@ namespace Mountain
                 Wallet.WinChips(blackjack.Payout);
             }
             // A poker hand walked away from is folded, as getting up from the table does: what was bet is lost.
-            if (poker != null && !poker.Over) { poker.Fold(); TellMove(PokerTable.Act.Fold, 0); }
+            if (poker != null && !poker.Over) { poker.Fold(); TellMove(PokerTable.Act.Fold, 0); poker.Abandon(); }
             if (sitAt) { PokerNet.Send(new PokerMsg { Kind = PokerMsg.Kinds.Leave, Table = sitId }); sitAt = null; }
             Wallet.WinChips(owed);
             owed = 0;
@@ -388,6 +394,9 @@ namespace Mountain
         void Update()
         {
             KeepSeat();
+            // Someone who has not moved for a good while folds, so the others are not kept waiting.
+            if (handIds != null && !poker.Over && poker.Waiting && sitAt) turnWaited += Time.unscaledDeltaTime; else turnWaited = 0f;
+            if (turnWaited > 45f) { turnWaited = 0f; PokerMove(PokerAction.Fold); }
             shownChips = Mathf.MoveTowards(shownChips, Wallet.Chips, Mathf.Max(40f, Mathf.Abs(Wallet.Chips - shownChips) * 2.5f) * Time.deltaTime);
             if (Waiting && (!owedAt || !owedAt.Busy)) PayOut();
             // A hand left on the table is settled as it stands.
@@ -399,6 +408,7 @@ namespace Mountain
                     int already = poker.PlayerPaid;          // leaving the hand costs nothing more
                     poker.Fold();
                     TellMove(PokerTable.Act.Fold, 0);
+                    poker.Abandon();
                     ShowPoker((CardStation)played, already);
                 }
                 played = null;

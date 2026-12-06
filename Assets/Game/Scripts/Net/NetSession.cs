@@ -24,7 +24,7 @@ namespace Mountain
     public class NetSession : MonoBehaviour
     {
         public const int MaxPlayers = 16;
-        const string StateMessage = "mtn.state", LeftMessage = "mtn.left", PokerMessage = "mtn.poker";
+        const string StateMessage = "mtn.state", LeftMessage = "mtn.left", PokerMessage = "mtn.poker", SkyMessage = "mtn.sky";
         const float SendEvery = 0.033f;
 
         public enum Phase { Offline, Starting, Hosting, Joined, Failed }
@@ -55,7 +55,18 @@ namespace Mountain
         readonly Dictionary<ulong, RemoteRider> remotes = new();
 
         /// <summary>This player's number in the game being played together (0 the host), or -1 alone.</summary>
-        public static int Slot => Online && instance.manager && instance.manager.IsListening ? (int)instance.manager.LocalClientId : -1;
+        public static int Slot
+        {
+            get
+            {
+                if (!Online || !instance.manager || !instance.manager.IsListening) return -1;
+                // A compact number: ids only grow as people come and go, ranks do not.
+                ulong mine = instance.manager.LocalClientId;
+                int rank = 0;
+                foreach (var id in instance.remotes.Keys) if (id < mine) rank++;
+                return rank;
+            }
+        }
         public static int Count => Online ? instance.Players : 1;
 
         /// <summary>Whether another player sits or stands within reach of a place here.</summary>
@@ -142,8 +153,9 @@ namespace Mountain
         async Task StopSession()
         {
             handlersOn = false;
-            foreach (var remote in remotes.Values) remote.Destroy();
+            foreach (var pair in remotes) { pair.Value.Destroy(); PokerNet.Gone(pair.Key); }
             remotes.Clear();
+            PokerNet.Forget();
             try { if (session != null) await session.LeaveAsync(); } catch (Exception e) { Debug.LogWarning("Online leave: " + e.Message); }
             session = null;
             if (manager && manager.IsListening) manager.Shutdown();
@@ -238,10 +250,25 @@ namespace Mountain
                 manager.CustomMessagingManager.RegisterNamedMessageHandler(StateMessage, OnState);
                 manager.CustomMessagingManager.RegisterNamedMessageHandler(LeftMessage, OnLeft);
                 manager.CustomMessagingManager.RegisterNamedMessageHandler(PokerMessage, OnPoker);
+                manager.CustomMessagingManager.RegisterNamedMessageHandler(SkyMessage, OnSky);
                 handlersOn = true;
             }
             if (!handlersOn) return;
 
+            // The host's hour and weather are everyone's.
+            skyDue -= Time.unscaledDeltaTime;
+            if (skyDue <= 0f && manager.IsServer)
+            {
+                skyDue = 2f;
+                var sky = FindAnyObjectByType<EnvironmentController>();
+                if (sky)
+                {
+                    using var writer = new FastBufferWriter(8, Allocator.Temp);
+                    writer.WriteValueSafe((byte)sky.time);
+                    writer.WriteValueSafe((byte)sky.weather);
+                    manager.CustomMessagingManager.SendNamedMessageToAll(SkyMessage, writer, NetworkDelivery.Reliable);
+                }
+            }
             sendDue -= Time.unscaledDeltaTime;
             if (sendDue <= 0f)
             {
@@ -252,6 +279,9 @@ namespace Mountain
             float now = Time.unscaledTime;
             List<ulong> stale = null;
             string map = remotes.Count > 0 ? ActiveMap() : null;
+            // After a long freeze (a map loading) nobody has really been silent: wait for fresh packets.
+            bool froze = Time.unscaledDeltaTime > 1f;
+            if (froze) foreach (var pair in remotes) pair.Value.Touch(now);
             foreach (var pair in remotes)
             {
                 pair.Value.Tick(Mathf.Min(Time.unscaledDeltaTime, 0.1f), map);     // others move on behind our menus
@@ -382,6 +412,16 @@ namespace Mountain
             else manager.CustomMessagingManager.SendNamedMessage(PokerMessage, NetworkManager.ServerClientId, writer, NetworkDelivery.ReliableSequenced);
         }
 
+        float skyDue;
+
+        void OnSky(ulong sender, FastBufferReader reader)
+        {
+            reader.ReadValueSafe(out byte hour);
+            reader.ReadValueSafe(out byte sky);
+            var env = FindAnyObjectByType<EnvironmentController>();
+            if (env && sender != manager.LocalClientId) { env.time = (TimeOfDay)hour; env.weather = (Weather)sky; }
+        }
+
         void OnPoker(ulong sender, FastBufferReader reader)
         {
             var msg = ReadMsg(reader);
@@ -405,8 +445,12 @@ namespace Mountain
             Drop(who);
         }
 
+        readonly Dictionary<ulong, float> leftAt = new();
+
         void Heard(ulong who, in RiderState state)
         {
+            // A late packet from someone who has just gone must not bring them back.
+            if (leftAt.TryGetValue(who, out float gone) && Time.unscaledTime - gone < 2.5f) return;
             if (!remotes.TryGetValue(who, out var remote))
             {
                 remote = new RemoteRider(who);
@@ -420,6 +464,7 @@ namespace Mountain
             if (!remotes.TryGetValue(who, out var remote)) return;
             remote.Destroy();
             remotes.Remove(who);
+            leftAt[who] = Time.unscaledTime;
             PokerNet.Gone(who);
         }
     }

@@ -111,8 +111,10 @@ namespace Mountain
 
         void Update()
         {
-            if (EnvironmentInput.NextTimePressed()) time = (TimeOfDay)(((int)time + 1) % 4);
-            if (EnvironmentInput.NextWeatherPressed()) weather = (Weather)(((int)weather + 1) % 5);
+            // Playing together, the host chooses the hour and the weather.
+            bool mine = !NetSession.Online || NetSession.Slot == 0;
+            if (mine && EnvironmentInput.NextTimePressed()) time = (TimeOfDay)(((int)time + 1) % 4);
+            if (mine && EnvironmentInput.NextWeatherPressed()) weather = (Weather)(((int)weather + 1) % 5);
 
             Current = SkyState.Lerp(Current, SkyState.Compose(time, weather), 1f - Mathf.Exp(-1.6f * Time.deltaTime));
             Apply();

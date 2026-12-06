@@ -50,6 +50,9 @@ namespace Mountain
 
         public RemoteRider(ulong id) { Id = id; }
 
+        /// <summary>Counts as just heard from (after a long freeze on our side).</summary>
+        public void Touch(float now) => HeardAt = now;
+
         /// <summary>Their figure here, if drawn (for tests).</summary>
         public Puppet Figure => holder && holder.gameObject.activeSelf ? puppet : null;
         public Transform Craft => craft && craft.gameObject.activeInHierarchy ? craft : null;
