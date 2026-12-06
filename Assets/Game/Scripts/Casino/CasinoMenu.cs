@@ -51,7 +51,11 @@ namespace Mountain
         CasinoStation sitAt;
         int sitId, sitChips;
         bool waitingDealer;
+        ulong waitingForDealer;
         Dictionary<int, CasinoStation> stationLookup;
+        UnityEngine.SceneManagement.Scene stationScene;
+        CasinoFloor cachedFloor;
+        UnityEngine.SceneManagement.Scene floorScene;
         readonly Dictionary<CardStation, (bool anyPaid, bool firstWon, bool secondWon, bool insuredWon)> watchedCollect = new();
 
         // A win is handed over only once the table has finished showing it.
@@ -82,6 +86,8 @@ namespace Mountain
         {
             PokerNet.Heard += OnPokerWord;
             PokerNet.Dropped += OnFriendGone;
+            PokerNet.Cleared += OnSessionEnded;
+            NetSession.PeerHere += OnPeerHere;
         }
 
 
@@ -206,14 +212,16 @@ namespace Mountain
                 {
                     PokerNet.Send(new PokerMsg { Kind = PokerMsg.Kinds.AskDeal, Table = id, A = stake });
                     waitingDealer = true;
+                    waitingForDealer = dealerId;
                     outcome = $"{NetSession.NameOf(dealerId)} bekleniyor";
                     return true;
                 }
                 pendingAsk.Clear();
                 var all = new List<(long id, int chips)> { ((long)PokerNet.Me, Wallet.Chips) };
                 foreach (var friend in friends)
-                    if (friend.Value >= PokerTable.MostExposure(stake) && all.Count < PokerTable.Seats) all.Add(((long)friend.Key, friend.Value));
+                    if (friend.Value >= PokerTable.MostExposure(stake)) all.Add(((long)friend.Key, friend.Value));
                 all.Sort((a, b) => a.id.CompareTo(b.id));
+                if (all.Count > PokerTable.Seats) all.RemoveRange(PokerTable.Seats, all.Count - PokerTable.Seats);
                 var ids = new long[] { -1, -1, -1, -1 };
                 var chips = new int[4];
                 for (int i = 0; i < all.Count; i++) { ids[i] = all[i].id; chips[i] = all[i].chips; }
@@ -238,7 +246,7 @@ namespace Mountain
         Dictionary<ulong, int> LiveFriends(int table)
         {
             var live = new Dictionary<ulong, int>();
-            if (!PokerNet.Online) return live;
+            if (!PokerNet.Online || !NetSession.Instance) return live;
             var others = NetSession.Instance.Others;
             foreach (var friend in PokerNet.Friends(table))
                 if (others.ContainsKey(friend.Key)) live[friend.Key] = friend.Value;
@@ -273,13 +281,14 @@ namespace Mountain
         {
             pendingAsk.Clear();
             waitingDealer = false;
+            waitingForDealer = 0;
             handIds = ids;
             handSeed = seed;
             int mine = System.Array.IndexOf(ids, (long)PokerNet.Me);
             var bySeat = new int[PokerTable.Seats];
             var names = new string[PokerTable.Seats];
             for (int i = 0; i < PokerTable.Seats; i++)
-                if (ids[i] >= 0) { bySeat[i] = Mathf.Max(1, ids[i] == (long)PokerNet.Me ? Mathf.Min(chips[i], Wallet.Chips) : chips[i]); names[i] = NetSession.NameOf((ulong)ids[i]); }
+                if (ids[i] >= 0) { bySeat[i] = Mathf.Max(1, chips[i]); names[i] = NetSession.NameOf((ulong)ids[i]); }
             played = table;
             table.Clear();
             poker.DealTable(stake, seed, mine, bySeat, names);
@@ -298,12 +307,38 @@ namespace Mountain
 
         CasinoStation FindStation(int tableId)
         {
-            if (stationLookup != null && stationLookup.TryGetValue(tableId, out var cached) && cached) return cached;
-            stationLookup ??= new Dictionary<int, CasinoStation>();
-            stationLookup.Clear();
-            foreach (var station in FindObjectsByType<CasinoStation>(FindObjectsInactive.Exclude))
-                stationLookup[PokerNet.TableId(station)] = station;
-            return stationLookup.TryGetValue(tableId, out var found) ? found : null;
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            if (stationLookup == null || stationScene != scene)
+            {
+                stationScene = scene;
+                stationLookup ??= new Dictionary<int, CasinoStation>();
+                stationLookup.Clear();
+                foreach (var station in FindObjectsByType<CasinoStation>(FindObjectsInactive.Exclude))
+                    stationLookup[PokerNet.TableId(station)] = station;
+            }
+            return stationLookup.TryGetValue(tableId, out var found) && found ? found : null;
+        }
+
+        CasinoFloor FindFloor()
+        {
+            if (cachedFloor) return cachedFloor;
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            if (floorScene != scene) { floorScene = scene; cachedFloor = FindAnyObjectByType<CasinoFloor>(); }
+            return cachedFloor;
+        }
+
+        /// <summary>Sends our current seat (and active blackjack layout) to a friend who just joined or arrived on this map.</summary>
+        void OnPeerHere()
+        {
+            if (!PokerNet.Online) return;
+            if (sitAt)
+            {
+                sitChips = Wallet.Chips;
+                lastBeat = Time.unscaledTime;
+                PokerNet.Send(new PokerMsg { Kind = PokerMsg.Kinds.Sit, Table = sitId, A = sitChips });
+            }
+            if (blackjack != null && !blackjack.Over && played is CardStation { game: CasinoGame.Blackjack } bjTable)
+                SendBlackjack(bjTable, fresh: false, sync: true);
         }
 
         /// <summary>Keeps friends told where we sit and how many chips we have.</summary>
@@ -316,7 +351,7 @@ namespace Mountain
                 if (sitAt)
                 {
                     PokerNet.Send(new PokerMsg { Kind = PokerMsg.Kinds.Leave, Table = sitId });
-                    if (waitingDealer || outcome == WaitingDealer) { waitingDealer = false; outcome = ""; }
+                    if (waitingDealer || outcome == WaitingDealer) { waitingDealer = false; waitingForDealer = 0; outcome = ""; }
                 }
                 sitAt = station;
                 if (sitAt)
@@ -344,14 +379,15 @@ namespace Mountain
         {
             if (m.Kind == PokerMsg.Kinds.Order)
             {
-                var floor = FindAnyObjectByType<CasinoFloor>();
-                if (floor && m.Table == PokerNet.MapId())
+                var floor = FindFloor();
+                if (floor && m.Table == PokerNet.MapId() && m.Chips != null && m.Chips.Length >= 3)
                     floor.CallWaiter(new Vector3(m.Chips[0], m.Chips[1], m.Chips[2]) * 0.01f, m.A * 0.01f, null);
                 return;
             }
             if (m.Kind == PokerMsg.Kinds.Slot)
             {
-                if (FindStation(m.Table) is SlotStation slot && CasinoStation.Active != slot && owedAt != slot && m.Chips != null)
+                if (FindStation(m.Table) is SlotStation slot && CasinoStation.Active != slot && owedAt != slot
+                    && m.Chips != null && m.Chips.Length >= 3 && slot.Machine != null && slot.Machine.Symbols.Length > 0)
                 {
                     int sym = slot.Machine.Symbols.Length;
                     var reels = new[] { Mathf.Clamp(m.Chips[0], 0, sym - 1), Mathf.Clamp(m.Chips[1], 0, sym - 1), Mathf.Clamp(m.Chips[2], 0, sym - 1) };
@@ -361,11 +397,18 @@ namespace Mountain
             }
             if (m.Kind == PokerMsg.Kinds.Roulette)
             {
-                if (FindStation(m.Table) is RouletteStation roulette && CasinoStation.Active != roulette && owedAt != roulette && m.Chips != null)
+                if (FindStation(m.Table) is RouletteStation roulette && CasinoStation.Active != roulette && owedAt != roulette
+                    && m.Chips != null && m.Chips.Length >= 3)
                 {
                     int result = Mathf.Clamp(m.A, 0, 36);
                     var kind = (RouletteKind)Mathf.Clamp(m.Chips[0], 0, (int)RouletteKind.Column);
-                    var bet = new RouletteBet(kind, m.Chips[1]);
+                    int index = kind switch
+                    {
+                        RouletteKind.Straight => Mathf.Clamp(m.Chips[1], 0, 36),
+                        RouletteKind.Dozen or RouletteKind.Column => Mathf.Clamp(m.Chips[1], 0, 2),
+                        _ => 0
+                    };
+                    var bet = new RouletteBet(kind, index);
                     roulette.Spin(result, Mathf.Max(0, m.B), bet, Mathf.Max(1, m.Chips[2]));
                     if (roulette.floor) roulette.floor.Gesture(0);
                 }
@@ -374,17 +417,18 @@ namespace Mountain
             if (m.Kind == PokerMsg.Kinds.Blackjack)
             {
                 if (FindStation(m.Table) is CardStation { game: CasinoGame.Blackjack } table && CasinoStation.Active != table && owedAt != table
-                    && m.Ids != null && m.Chips != null)
+                    && m.Ids != null && m.Ids.Length >= 4 && m.Chips != null && m.Chips.Length >= 3)
                 {
                     long flags = m.Ids[3];
                     bool fresh = (flags & 1L) != 0;
                     bool split = (flags & 2L) != 0;
                     bool over = (flags & 4L) != 0;
+                    bool sync = (flags & 128L) != 0;
                     if (fresh) { watchedCollect.Remove(table); table.Clear(); }
                     var hand0 = PokerNet.UnpackCards(m.Ids[0]);
                     var hand1 = split ? PokerNet.UnpackCards(m.Ids[1]) : null;
                     var dealer = PokerNet.UnpackCards(m.Ids[2]);
-                    LayBlackjack(table, hand0, hand1, dealer, split, over, m.Chips[0], m.Chips[1], m.Chips[2]);
+                    LayBlackjack(table, hand0, hand1, dealer, split, over, Mathf.Max(0, m.Chips[0]), Mathf.Max(0, m.Chips[1]), Mathf.Max(0, m.Chips[2]), !sync);
                     if (over) watchedCollect[table] = ((flags & 64L) != 0, (flags & 8L) != 0, (flags & 16L) != 0, (flags & 32L) != 0);
                 }
                 return;
@@ -400,16 +444,35 @@ namespace Mountain
             switch (m.Kind)
             {
                 case PokerMsg.Kinds.AskDeal:
-                    if (m.A > 0 && !TryFulfillAskDeal(m.A) && !Ready && IsDealer(LiveFriends(sitId), m.A))
-                        pendingAsk.Set(m.A, Time.unscaledTime);
+                    if (m.A > 0 && !TryFulfillAskDeal(m.A))
+                    {
+                        if (!Ready && IsDealer(LiveFriends(sitId), m.A)) pendingAsk.Set(m.A, Time.unscaledTime);
+                        else if (Wallet.Chips != sitChips)
+                        {
+                            sitChips = Wallet.Chips;
+                            lastBeat = Time.unscaledTime;
+                            PokerNet.Send(new PokerMsg { Kind = PokerMsg.Kinds.Sit, Table = sitId, A = sitChips });
+                        }
+                    }
                     break;
                 case PokerMsg.Kinds.Deal:
                     {
-                        if (System.Array.IndexOf(m.Ids, (long)PokerNet.Me) < 0) break;
-                        if (!poker.Over || Waiting || !blackjack.Over)
+                        if (m.Ids == null || m.Chips == null || m.Ids.Length < PokerTable.Seats || m.Chips.Length < PokerTable.Seats) break;
+                        int mine = System.Array.IndexOf(m.Ids, (long)PokerNet.Me);
+                        if (mine < 0) break;
+                        // Settle any completed payout before checking chips so fast re-deals do not falsely fold us out.
+                        if (Waiting && poker.Over && blackjack.Over) PayOut();
+                        int agreed = m.Chips[mine];
+                        if (!poker.Over || Waiting || !blackjack.Over || m.A <= 0 || agreed < PokerTable.MostExposure(m.A) || Wallet.Chips < agreed)
                         {
-                            // Dealt in but not ready: sit this hand out, so the others do not wait for us.
+                            // Dealt in but not ready or short on agreed chips: fold out so no machine diverges or bets for free.
                             PokerNet.Send(new PokerMsg { Kind = PokerMsg.Kinds.Move, Table = sitId, A = (int)PokerTable.Act.Fold, Ids = new long[] { m.B, -1, -1, -1 } });
+                            if (Wallet.Chips != sitChips)
+                            {
+                                sitChips = Wallet.Chips;
+                                lastBeat = Time.unscaledTime;
+                                PokerNet.Send(new PokerMsg { Kind = PokerMsg.Kinds.Sit, Table = sitId, A = sitChips });
+                            }
                             break;
                         }
                         stake = m.A;
@@ -422,11 +485,16 @@ namespace Mountain
                         if (m.Kind == PokerMsg.Kinds.Leave)
                         {
                             pendingAsk.Clear();
-                            if ((waitingDealer || outcome == WaitingDealer) && IsDealer(LiveFriends(sitId), stake)) { waitingDealer = false; outcome = ""; }
+                            if ((waitingDealer || outcome == WaitingDealer) && (m.From == waitingForDealer || IsDealer(LiveFriends(sitId), stake)))
+                            {
+                                waitingDealer = false;
+                                waitingForDealer = 0;
+                                outcome = "";
+                            }
                         }
                         if (handIds == null || poker.Over) break;
                         // Only words about the hand being played here.
-                        if (m.Kind == PokerMsg.Kinds.Move && (m.Ids == null || m.Ids[0] != handSeed)) break;
+                        if (m.Kind == PokerMsg.Kinds.Move && (m.Ids == null || m.Ids.Length == 0 || m.Ids[0] != handSeed)) break;
                         int seat = System.Array.IndexOf(handIds, (long)m.From);
                         if (seat < 0) break;
                         int before = poker.PlayerPaid;
@@ -441,9 +509,11 @@ namespace Mountain
         void OnFriendGone(ulong who)
         {
             pendingAsk.Clear();
-            if (sitAt && sitAt.game == CasinoGame.Poker && (waitingDealer || outcome == WaitingDealer) && IsDealer(LiveFriends(sitId), stake))
+            if (sitAt && sitAt.game == CasinoGame.Poker && (waitingDealer || outcome == WaitingDealer)
+                && (who == waitingForDealer || IsDealer(LiveFriends(sitId), stake)))
             {
                 waitingDealer = false;
+                waitingForDealer = 0;
                 outcome = "";
             }
             if (handIds == null || poker.Over) return;
@@ -451,6 +521,19 @@ namespace Mountain
             if (seat < 0) return;
             int before = poker.PlayerPaid;
             poker.Apply(seat, PokerTable.Act.Fold, 0);
+            if (played is CardStation station) ShowPoker(station, before);
+        }
+
+        /// <summary>When the online session ends, fold every remote human seat so a shared poker hand never hangs.</summary>
+        void OnSessionEnded()
+        {
+            pendingAsk.Clear();
+            if (waitingDealer || outcome == WaitingDealer) { waitingDealer = false; waitingForDealer = 0; outcome = ""; }
+            if (handIds == null || poker == null || poker.Over) { handIds = null; return; }
+            int before = poker.PlayerPaid;
+            for (int i = 0; i < handIds.Length && i < PokerTable.Seats && !poker.Over; i++)
+                if (handIds[i] >= 0 && i != poker.MySeat) poker.Apply(i, PokerTable.Act.Fold, 0);
+            handIds = null;
             if (played is CardStation station) ShowPoker(station, before);
         }
 
@@ -489,13 +572,17 @@ namespace Mountain
         {
             PokerNet.Heard -= OnPokerWord;
             PokerNet.Dropped -= OnFriendGone;
+            PokerNet.Cleared -= OnSessionEnded;
+            NetSession.PeerHere -= OnPeerHere;
             pendingAsk.Clear();
             watchedCollect.Clear();
             waitingDealer = false;
+            waitingForDealer = 0;
             if (blackjack == null) return;
             if (!blackjack.Over)
             {
                 blackjack.StandAll();
+                if (played is CardStation { game: CasinoGame.Blackjack } bjTable) SendBlackjack(bjTable, fresh: false);
                 Wallet.WinChips(blackjack.Payout);
             }
             // A poker hand walked away from is folded, as getting up from the table does: what was bet is lost.
@@ -536,9 +623,12 @@ namespace Mountain
                     if (table.Busy) continue;
                     var (anyPaid, first, second, insured) = pair.Value;
                     if (anyPaid && table.floor) table.floor.Sound(CasinoSounds.Kind.Win, table.transform.position + Vector3.up * 1f, 0.8f);
-                    table.Collect(0, first ? table.hands[0].position : table.shoe.position);
-                    table.Collect(1, second ? table.hands[0].position : table.shoe.position);
-                    table.Collect(2, insured ? table.hands[0].position : table.shoe.position);
+                    if (table.hands != null && table.hands.Length > 0 && table.hands[0] && table.shoe)
+                    {
+                        table.Collect(0, first ? table.hands[0].position : table.shoe.position);
+                        table.Collect(1, second ? table.hands[0].position : table.shoe.position);
+                        table.Collect(2, insured ? table.hands[0].position : table.shoe.position);
+                    }
                     (done ??= new()).Add(table);
                 }
                 if (done != null) foreach (var t in done) watchedCollect.Remove(t);
@@ -567,6 +657,7 @@ namespace Mountain
                 }
                 played = null;
                 waitingDealer = false;
+                waitingForDealer = 0;
                 outcome = "";
                 drinks = false;
             }
@@ -578,7 +669,7 @@ namespace Mountain
             if (owed > 0 && owedAt is CardStation && owedAt.floor) owedAt.floor.Sound(CasinoSounds.Kind.Win, owedAt.transform.position + Vector3.up * 1f, 0.8f);
             // Won after you had already walked out: it goes straight into your wallet.
             var floor = owedAt ? owedAt.floor : null;
-            if (floor && floor.room && !floor.room.Contains(system.rider.transform.position, 0.3f)) Wallet.CashOut();
+            if (floor && floor.room && system && system.rider && !floor.room.Contains(system.rider.transform.position, 0.3f)) Wallet.CashOut();
             if (!string.IsNullOrEmpty(owedWords))
             {
                 if (CasinoStation.Active == owedAt) outcome = owedWords;
@@ -589,6 +680,12 @@ namespace Mountain
             owedAt = null;
             owedWords = null;
             settle = null;
+            if (sitAt && sitAt.game == CasinoGame.Poker && PokerNet.Online && Wallet.Chips != sitChips)
+            {
+                sitChips = Wallet.Chips;
+                lastBeat = Time.unscaledTime;
+                PokerNet.Send(new PokerMsg { Kind = PokerMsg.Kinds.Sit, Table = sitId, A = sitChips });
+            }
         }
 
         void Owe(CasinoStation at, int amount, string words, System.Action then = null)
@@ -685,19 +782,20 @@ namespace Mountain
                 else if (Button(new Rect(row.x, row.y, 300, row.height), free ? "Ücretsiz içki söyle" : "Garson yolda...", free)) drinks = true;
                 // F and Esc close the panel but leave you at the table; Boşluk then gets up.
                 if (!drinks) ui.Label(new Rect(row.x + 320, row.y, row.width - 540, row.height), "F / Esc: paneli kapat", 20, UiKit.Soft, TextAnchor.MiddleCenter);
-                if (Button(new Rect(row.xMax - 190, row.y, 190, row.height), "Kalk")) system.rider.StandUp();
+                if (Button(new Rect(row.xMax - 190, row.y, 190, row.height), "Kalk") && system && system.rider) system.rider.StandUp();
             }
             else if (Button(new Rect(row.xMax - 190, row.y, 190, row.height), "Kapat (F / Esc)")) system.Show(InteractionSystem.Screen_.None);
         }
 
         bool Order(CasinoFloor floor, string name, Emote emote)
         {
+            if (!system || !system.rider) return false;
             var rider = system.rider;
             if (!floor.CallWaiter(rider.transform.position, rider.Heading, () =>
                 {
-                    if (!floor.room || !floor.room.Contains(rider.transform.position)) return;
+                    if (!floor || !floor.room || !rider || !floor.room.Contains(rider.transform.position)) return;
                     rider.StartEmote(emote);
-                    system.Say($"{name} geldi. Afiyet olsun!");
+                    if (system) system.Say($"{name} geldi. Afiyet olsun!");
                 })) return false;
             system.Say($"{name} sipariş edildi  (ücretsiz)");
             // Friends in the room see the waiter come too.
@@ -810,7 +908,7 @@ namespace Mountain
         }
 
         static void LayBlackjack(CardStation table, IReadOnlyList<int> hand0, IReadOnlyList<int> hand1, IReadOnlyList<int> dealer,
-                                 bool split, bool over, int bet0, int bet1, int insurance)
+                                 bool split, bool over, int bet0, int bet1, int insurance, bool gesture = true)
         {
             if (hand0 != null)
             {
@@ -827,21 +925,19 @@ namespace Mountain
             table.Chips(0, bet0);
             table.Chips(1, bet1);
             table.Chips(2, insurance);
-            if (table.floor) table.floor.Gesture(1);
+            if (gesture && table.floor) table.floor.Gesture(1);
         }
 
-        void ShowBlackjack(CardStation table, bool fresh = false)
+        void SendBlackjack(CardStation table, bool fresh, bool sync = false)
         {
-            watchedCollect.Remove(table);
-            LayBlackjack(table, blackjack.Hands[0], blackjack.Split ? blackjack.Hands[1] : null, blackjack.Dealer,
-                         blackjack.Split, blackjack.Over, blackjack.Bets[0], blackjack.Bets[1], blackjack.Insurance);
             long flags = (fresh ? 1L : 0L)
                        | (blackjack.Split ? 2L : 0L)
                        | (blackjack.Over ? 4L : 0L)
                        | (blackjack.HandPayout[0] > 0 ? 8L : 0L)
                        | (blackjack.HandPayout[1] > 0 ? 16L : 0L)
                        | (blackjack.InsurancePayout > 0 ? 32L : 0L)
-                       | (blackjack.Payout > 0 ? 64L : 0L);
+                       | (blackjack.Payout > 0 ? 64L : 0L)
+                       | (sync ? 128L : 0L);
             PokerNet.Send(new PokerMsg
             {
                 Kind = PokerMsg.Kinds.Blackjack,
@@ -855,6 +951,14 @@ namespace Mountain
                 },
                 Chips = new[] { blackjack.Bets[0], blackjack.Bets[1], blackjack.Insurance, 0 }
             });
+        }
+
+        void ShowBlackjack(CardStation table, bool fresh = false)
+        {
+            watchedCollect.Remove(table);
+            LayBlackjack(table, blackjack.Hands[0], blackjack.Split ? blackjack.Hands[1] : null, blackjack.Dealer,
+                         blackjack.Split, blackjack.Over, blackjack.Bets[0], blackjack.Bets[1], blackjack.Insurance);
+            SendBlackjack(table, fresh);
             // The dealer's second card stays secret until the table has shown the end of the hand.
             blackjackHidden = BlackjackWords(false);
             blackjackOpen = blackjack.Over ? BlackjackWords(true) : blackjackHidden;
@@ -864,6 +968,7 @@ namespace Mountain
             bool first = blackjack.HandPayout[0] > 0, second = blackjack.HandPayout[1] > 0, insured = blackjack.InsurancePayout > 0;
             Owe(table, paid, blackjack.Result + (paid > 0 ? $"  (+{paid})" : ""), () =>
             {
+                if (!at || at.hands == null || at.hands.Length == 0 || !at.hands[0] || !at.shoe) return;
                 // Yours again, or the house's.
                 at.Collect(0, first ? at.hands[0].position : at.shoe.position);
                 at.Collect(1, second ? at.hands[0].position : at.shoe.position);
@@ -913,6 +1018,12 @@ namespace Mountain
             table.Chips(0, poker.Pot);
             pokerLine = PokerWords();
             if (!poker.Over) return;
+            if (poker.Payout == 0 && sitAt && sitAt.game == CasinoGame.Poker && PokerNet.Online && Wallet.Chips != sitChips)
+            {
+                sitChips = Wallet.Chips;
+                lastBeat = Time.unscaledTime;
+                PokerNet.Send(new PokerMsg { Kind = PokerMsg.Kinds.Sit, Table = sitId, A = sitChips });
+            }
             var at = table;
             bool won = poker.Payout > 0;
             // Otherwise the pot slides to the winning opponent (or whoever stayed in the hand).
@@ -920,8 +1031,11 @@ namespace Mountain
             if (poker.Winner <= 0)
                 for (int s = PokerTable.Seats - 1; s > 0; s--)
                     if (poker.In[s]) taker = s;
-            Owe(table, poker.Payout, poker.Result + (won ? $"  (+{poker.Payout})" : ""),
-                () => at.Collect(0, won ? at.hands[0].position : at.hands[taker].position));
+            Owe(table, poker.Payout, poker.Result + (won ? $"  (+{poker.Payout})" : ""), () =>
+            {
+                if (!at || at.hands == null || at.hands.Length <= taker || !at.hands[0] || !at.hands[taker]) return;
+                at.Collect(0, won ? at.hands[0].position : at.hands[taker].position);
+            });
         }
 
         /// <summary>Your hand so far and what the others last did.</summary>
@@ -958,7 +1072,7 @@ namespace Mountain
                 }
                 else if (Button(new Rect(area.x + 122, area.y, 200, 56), "BEKLE", ready)) PokerMove(PokerAction.Check);
                 SizeControls(area, ready);
-                if (poker.Shared)
+                if (handIds != null && poker.Shared)
                 {
                     string who = poker.TurnName;
                     int left = Mathf.Clamp(Mathf.CeilToInt(TurnSeconds - turnWaited), 0, (int)TurnSeconds);

@@ -101,7 +101,12 @@ namespace Mountain
                 // The invite code and status arrive a moment later: keep the page live, and
                 // redraw its buttons when hosting or joining has finished.
                 var phase = NetSession.Instance.State;
-                if (phase != shownPhase) { shownPhase = phase; BuildPage(); }
+                if (phase != shownPhase)
+                {
+                    if (nameField) NetSession.OwnName = nameField.text;
+                    shownPhase = phase;
+                    BuildPage();
+                }
                 foreach (var refresh in refreshers) refresh();
             }
             GameSettings.FollowScreen();
@@ -354,6 +359,7 @@ namespace Mountain
         {
             Title(GameSettings.T("Arkadaşlarla oyna", "Play with friends"), 52);
             var net = NetSession.Instance;
+            shownPhase = net.State;
             nameField = NameRow();
             var status = Label(panel, "", 24, Soft);
             Size(status.gameObject, 620f, 36f);
@@ -391,10 +397,13 @@ namespace Mountain
                 return copy;
             }
 
+            bool starting = net.State == NetSession.Phase.Starting;
             var host = MenuButton(GameSettings.T("Oyun kur, davet kodu al", "Host: get an invite code"), () => { NetSession.OwnName = nameField.text; net.Host(); BuildPage(); });
+            host.interactable = !starting;
             Note(GameSettings.T("veya arkadaşınızın davet kodunu girin:", "or type a friend's code:"));
             var field = CodeField();
-            MenuButton(GameSettings.T("Katıl", "Join"), () => { NetSession.OwnName = nameField.text; net.Join(field.text); BuildPage(); });
+            var join = MenuButton(GameSettings.T("Katıl", "Join"), () => { NetSession.OwnName = nameField.text; net.Join(field.text); BuildPage(); });
+            join.interactable = !starting;
             MenuButton(GameSettings.T("Geri", "Back"), () => Show(back));
             return host;
         }

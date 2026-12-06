@@ -50,23 +50,66 @@ namespace Mountain
     public static class PokerNet
     {
         static readonly Dictionary<int, Dictionary<ulong, int>> seated = new();
+        static readonly Dictionary<ulong, int> Empty = new();
+        static readonly Dictionary<CasinoStation, int> stationIds = new();
+        static UnityEngine.SceneManagement.Scene idScene;
+        static bool hasScene;
+        static int cachedMapId;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics()
+        {
+            seated.Clear();
+            stationIds.Clear();
+            idScene = default;
+            hasScene = false;
+            cachedMapId = 0;
+            Heard = null;
+            Dropped = null;
+            Cleared = null;
+        }
 
         /// <summary>A word arrived from a friend (never from ourselves).</summary>
         public static event Action<PokerMsg> Heard;
         /// <summary>A friend left the game.</summary>
         public static event Action<ulong> Dropped;
+        /// <summary>The online session ended and all remote seat rosters were cleared.</summary>
+        public static event Action Cleared;
 
         public static bool Online => NetSession.Online;
         public static ulong Me => NetSession.Online ? NetSession.LocalId : (ulong)Mathf.Max(0, NetSession.Slot);
 
+        static void EnsureScene()
+        {
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            if (hasScene && scene == idScene) return;
+            idScene = scene;
+            hasScene = true;
+            stationIds.Clear();
+            unchecked
+            {
+                int hash = 17;
+                string sceneName = scene.name ?? "";
+                foreach (char c in sceneName) hash = hash * 31 + c;
+                cachedMapId = hash;
+            }
+        }
+
         /// <summary>The same number for the same table on every machine: its map and its name.</summary>
         public static int TableId(CasinoStation station)
         {
-            string text = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name + "/" + station.name;
+            if (!station) return 0;
+            EnsureScene();
+            var key = station;
+            if (stationIds.TryGetValue(key, out int id)) return id;
             unchecked
             {
                 int hash = 23;
-                foreach (char c in text) hash = hash * 31 + c;
+                string sceneName = idScene.name ?? "";
+                foreach (char c in sceneName) hash = hash * 31 + c;
+                hash = hash * 31 + '/';
+                foreach (char c in station.name) hash = hash * 31 + c;
+                stationIds[key] = hash;
                 return hash;
             }
         }
@@ -80,14 +123,15 @@ namespace Mountain
 
         /// <summary>Friends known to sit at this table (not ourselves) and the chips they last said they had.</summary>
         public static IReadOnlyDictionary<ulong, int> Friends(int table) =>
-            seated.TryGetValue(table, out var group) ? group : new Dictionary<ulong, int>();
+            seated.TryGetValue(table, out var group) ? group : Empty;
 
         /// <summary>Whether any connected friend currently occupies this casino station.</summary>
         public static bool StationTaken(CasinoStation station)
         {
             if (!Online || !station || !NetSession.Instance) return false;
+            if (!seated.TryGetValue(TableId(station), out var group) || group.Count == 0) return false;
             var others = NetSession.Instance.Others;
-            foreach (var id in Friends(TableId(station)).Keys)
+            foreach (var id in group.Keys)
                 if (others.ContainsKey(id)) return true;
             return false;
         }
@@ -96,9 +140,10 @@ namespace Mountain
         public static bool HasEarlierFriend(CasinoStation station)
         {
             if (!Online || !station || !NetSession.Instance) return false;
+            if (!seated.TryGetValue(TableId(station), out var group) || group.Count == 0) return false;
             ulong mine = Me;
             var others = NetSession.Instance.Others;
-            foreach (var id in Friends(TableId(station)).Keys)
+            foreach (var id in group.Keys)
                 if (id < mine && others.ContainsKey(id)) return true;
             return false;
         }
@@ -130,12 +175,8 @@ namespace Mountain
         /// <summary>Same for everyone on one map: which casino a word is about.</summary>
         public static int MapId()
         {
-            unchecked
-            {
-                int hash = 17;
-                foreach (char c in UnityEngine.SceneManagement.SceneManager.GetActiveScene().name) hash = hash * 31 + c;
-                return hash;
-            }
+            EnsureScene();
+            return cachedMapId;
         }
 
         public static void Receive(PokerMsg msg)
@@ -149,6 +190,9 @@ namespace Mountain
             if (!seated.TryGetValue(msg.Table, out var group)) seated[msg.Table] = group = new Dictionary<ulong, int>();
             if (msg.Kind == PokerMsg.Kinds.Sit)
             {
+                // A player can only sit at one casino station at a time.
+                foreach (var pair in seated)
+                    if (pair.Key != msg.Table) pair.Value.Remove(msg.From);
                 bool news = !group.ContainsKey(msg.From);
                 group[msg.From] = msg.A;
                 // Someone new has come to a table we sit at: let them know we are here too.
@@ -165,6 +209,10 @@ namespace Mountain
             Dropped?.Invoke(who);
         }
 
-        public static void Forget() => seated.Clear();
+        public static void Forget()
+        {
+            seated.Clear();
+            Cleared?.Invoke();
+        }
     }
 }

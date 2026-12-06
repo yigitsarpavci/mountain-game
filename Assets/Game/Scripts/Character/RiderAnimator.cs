@@ -42,6 +42,8 @@ namespace Mountain
         [System.NonSerialized] public Emote puppetProp;
         /// <summary>The carried gear was already decided by whoever drives the figure (do not put it aside for sitting).</summary>
         [System.NonSerialized] public bool puppetCarryDecided;
+        /// <summary>For a figure with no motor: whether they are wearing a wingsuit (skis and poles off).</summary>
+        [System.NonSerialized] public bool puppetWingsuit;
 
         const float LegCentre = 0.9f;
         const float HarnessHeight = 1.25f;     // where the wing's risers hold the body, from the feet
@@ -644,8 +646,8 @@ namespace Mountain
             bool putAside = kind != MoveKind.Walk || (motor ? motor.Carrying == CarryStyle.Hidden || motor.Crashed || (motor.Seated && !motor.HoldingForLift) || IndoorArea.At(motor.transform.position) : !puppetCarryDecided && pose.Sit > 0.5f);
             var carrying = putAside ? MoveKind.Walk : motor ? motor.StoredGear : puppetCarry;
             // In the wingsuit the skis are off: the feet are bare in the suit's legs.
-            bool suited = motor && motor.Wingsuit;
-            if (suited) { skiing = false; carrying = MoveKind.Walk; }
+            bool suited = motor ? motor.Wingsuit : puppetWingsuit;
+            if (suited) { skiing = false; boarding = false; carrying = MoveKind.Walk; }
             SetActive(skiL.transform, skiing || carrying == MoveKind.Ski);
             SetActive(skiR.transform, skiing || carrying == MoveKind.Ski);
             SetActive(board.transform, boarding || carrying == MoveKind.Snowboard);

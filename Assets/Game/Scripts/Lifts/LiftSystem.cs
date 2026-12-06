@@ -104,10 +104,16 @@ namespace Mountain
 
         void Update()
         {
+            if (!rider) return;
             // The helicopter carries like a cabin (no lift line of its own): the gear is held too.
             rider.HoldingForLift = (waiting && !LiftLayout.OnSnowAllTheWay(waiting.Kind)) || (riding && !LiftLayout.OnSnowAllTheWay(riding.Kind))
                                    || (!riding && !waiting && rider.Carried && rider.CarriedBy == LiftKind.Gondola);
             rider.BarAmount = riding && !boardingCabin ? riding.BarLowered(carrier) : 0f;
+            if (GameMenu.IsOpen || GameMenu.ClosedFrame == Time.frameCount || MapView.IsOpen || PrototypeHud.HelpOpen || InteractionSystem.MenuOpen)
+            {
+                if (riding) riding.Rate = 1f;
+                return;
+            }
             if (riding) { UpdateRide(); return; }
             if (waiting) { UpdateWait(); return; }
 
@@ -183,7 +189,7 @@ namespace Mountain
             walkFromHeading = rider.Heading;
             rider.BeginCarry(waiting.Kind);
             rider.SetBoarding(true, false);
-            view.LookAhead();
+            if (view) view.LookAhead();
         }
 
         void WalkToChair(float dt)
@@ -221,7 +227,7 @@ namespace Mountain
                 : riding.Kind == LiftKind.Gondola ? ControlHints.RideCabin : ControlHints.RideHanging;
             // Online, everyone shares one lift clock; speeding the line locally would desync friends.
             riding.Rate = !boardingCabin && !NetSession.Online && LiftInput.Hurry() ? HurryFactor : 1f;
-            if (LiftInput.ViewPressed())
+            if (LiftInput.ViewPressed() && view)
             {
                 view.FirstPerson = !view.FirstPerson;
                 // Outside, start from a three-quarter view so rider and carrier are both clear.
@@ -294,8 +300,11 @@ namespace Mountain
                 riding.SetPassenger(-1, null);
             }
             riding = null;
-            view.FirstPerson = false;
-            view.LookAhead();
+            if (view)
+            {
+                view.FirstPerson = false;
+                view.LookAhead();
+            }
         }
 
         void FixedUpdate()
@@ -367,12 +376,15 @@ namespace Mountain
                 boardingCabin = true;
                 walkTimer = 0f;
                 rider.SetBoarding(true, false);
-                view.LookAhead();
+                if (view) view.LookAhead();
                 return;
             }
             riding.SetPassenger(carrier, rider.transform);
-            view.FirstPerson = !LiftLayout.OnSnowAllTheWay(riding.Kind);
-            view.LookAhead();
+            if (view)
+            {
+                view.FirstPerson = !LiftLayout.OnSnowAllTheWay(riding.Kind);
+                view.LookAhead();
+            }
         }
 
         void StepIntoCabin(float distance, float dt)
@@ -394,8 +406,11 @@ namespace Mountain
             boardingCabin = false;
             rider.SetBoarding(false, false);
             riding.SetPassenger(carrier, rider.transform);
-            view.FirstPerson = true;
-            view.LookAhead();
+            if (view)
+            {
+                view.FirstPerson = true;
+                view.LookAhead();
+            }
         }
 
         Vector3 RiderPoint(float distance)

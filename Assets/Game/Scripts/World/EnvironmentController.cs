@@ -112,9 +112,16 @@ namespace Mountain
         void Update()
         {
             // Playing together, the host chooses the hour and the weather.
-            bool mine = !NetSession.Online || NetSession.Slot == 0;
-            if (mine && EnvironmentInput.NextTimePressed()) time = (TimeOfDay)(((int)time + 1) % 4);
-            if (mine && EnvironmentInput.NextWeatherPressed()) weather = (Weather)(((int)weather + 1) % 5);
+            bool mine = !NetSession.Online || NetSession.IsHost;
+            bool menuBusy = GameMenu.IsOpen || GameMenu.ClosedFrame == Time.frameCount
+                            || MapView.IsOpen || PrototypeHud.HelpOpen || InteractionSystem.MenuOpen;
+            if (mine && !menuBusy)
+            {
+                bool changed = false;
+                if (EnvironmentInput.NextTimePressed()) { time = (TimeOfDay)(((int)time + 1) % 4); changed = true; }
+                if (EnvironmentInput.NextWeatherPressed()) { weather = (Weather)(((int)weather + 1) % 5); changed = true; }
+                if (changed && NetSession.IsHost) NetSession.BroadcastSky();
+            }
 
             Current = SkyState.Lerp(Current, SkyState.Compose(time, weather), 1f - Mathf.Exp(-1.6f * Time.deltaTime));
             Apply();

@@ -38,6 +38,7 @@ namespace Mountain
         Puppet puppet;
         NameTag tag;
         Transform holder, craft, mainRotor, tailRotor;
+        Renderer rotorBlur;
         Collider ground;
         FallFrame fall;
         float rotor;
@@ -126,7 +127,7 @@ namespace Mountain
             guessed = true;
             float over = Mathf.Min(at - end.SentAt, Ahead);
             end.Position += end.Velocity * over;
-            if (end.Heli) end.HeliAt += end.Velocity * over;
+            if (end.Heli && end.HeliStage == 3) end.HeliAt += end.Velocity * over;
             return end;
         }
 
@@ -179,6 +180,7 @@ namespace Mountain
 
             var animator = puppet.animator;
             animator.ShowMount(last.Kind);
+            animator.puppetWingsuit = last.Wingsuit;
             sounds ??= new RemoteSounds(puppet.transform, horse);
             sounds.Tick(last);
             // Gear that was put aside (indoors, sitting) is not on their back the instant they
@@ -249,11 +251,12 @@ namespace Mountain
                 fall.World = b;
             }
             fall.Present = last.Fall.Present;
-            for (int i = 0; i < RiderFall.GearCount; i++)
-            {
-                fall.At[i] = Vector3.Lerp(fall.At[i], last.Fall.At[i], k);
-                fall.Turn[i] = k >= 1f ? last.Fall.Turn[i] : Quaternion.Slerp(fall.Turn[i], last.Fall.Turn[i], k);
-            }
+            if (last.Fall.At != null && last.Fall.Turn != null)
+                for (int i = 0; i < RiderFall.GearCount; i++)
+                {
+                    fall.At[i] = Vector3.Lerp(fall.At[i], last.Fall.At[i], k);
+                    fall.Turn[i] = k >= 1f ? last.Fall.Turn[i] : Quaternion.Slerp(fall.Turn[i], last.Fall.Turn[i], k);
+                }
         }
 
         /// <summary>The snow, floor or deck under them, so their skis and boots lie on it.</summary>
@@ -396,19 +399,23 @@ namespace Mountain
                 rotorNoise = Voice3D.Make("Their Rotor", craft, new Vector3(0f, 2f, 0f), SoundBank.Get("rotor"), 110f, true, true);
                 mainRotor = Same(heli.mainRotor, heli.craft, craft);
                 tailRotor = Same(heli.tailRotor, heli.craft, craft);
+                var blur = heli.rotorBlur ? Same(heli.rotorBlur.transform, heli.craft, craft) : null;
+                rotorBlur = blur ? blur.GetComponent<Renderer>() : null;
                 craft.SetPositionAndRotation(last.HeliAt, last.HeliTurn);
             }
-            // In the same cabin as me (flying together) or winding up on the pad: one helicopter is enough.
+            // In the same cabin as me (flying together), winding up on the pad, or finishing drop hover: one helicopter is enough.
             var mine = HeliSki.Current;
-            bool sameFlight = mine && mine.Flying && mine.craft && mine.Seed != 0 && mine.Seed == last.HeliSeed
-                              && (mine.craft.position - last.HeliAt).sqrMagnitude < 25f * 25f;
-            bool onPad = mine && !mine.Flying && mine.craft && last.HeliStage is 1 or 2
+            bool sameFlight = mine && mine.Stage == 3 && mine.craft && mine.Seed != 0 && mine.Seed == last.HeliSeed
+                              && last.HeliStage == 3 && (mine.craft.position - last.HeliAt).sqrMagnitude < 25f * 25f;
+            bool onPad = mine && mine.craft && last.HeliStage is 1 or 2
                          && (mine.craft.position - last.HeliAt).sqrMagnitude < 4f;
-            bool shared = sameFlight || onPad;
+            bool atDrop = mine && mine.craft && mine.Seed != 0 && mine.Seed == last.HeliSeed
+                          && last.HeliStage == 4 && (mine.craft.position - last.HeliAt).sqrMagnitude < 9f;
+            bool shared = sameFlight || onPad || atDrop;
             craft.gameObject.SetActive(!shared);
             if (sameFlight && puppet)
             {
-                // Anchor to our shared cabin so network interpolation delay never leaves the friend trailing behind.
+                // Anchor to our shared cabin in flight so interpolation delay never leaves the friend trailing behind.
                 var localPos = Quaternion.Inverse(last.HeliTurn) * (last.Position - last.HeliAt);
                 var localRot = Quaternion.Inverse(last.HeliTurn) * last.Rotation;
                 puppet.transform.SetPositionAndRotation(mine.craft.position + mine.craft.rotation * localPos, mine.craft.rotation * localRot);
@@ -416,10 +423,18 @@ namespace Mountain
             // Already smooth: it comes from the same buffer as the rider.
             craft.SetPositionAndRotation(last.HeliAt, last.HeliTurn);
             rotor = Mathf.Repeat(rotor + dt * 2100f * last.HeliPower * last.HeliPower, 360f);
-            rotorNoise.level = 0.3f + 0.6f * last.HeliPower;
-            rotorNoise.Pitch = 0.5f + 0.5f * last.HeliPower;
+            if (rotorNoise)
+            {
+                rotorNoise.level = shared ? 0f : 0.3f + 0.6f * last.HeliPower;
+                rotorNoise.Pitch = 0.5f + 0.5f * last.HeliPower;
+            }
             if (mainRotor) mainRotor.localRotation = Quaternion.Euler(0f, rotor, 0f);
             if (tailRotor) tailRotor.localRotation = Quaternion.Euler(rotor * 1.9f, 0f, 0f);
+            if (rotorBlur)
+            {
+                rotorBlur.enabled = last.HeliPower > 0.55f;
+                rotorBlur.transform.localRotation = Quaternion.Euler(0f, rotor * 0.13f, 0f);
+            }
         }
 
         /// <summary>The part of a copy that answers to a part of the original.</summary>
@@ -431,9 +446,27 @@ namespace Mountain
             return copy.Find(path);
         }
 
+        static OnlineFigures cachedFigures;
+        static UnityEngine.SceneManagement.Scene figuresScene;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics()
+        {
+            cachedFigures = null;
+            figuresScene = default;
+        }
+
+        static OnlineFigures FindFigures()
+        {
+            if (cachedFigures) return cachedFigures;
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            if (figuresScene != scene) { figuresScene = scene; cachedFigures = Object.FindAnyObjectByType<OnlineFigures>(); }
+            return cachedFigures;
+        }
+
         bool Build()
         {
-            var figures = Object.FindAnyObjectByType<OnlineFigures>();
+            var figures = FindFigures();
             if (!figures || !figures.template) return false;
             holder = new GameObject($"Player {Id}").transform;
             puppet = Object.Instantiate(figures.template, holder);
@@ -457,6 +490,7 @@ namespace Mountain
             sounds = null;
             rotorNoise = null;
             mainRotor = tailRotor = null;
+            rotorBlur = null;
 
             DestroyTracks();
             var effects = Object.FindAnyObjectByType<SkiEffects>();

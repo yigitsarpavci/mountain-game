@@ -55,6 +55,12 @@ namespace Mountain
             view.enabled = false;
         }
 
+        void OnDisable()
+        {
+            if (view) view.enabled = false;
+            open = 0f;
+        }
+
         void OnDestroy()
         {
             if (mesh) Destroy(mesh);

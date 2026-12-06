@@ -89,6 +89,7 @@ namespace Mountain
 
         void OnDisable()
         {
+            if (IsOpen) GameSettings.MenuLite(false);
             IsOpen = false;
             pointerDown = false;
             dragged = false;

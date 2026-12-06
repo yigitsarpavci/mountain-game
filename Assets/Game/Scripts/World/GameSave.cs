@@ -100,7 +100,7 @@ namespace Mountain
         }
 
         /// <summary>A guest in someone else's game leaves their own save alone.</summary>
-        static bool Guest => NetSession.Online && NetSession.Slot > 0;
+        static bool Guest => NetSession.Online && !NetSession.IsHost;
 
         void Update()
         {

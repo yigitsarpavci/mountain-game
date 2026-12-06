@@ -29,6 +29,8 @@ namespace Mountain
 
         public static Color ColourOf(ulong player) => Colours[(int)(player % (ulong)Colours.Length)];
 
+        void Awake() => useGUILayout = false;
+
         void OnGUI()
         {
             if (Event.current.type != EventType.Repaint || GameMenu.IsOpen || MapView.IsOpen || InteractionSystem.MenuOpen || PrototypeHud.HelpOpen) return;

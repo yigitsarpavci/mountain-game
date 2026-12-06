@@ -38,11 +38,12 @@ namespace Mountain
         /// <param name="shift">How far along the spot's right the whole hand is moved (a split hand sits to one side).</param>
         public void Put(int hand, int place, int count, int value, bool faceUp, float spacing = 0.165f, float shift = 0f)
         {
+            if (!floor || !shoe || hands == null || hand < 0 || hand >= hands.Length || !hands[hand]) return;
             var spot = hands[hand];
             var to = spot.position + spot.right * (Offset(place, count, spacing) + shift) + Vector3.up * (0.004f + place * 0.0015f);
             if (!laid.TryGetValue((hand, place), out var item) || item.value != value)
             {
-                if (item != null) Destroy(item.card.gameObject);
+                if (item != null && item.card) Destroy(item.card.gameObject);
                 nextDeal = Mathf.Max(Time.time, nextDeal) + DealGap;
                 busyUntil = Mathf.Max(busyUntil, nextDeal + DealTime);
                 item = new Laid { card = floor.NewCard(value), value = value, up = faceUp, start = nextDeal, from = shoe.position };
@@ -72,7 +73,7 @@ namespace Mountain
 
         public void Chips(int spot, int amount)
         {
-            if (spot >= chipSpots.Length) return;
+            if (!floor || chipSpots == null || spot < 0 || spot >= chipSpots.Length || !chipSpots[spot]) return;
             bool has = stacks.TryGetValue(spot, out var current);
             if (has && current.amount == amount) return;
             if (has && current.stack) Destroy(current.stack.gameObject);
@@ -92,18 +93,20 @@ namespace Mountain
 
         public void Clear()
         {
-            foreach (var item in laid.Values) Destroy(item.card.gameObject);
+            foreach (var item in laid.Values)
+                if (item.card) Destroy(item.card.gameObject);
             laid.Clear();
             foreach (var (stack, _) in stacks.Values)
                 if (stack) Destroy(stack.gameObject);
             stacks.Clear();
+            nextDeal = busyUntil = 0f;
         }
 
         void Update()
         {
             foreach (var item in laid.Values)
             {
-                if (Time.time < item.start) continue;
+                if (!item.card || Time.time < item.start) continue;
                 if (!item.card.gameObject.activeSelf) item.card.gameObject.SetActive(true);
                 if (!item.heard)
                 {

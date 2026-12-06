@@ -60,7 +60,7 @@ namespace Mountain
         /// <summary>Chips are for the casino only: leaving with some, they are cashed out.</summary>
         void WatchTheDoor()
         {
-            if (!casino || !casino.room) return;
+            if (!casino || !casino.room || !rider) return;
             bool inside = casino.room.Contains(rider.transform.position, 0.3f);
             if (inCasino && !inside && Wallet.Chips > 0) Say($"Çıkarken fişleriniz bozduruldu: +{UiKit.FormatNumber(Wallet.CashOut())}");
             inCasino = inside;
@@ -126,11 +126,12 @@ namespace Mountain
                 }
             }
             // Standing up from a table leaves the game.
-            if (CasinoStation.Active && !rider.Sitting)
+            if (CasinoStation.Active && (!rider || !rider.Sitting))
             {
                 CasinoStation.Active = null;
                 if (Open == Screen_.Casino) Show(Screen_.None);
             }
+            if (!rider) return;
             // The pause menu has the keys; the press that closed it is not a "use" as well.
             if (GameMenu.IsOpen || GameMenu.ClosedFrame == Time.frameCount) return;
             var keys = Keyboard.current;

@@ -149,6 +149,7 @@ namespace Mountain
         public static bool TryRead(FastBufferReader r, out RiderState s)
         {
             s = new RiderState();
+            if (!r.TryBeginRead(1)) return false;
             r.ReadValueSafe(out byte format);
             if (format != Format) return false;
             r.ReadValueSafe(out s.SentAt);
@@ -205,9 +206,11 @@ namespace Mountain
         static void WriteFall(FastBufferWriter w, in FallFrame f)
         {
             var p = f.World;
-            foreach (var v in new[] { p.Hip, p.Chest, p.Head, p.HipL, p.HipR, p.KneeL, p.KneeR, p.FootL, p.FootR, p.ShoulderL,
-                                      p.ShoulderR, p.ElbowL, p.ElbowR, p.HandL, p.HandR, p.PoleTipL, p.PoleTipR, p.Gaze, p.KneeHint })
-                w.WriteValueSafe(v);
+            w.WriteValueSafe(p.Hip); w.WriteValueSafe(p.Chest); w.WriteValueSafe(p.Head);
+            w.WriteValueSafe(p.HipL); w.WriteValueSafe(p.HipR); w.WriteValueSafe(p.KneeL); w.WriteValueSafe(p.KneeR);
+            w.WriteValueSafe(p.FootL); w.WriteValueSafe(p.FootR); w.WriteValueSafe(p.ShoulderL); w.WriteValueSafe(p.ShoulderR);
+            w.WriteValueSafe(p.ElbowL); w.WriteValueSafe(p.ElbowR); w.WriteValueSafe(p.HandL); w.WriteValueSafe(p.HandR);
+            w.WriteValueSafe(p.PoleTipL); w.WriteValueSafe(p.PoleTipR); w.WriteValueSafe(p.Gaze); w.WriteValueSafe(p.KneeHint);
             w.WriteValueSafe(p.PelvisFacing);
             w.WriteValueSafe(p.ChestFacing);
             w.WriteValueSafe((byte)f.Present);
@@ -218,14 +221,12 @@ namespace Mountain
         static FallFrame ReadFall(FastBufferReader r)
         {
             var f = FallFrame.Empty();
-            var v = new Vector3[19];
-            for (int i = 0; i < v.Length; i++) r.ReadValueSafe(out v[i]);
-            var p = new RiderPose
-            {
-                Hip = v[0], Chest = v[1], Head = v[2], HipL = v[3], HipR = v[4], KneeL = v[5], KneeR = v[6], FootL = v[7], FootR = v[8],
-                ShoulderL = v[9], ShoulderR = v[10], ElbowL = v[11], ElbowR = v[12], HandL = v[13], HandR = v[14],
-                PoleTipL = v[15], PoleTipR = v[16], Gaze = v[17], KneeHint = v[18], Free = true
-            };
+            var p = new RiderPose { Free = true };
+            r.ReadValueSafe(out p.Hip); r.ReadValueSafe(out p.Chest); r.ReadValueSafe(out p.Head);
+            r.ReadValueSafe(out p.HipL); r.ReadValueSafe(out p.HipR); r.ReadValueSafe(out p.KneeL); r.ReadValueSafe(out p.KneeR);
+            r.ReadValueSafe(out p.FootL); r.ReadValueSafe(out p.FootR); r.ReadValueSafe(out p.ShoulderL); r.ReadValueSafe(out p.ShoulderR);
+            r.ReadValueSafe(out p.ElbowL); r.ReadValueSafe(out p.ElbowR); r.ReadValueSafe(out p.HandL); r.ReadValueSafe(out p.HandR);
+            r.ReadValueSafe(out p.PoleTipL); r.ReadValueSafe(out p.PoleTipR); r.ReadValueSafe(out p.Gaze); r.ReadValueSafe(out p.KneeHint);
             r.ReadValueSafe(out p.PelvisFacing);
             r.ReadValueSafe(out p.ChestFacing);
             f.World = p;

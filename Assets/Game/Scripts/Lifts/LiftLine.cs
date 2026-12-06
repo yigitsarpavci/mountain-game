@@ -212,6 +212,9 @@ namespace Mountain
         /// on a chair. Below zero when playing alone.</summary>
         public static double SharedTime = -1d;
 
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics() => SharedTime = -1d;
+
         /// <summary>Someone is stepping on: the carriers must not jump about under them yet.</summary>
         public bool Held { get; set; }
 
@@ -224,8 +227,8 @@ namespace Mountain
             if (SharedTime < 0d || !Mathf.Approximately(Rate, 1f)) return;
             float error = Mathf.Repeat((float)(SharedTime % period) - clock + period * 0.5f, period) - period * 0.5f;
             // Far out (just joined, or after hurrying a ride): jump, but never under the player.
-            if (Mathf.Abs(error) > 2f) { if (ridden < 0 && !Held) clock += error; }
-            else if (Mathf.Abs(error) > 0.05f) clock += Mathf.Sign(error) * Time.fixedDeltaTime * 0.1f;
+            if (Mathf.Abs(error) > 2f) { if (ridden < 0 && !Held) clock = Mathf.Repeat(clock + error, period); }
+            else if (Mathf.Abs(error) > 0.05f) clock = Mathf.Repeat(clock + Mathf.Sign(error) * Time.fixedDeltaTime * 0.1f, period);
         }
 
         /// <summary>Which carrier just crossed a point during the physics step now completing, or -1.</summary>
