@@ -37,8 +37,12 @@ namespace Mountain.EditorTools
             if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.WebGL)
                 EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.WebGL, BuildTarget.WebGL);
             Directory.CreateDirectory("Builds/Web");
-            PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Gzip;
-            // The browser unpacks the files itself (itch.io labels .gz files so it can). The
+            // Brotli (.br) avoids Apple Safari bug #247421: itch.io serves .data.gz with
+            // Content-Encoding: gzip + Content-Type: application/octet-stream, which Safari
+            // refuses to decompress on fetch(). itch.io serves .br over HTTPS with
+            // Content-Encoding: br, and Brotli also shrinks Web.data well under 200 MB.
+            PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Brotli;
+            // The browser unpacks the files itself (itch.io labels .br/.gz files so it can). The
             // page's own unpacking loaded the game through a temporary "blob:" address, which
             // failed in Safari: "both async and sync fetching of the wasm failed".
             PlayerSettings.WebGL.decompressionFallback = false;
@@ -69,6 +73,7 @@ namespace Mountain.EditorTools
         {
             const string anchor = "showBanner: unityShowBanner,";
             const string added = anchor + @"
+        autoSyncPersistentDataPath: true,
         devicePixelRatio: Math.min(window.devicePixelRatio || 1, 1.25),
         errorHandler: function(message) {
           if (String(message).trim() !== ""Script error."") return false;
