@@ -152,6 +152,13 @@ namespace Mountain
                 motor.FlightBank = bank;
                 var before = motor.Body.linearVelocity;
                 var after = WingsuitPhysics.Step(before, motor.Wind, motor.Throttle, bank, dt);
+                // Rocket wing: Shift lights the motor on the back while it has fuel.
+                motor.Rocketing = input.Sprint && motor.RocketFuel > 0f;
+                if (motor.Rocketing)
+                {
+                    after += WingsuitPhysics.Rocket(after, dt);
+                    motor.RocketFuel = Mathf.Max(0f, motor.RocketFuel - dt);
+                }
                 motor.Body.linearVelocity = after;
                 // The suit flies itself (gravity is in the step above): cancel the engine's own.
                 motor.Body.AddForce(-Physics.gravity, ForceMode.Acceleration);

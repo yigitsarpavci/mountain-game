@@ -41,7 +41,7 @@ namespace Mountain
         void Start()
         {
             Current = SkyState.Compose(time, weather);
-            snowfall = ParticleFactory.Create("Snowfall", transform, flakeMaterial, 6000, 0f,
+            snowfall = ParticleFactory.Create("Snowfall", transform, flakeMaterial, 12000, 0f,
                                               ParticleSystemSimulationSpace.World);
             ShapeFlakes();
             sparkles = ParticleFactory.Create("Ice Sparkles", transform, flakeMaterial, 220, 0f,
@@ -227,19 +227,81 @@ namespace Mountain
             // Spawn ahead of where the camera is heading, so fast riding stays inside the snowfall.
             var centre = eye.position + eye.forward * 11f + rider.Body.linearVelocity * 0.8f;
 
+            var night = Color.Lerp(Color.white, new Color(0.45f, 0.52f, 0.7f), Current.Night);
             for (int i = 0; i < count; i++)
             {
-                var at = centre + new Vector3(Random.Range(-17f, 17f), Random.Range(-4f, 11f), Random.Range(-17f, 17f));
+                // Three depths, as the eye sees a real snowfall: a few big soft flakes drifting
+                // past right in front of the face, the main fall round the rider, and far out a
+                // thick veil of tiny grains that greys the distance.
+                float layer = Random.value;
+                Vector3 at;
+                float size, life;
+                if (layer < 0.05f)
+                {
+                    at = eye.position + eye.forward * Random.Range(0.7f, 2.6f) + eye.right * Random.Range(-1.8f, 1.8f)
+                         + Vector3.up * Random.Range(-0.6f, 2.2f) + rider.Body.linearVelocity * 0.25f;
+                    size = Random.Range(0.025f, 0.05f);
+                    life = Random.Range(1.2f, 2f);
+                }
+                else if (layer < 0.68f)
+                {
+                    at = centre + new Vector3(Random.Range(-17f, 17f), Random.Range(-4f, 11f), Random.Range(-17f, 17f));
+                    // A few big wet clumps among many small grains.
+                    size = Random.value < 0.12f ? Random.Range(0.09f, 0.15f) : Random.Range(0.035f, 0.08f);
+                    life = Random.Range(2.2f, 3.4f);
+                }
+                else
+                {
+                    var ring = Random.insideUnitCircle.normalized * Random.Range(18f, 46f);
+                    at = eye.position + eye.forward * 18f + rider.Body.linearVelocity * 0.8f
+                         + new Vector3(ring.x, Random.Range(-6f, 16f), ring.y);
+                    size = Random.Range(0.06f, 0.11f);
+                    life = Random.Range(2.8f, 4f);
+                }
                 snowfall.Emit(new ParticleSystem.EmitParams
                 {
                     position = at,
+                    // Grains drop a little faster than the light crystals, and every flake wavers.
                     velocity = rider.Wind * Random.Range(0.7f, 1.2f)
-                               + new Vector3(Random.Range(-0.5f, 0.5f), Random.Range(-2.6f, -1.2f), Random.Range(-0.5f, 0.5f)),
-                    // A few big wet clumps among many small grains.
-                    startSize = Random.value < 0.12f ? Random.Range(0.09f, 0.15f) : Random.Range(0.035f, 0.08f),
+                               + new Vector3(Random.Range(-0.5f, 0.5f), Random.Range(-2.6f, -1.0f), Random.Range(-0.5f, 0.5f)),
+                    startSize = size,
                     rotation = Random.Range(0f, 360f),
-                    startLifetime = Random.Range(2.2f, 3.4f),
-                    startColor = Color.Lerp(Color.white, new Color(0.45f, 0.52f, 0.7f), Current.Night)
+                    startLifetime = life,
+                    startColor = night
+                }, 1);
+            }
+            Spindrift(eye);
+        }
+
+        float driftPending;
+
+        /// <summary>
+        /// Blowing snow: in a real wind loose grains stream along the surface in low, fast
+        /// ribbons even under a clear sky, thickest in the gusts.
+        /// </summary>
+        void Spindrift(Transform eye)
+        {
+            var wind = rider.Wind;
+            float strength = Mathf.InverseLerp(4f, 13f, new Vector2(wind.x, wind.z).magnitude);
+            if (strength <= 0f) return;
+            int count = SnowSprayPhysics.ConsumePending(ref driftPending, 260f * strength * strength, Time.deltaTime, 40);
+            var flatForward = new Vector3(eye.forward.x, 0f, eye.forward.z).normalized;
+            var night = Color.Lerp(Color.white, new Color(0.45f, 0.52f, 0.7f), Current.Night);
+            for (int i = 0; i < count; i++)
+            {
+                var at = eye.position + flatForward * Random.Range(2f, 22f) + new Vector3(Random.Range(-16f, 16f), 0f, Random.Range(-16f, 16f));
+                float ground = MountainShape.Height(at.x, at.z);
+                // Ribbons: the grains travel in bands that come and go across the slope.
+                if (Mathf.PerlinNoise(at.x * 0.08f + Time.time * 0.6f, at.z * 0.08f) < 0.45f) continue;
+                at.y = ground + Random.Range(0.02f, 0.9f) * Random.value;
+                snowfall.Emit(new ParticleSystem.EmitParams
+                {
+                    position = at,
+                    velocity = wind * Random.Range(1.0f, 1.5f) + Vector3.up * Random.Range(-0.2f, 0.5f),
+                    startSize = Random.Range(0.012f, 0.03f),
+                    rotation = Random.Range(0f, 360f),
+                    startLifetime = Random.Range(0.6f, 1.4f),
+                    startColor = night
                 }, 1);
             }
         }

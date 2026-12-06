@@ -372,34 +372,34 @@ namespace Mountain.EditorTools
 
             // Trees: light through the needles, darker inside the crown, each wood its own green.
             // Their snow is mostly modelled; this only dusts the boughs that face straight up.
-            if (Is("Pine", "FirGreen")) return Kind(variation: 0.35f, relief: 0f, gloss: 0.1f, snow: 0.25f, through: 0.6f, cavity: 0.6f);
+            if (Is("Pine", "FirGreen")) return Kind(variation: 0.35f, relief: 0f, gloss: 0.1f, snow: 0.6f, through: 0.6f, cavity: 0.6f);
             if (Is("PineNeedles")) return Kind(variation: 0.25f, relief: 0f, through: 0.5f, cavity: 0.5f);
             if (Is("SnowCap")) return Kind(size: 0.45f, relief: 0.3f, variation: 0.03f, gloss: 0.1f, scatter: 0.35f, scatterColour: ice);
             if (Is("Bark", "LogBark")) return Kind(size: 0.45f, relief: 0.8f, grain: 0.7f, variation: 0.2f, gloss: 0.2f, cavity: 0.15f);
 
             // Wood: grain running along the boards, boards a little unlike each other.
             if (Is("StationWood", "ChaletBeam", "ChaletBoards", "SignPost"))
-                return Kind(size: 0.9f, relief: 0.45f, grain: 0.85f, variation: 0.18f, gloss: 0.35f, snow: 0.15f);
+                return Kind(size: 0.9f, relief: 0.45f, grain: 0.85f, variation: 0.18f, gloss: 0.35f, snow: 0.35f);
             if (Is("CasinoWood", "CasinoTimber", "VillageDoor", "SignWood", "LogEnd", "Saddle"))
                 return Kind(size: 0.9f, relief: 0.35f, grain: 0.85f, variation: 0.12f, gloss: 0.3f);
 
             // Stone and render: rough, mottled, snow on every ledge and boulder top.
-            if (Is("Stone")) return Kind(size: 1.4f, relief: 0.9f, variation: 0.3f, gloss: 0.3f, snow: 0.75f, cavity: 0.2f);
-            if (Is("ChaletStone")) return Kind(size: 0.9f, relief: 0.7f, variation: 0.2f, gloss: 0.3f, snow: 0.5f, cavity: 0.1f);
-            if (Is("ChaletLedge")) return Kind(size: 0.8f, relief: 0.3f, variation: 0.1f, gloss: 0.2f, snow: 0.8f);
-            if (Is("VillageRoof", "ChaletShingle")) return Kind(size: 0.5f, relief: 0.5f, grain: 0.4f, variation: 0.2f, gloss: 0.3f, snow: 0.5f);
+            if (Is("Stone")) return Kind(size: 1.4f, relief: 0.9f, variation: 0.3f, gloss: 0.3f, snow: 0.92f, cavity: 0.2f);
+            if (Is("ChaletStone")) return Kind(size: 0.9f, relief: 0.7f, variation: 0.2f, gloss: 0.3f, snow: 0.7f, cavity: 0.1f);
+            if (Is("ChaletLedge")) return Kind(size: 0.8f, relief: 0.3f, variation: 0.1f, gloss: 0.2f, snow: 0.95f);
+            if (Is("VillageRoof", "ChaletShingle")) return Kind(size: 0.5f, relief: 0.5f, grain: 0.4f, variation: 0.2f, gloss: 0.3f, snow: 0.9f);
             if (name.StartsWith("Casino") && name.EndsWith("Wall")) return Kind(size: 0.8f, relief: 0.15f, variation: 0.06f);
-            if (name.EndsWith("Wall") || name.StartsWith("Back")) return Kind(size: 0.8f, relief: 0.25f, variation: 0.12f, gloss: 0.2f, snow: 0.5f);
+            if (name.EndsWith("Wall") || name.StartsWith("Back")) return Kind(size: 0.8f, relief: 0.25f, variation: 0.12f, gloss: 0.2f, snow: 0.65f);
 
             // Steel: faint rolling marks and smudges in the gloss, snow on the cross-members.
-            if (Is("LiftSteel", "LampSteel", "WroughtIron")) return Kind(size: 0.35f, relief: 0.12f, variation: 0.06f, gloss: 0.45f, snow: 0.3f);
+            if (Is("LiftSteel", "LampSteel", "WroughtIron")) return Kind(size: 0.35f, relief: 0.12f, variation: 0.06f, gloss: 0.45f, snow: 0.5f);
             if (Is("RailSteel", "Buckle", "Pole", "CasinoGold")) return Kind(size: 0.35f, relief: 0.05f, variation: 0.03f, gloss: 0.35f);
 
             // Painted things outdoors: a little weathered, snow on whatever is flat.
             if (Is("Cabin", "CabinTeal", "StallRed", "RackYellow", "SummitYellow", "PadPaint")
                 || name.StartsWith("Marker") || name.StartsWith("Shutter")
                 || Is("SignBlue", "SignRed", "SignBlack", "SignOrange", "SignGreen"))
-                return Kind(size: 0.4f, relief: 0.1f, variation: 0.06f, gloss: 0.25f, snow: 0.2f);
+                return Kind(size: 0.4f, relief: 0.1f, variation: 0.06f, gloss: 0.25f, snow: 0.4f);
             // Vehicles, helmets and boots: smooth even paint and plastic.
             if (Is("CarPaint", "SledPaint", "HeliRed", "HeliStripe", "WingA", "WingB", "Helmet", "HelmetF", "Boots", "SkiTop", "SkiBinding", "BoardTop",
                    "RailPaint", "BoxTop"))     // park features are ridden clean

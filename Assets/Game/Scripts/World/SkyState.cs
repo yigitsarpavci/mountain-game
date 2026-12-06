@@ -43,7 +43,7 @@ namespace Mountain
             {
                 Weather.Clear => (1f, 0f, 600f, 3900f, 0f, 1f, 1f),
                 Weather.Cloudy => (0.5f, 0.65f, 300f, 2100f, 0f, 4f, 1f),
-                Weather.Snowing => (0.48f, 0.7f, 45f, 420f, 550f, 3f, 1.25f),
+                Weather.Snowing => (0.48f, 0.7f, 45f, 420f, 800f, 4f, 1.25f),
                 Weather.Blizzard => (0.28f, 0.88f, 6f, 130f, 1500f, 14f, 1.35f),
                 _ => (0.55f, 0.82f, 5f, 105f, 0f, 1f, 1.05f)
             };

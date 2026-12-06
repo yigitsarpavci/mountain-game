@@ -223,7 +223,8 @@ namespace Mountain
                     Gait.Walk => "ADETA", Gait.Trot => "TIRIS", Gait.Canter => "EŞKİN", Gait.Gallop => "DÖRTNAL", _ => ""
                 };
             if (rider.Grinding) return "RAY";
-            if (rider.Wingsuit && !rider.Grounded) return "WINGSUIT";
+            if (rider.Wingsuit && !rider.Grounded)
+                return rider.Rocketing ? $"ROKET %{Mathf.RoundToInt(rider.RocketFuel / WingsuitPhysics.RocketSeconds * 100f)}" : "WINGSUIT";
             if (rider.WingOpen && !rider.Grounded) return "SÜZÜLÜŞ";
             if (!rider.IsSliding || !rider.Grounded) return rider.Climbing ? "TIRMANIŞ" : "";
             if (rider.Herringbone) return "TIRMANIŞ";

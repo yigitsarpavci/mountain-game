@@ -51,6 +51,9 @@ namespace Mountain
         public bool Wingsuit { get; private set; }
         /// <summary>The time the wingsuit was last opened (for the HUD).</summary>
         public float WingsuitSince { get; private set; }
+        /// <summary>Seconds of rocket left in the wingsuit's motor (Shift); refilled on the ground.</summary>
+        public float RocketFuel = WingsuitPhysics.RocketSeconds;
+        public bool Rocketing;
         public const float TakeOffSpeed = 9f;
         /// <summary>Flying: how far wing and rider are banked into the turn, degrees (positive = right).</summary>
         public float FlightBank { get; set; }
@@ -292,6 +295,8 @@ namespace Mountain
                     else if (Wingsuit && !Grounded && input.JumpPressed) { Wingsuit = false; WingOpen = true; input.JumpPressed = false; }
                 }
                 mode.Tick(this, input, dt);
+                if (!Wingsuit) Rocketing = false;
+                if (Grounded) RocketFuel = WingsuitPhysics.RocketSeconds;
                 if (Wingsuit && (Grounded || Crashed || !IsSkiing))
                 {
                     // Down on the snow in the suit: slow enough is a landing, faster a fall.

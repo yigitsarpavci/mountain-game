@@ -25,6 +25,7 @@ namespace Mountain
         readonly AtvVisual[] wheeled = new AtvVisual[3];
         HorseVisual horse;
         WingVisual wing;
+        WingsuitVisual suit;
         byte outfit, palette, skis, board;
 
         public RemoteRider(ulong id) { Id = id; }
@@ -114,6 +115,7 @@ namespace Mountain
             foreach (var vehicle in wheeled) if (vehicle) vehicle.feed = feed;
             if (horse) horse.feed = feed;
             if (wing) wing.feed = feed;
+            if (suit) suit.remoteOpen = last.Wingsuit && !last.Grounded;
         }
 
         void EaseFall(float k)
@@ -212,6 +214,7 @@ namespace Mountain
             wheeled[2] = animator.snowmobile ? animator.snowmobile.GetComponent<AtvVisual>() : null;
             horse = animator.horse ? animator.horse.GetComponent<HorseVisual>() : null;
             wing = puppet.GetComponent<WingVisual>();
+            suit = puppet.GetComponent<WingsuitVisual>();
             fall = FallFrame.Empty();
             fallShown = worn = false;
             craft = null;

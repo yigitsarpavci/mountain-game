@@ -55,6 +55,21 @@ namespace Mountain.Tests
         }
 
         [Test]
+        public void TheRocketWingClimbsOrSpeedsUpOnTheSameLine()
+        {
+            var v = Settle(0f, 0f, 20f);
+            var glide = v; var rocket = v;
+            for (int i = 0; i < 200; i++)
+            {
+                glide = WingsuitPhysics.Step(glide, Vector3.zero, 0f, 0f, 0.02f);
+                rocket = WingsuitPhysics.Step(rocket, Vector3.zero, 0f, 0f, 0.02f);
+                rocket += WingsuitPhysics.Rocket(rocket, 0.02f);
+            }
+            Assert.Greater(rocket.magnitude, glide.magnitude + 3f);
+            Assert.Greater(Glide(rocket), Glide(glide), "the motor flattens the glide");
+        }
+
+        [Test]
         public void LandingFastIsAFallButASlowTouchIsNot()
         {
             Assert.IsFalse(WingsuitPhysics.Survivable(new Vector3(0f, -8f, 40f), Vector3.up));

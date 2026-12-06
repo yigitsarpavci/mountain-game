@@ -56,7 +56,7 @@ Switch between maps anytime using the button inside the interactive map (`M`).
 - Air spins, flips, and grabs with trick scoring (stationary hops do not award points).
 - Park rail grinding with aligned entry and natural exit physics.
 - Sledding, horseback riding (slope-aware walk, trot, canter, gallop), speed-riding wing (dive/glide/stall aerodynamics), and heli-skiing on eastern off-piste powder.
-- **Wingsuit** flying (`I`): dive off a summit exit or out of a jump, bank through turns at about 140 km/h on a near 3:1 glide, flare, then open the canopy (`Space`) to land; touching down fast in the suit is a fall.
+- **Wingsuit** flying (`I`): dive off a summit exit or out of a jump, bank through turns at about 140 km/h on a near 3:1 glide, flare, then open the canopy (`Space`) to land; touching down fast in the suit is a fall. Hold `Shift` for the rocket wing: a few seconds of push from a back-mounted motor, refilled on the ground. Other online players see the suit too.
 - **Race courses** with timing gates: slalom, giant slalom and super-G set on real runs, red and blue poles that bend when hit, missed-gate penalties and a best time kept for each course.
 - ATV, car, and snowmobile with snow-traction acceleration, braking, and obstacle collision handling.
 - Carrying skis/snowboards in hand or strapped to the back; crash animations with detaching gear and fall-height checks across all modes.

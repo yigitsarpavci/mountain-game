@@ -21,7 +21,7 @@ namespace Mountain
 
         public Vector3 BodyAt;              // the body inside the figure: flips, hanging from the wing
         public Quaternion BodyTurn;
-        public bool Grounded, WingOpen, CarryOnBack;
+        public bool Grounded, WingOpen, CarryOnBack, Wingsuit;
         public MoveKind Carry;              // skis or board in the hand or on the back (Walk: none)
         public Emote Prop;
         public byte Outfit, Palette, SkiDesign, BoardDesign;
@@ -54,6 +54,7 @@ namespace Mountain
                 BodyTurn = animator && animator.body ? animator.body.localRotation : Quaternion.identity,
                 Grounded = rider.Grounded,
                 WingOpen = rider.WingOpen,
+                Wingsuit = rider.Wingsuit,
                 CarryOnBack = rider.CarryOnBack && !rider.HoldingForLift,
                 Carry = aside ? MoveKind.Walk : rider.StoredGear,
                 Prop = rider.Emote,
@@ -89,7 +90,7 @@ namespace Mountain
             var p = Pose;
             int flags = (Crashed ? 1 : 0) | (Carried ? 2 : 0) | (p.Skiing ? 4 : 0) | (p.Board ? 8 : 0) | (p.Atv ? 16 : 0)
                         | (p.Chair ? 32 : 0) | (p.Sledging ? 64 : 0) | (p.Mounted ? 128 : 0) | (p.Platter ? 256 : 0) | (p.Eating ? 512 : 0)
-                        | (Grounded ? 1024 : 0) | (WingOpen ? 2048 : 0) | (CarryOnBack ? 4096 : 0) | (Heli ? 8192 : 0);
+                        | (Grounded ? 1024 : 0) | (WingOpen ? 2048 : 0) | (CarryOnBack ? 4096 : 0) | (Heli ? 8192 : 0) | (Wingsuit ? 16384 : 0);
             w.WriteValueSafe(flags);
             foreach (float f in Floats(p)) w.WriteValueSafe(f);
             w.WriteValueSafe(p.Grip);
@@ -124,6 +125,7 @@ namespace Mountain
             s.WingOpen = (flags & 2048) != 0;
             s.CarryOnBack = (flags & 4096) != 0;
             s.Heli = (flags & 8192) != 0;
+            s.Wingsuit = (flags & 16384) != 0;
             var p = new PoseInput
             {
                 Skiing = (flags & 4) != 0, Board = (flags & 8) != 0, Atv = (flags & 16) != 0, Chair = (flags & 32) != 0,
@@ -187,7 +189,7 @@ namespace Mountain
         }
 
         // The pose's numbers, in a fixed order on both ends.
-        const int FloatCount = 43;
+        const int FloatCount = 44;
 
         static float[] Floats(in PoseInput p) => new[]
         {
@@ -195,7 +197,7 @@ namespace Mountain
             p.WalkPhase, p.Run, p.Compress, p.Pitch, p.Sit, p.Rope, p.Bar, p.Wing, p.SpeedBar, p.Climb,
             p.HandCarry, p.BrakeTurn, p.RailAcross, p.Switch, p.Spin, p.Flip, p.Windmill, p.Land, p.Drag, p.Herringbone,
             p.PushPhase, p.Plant, p.PlantSide, p.Hold, p.Sip, p.Chew, p.Still, p.Look, p.Hill, p.Uphill,
-            p.DragSide, p.Style, p.Bounce
+            p.DragSide, p.Style, p.Bounce, p.Fly
         };
 
         static void SetFloats(ref PoseInput p, float[] v)
@@ -209,7 +211,7 @@ namespace Mountain
             p.Flip = v[i++]; p.Windmill = v[i++]; p.Land = v[i++]; p.Drag = v[i++]; p.Herringbone = v[i++];
             p.PushPhase = v[i++]; p.Plant = v[i++]; p.PlantSide = v[i++]; p.Hold = v[i++]; p.Sip = v[i++]; p.Chew = v[i++];
             p.Still = v[i++]; p.Look = v[i++]; p.Hill = v[i++]; p.Uphill = v[i++];
-            p.DragSide = v[i++]; p.Style = v[i++]; p.Bounce = v[i];
+            p.DragSide = v[i++]; p.Style = v[i++]; p.Bounce = v[i++]; p.Fly = v[i];
         }
     }
 

@@ -147,7 +147,7 @@ namespace Mountain.EditorTools
             var suit = rider.gameObject.AddComponent<WingsuitVisual>();
             suit.motor = rider;
             suit.cloth = MakeMaterial("WingsuitCloth", new Color(0.95f, 0.78f, 0.05f), 0.3f);
-            BuildOnlineFigure(casinoFloor.crowd.template, wing, jacket, dark);
+            BuildOnlineFigure(casinoFloor.crowd.template, wing, suit.cloth, jacket, dark);
             BuildHeli(rider, flake, casinoFloor.crowd);
             SummitBuilder.Build(Folder, MakeMaterial, MakeGlass, MakePlanks(), casinoFloor.crowd);
 
@@ -713,7 +713,7 @@ namespace Mountain.EditorTools
 
         /// <summary>The pattern for other players online: a live-posed person who also owns every
         /// mount and a wing, all hidden until their owner uses them.</summary>
-        static void BuildOnlineFigure(Puppet person, WingVisual wing, Material jacket, Material dark)
+        static void BuildOnlineFigure(Puppet person, WingVisual wing, Material suitCloth, Material jacket, Material dark)
         {
             var copy = Object.Instantiate(person);
             copy.name = "Online Figure";
@@ -722,6 +722,7 @@ namespace Mountain.EditorTools
             theirs.first = wing.first;
             theirs.second = wing.second;
             theirs.line = wing.line;
+            copy.gameObject.AddComponent<WingsuitVisual>().cloth = suitCloth;
             copy.gameObject.SetActive(false);
             new GameObject("Online Figures").AddComponent<OnlineFigures>().template = copy;
         }

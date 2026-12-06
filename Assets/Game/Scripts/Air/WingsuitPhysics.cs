@@ -15,7 +15,14 @@ namespace Mountain
         const float DragZero = 0.111f, Induced = 0.309f;        // best lift over drag ~2.7 at lift 0.6
         public const float LiftDive = 0.22f, LiftCruise = 0.6f, LiftFlare = 1.05f;
         public const float MostBank = 50f;                          // deg
-        public const float SafeLanding = 14f;                       // m/s: faster than this on the snow is a fall
+        public const float SafeLanding = 14f;
+        // Rocket wing: a small motor on the back that pushes along the flight path for a few seconds.
+        public const float RocketPush = 11f;                        // m/s^2
+        public const float RocketSeconds = 7f;                      // a full tank, refilled on the ground
+
+        /// <summary>The rocket's push for one step, along the flight path, while there is fuel.</summary>
+        public static Vector3 Rocket(Vector3 velocity, float dt) =>
+            velocity.sqrMagnitude > 0.25f ? velocity.normalized * (RocketPush * dt) : Vector3.zero;                       // m/s: faster than this on the snow is a fall
 
         public static float Lift(float pitch) =>
             pitch >= 0f ? Mathf.Lerp(LiftCruise, LiftDive, pitch) : Mathf.Lerp(LiftCruise, LiftFlare, -pitch);

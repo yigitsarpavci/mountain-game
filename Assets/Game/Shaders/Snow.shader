@@ -122,7 +122,7 @@ Shader "Mountain/Snow"
                 half glint = smoothstep(0.942h, 0.996h, ndh);
                 glint *= glint;
 
-                half density = (half)smoothstep(0.75, 0.94, Hash(cell + seedOffset + 23.1));
+                half density = (half)smoothstep(0.66, 0.9, Hash(cell + seedOffset + 23.1));
                 return glint * spot * density * nyquist;
             }
 
@@ -289,7 +289,7 @@ Shader "Mountain/Snow"
                     const float sparkleDist = 32.0;
                 #else
                     const float shadowDetailDist = 145.0;
-                    const float sparkleDist = 42.0;
+                    const float sparkleDist = 75.0;
                 #endif
 
                 // HLSL has no ?: between two structs.
@@ -314,10 +314,14 @@ Shader "Mountain/Snow"
                     #if defined(SHADER_API_GLES3) || defined(SHADER_API_MOBILE)
                         half glint = SparkleOctave(wp, 0.24, footprint, baseN, halfVec, 0.0);
                     #else
-                        half glint = SparkleOctave(wp, 0.13, footprint, baseN, halfVec, 0.0) * 0.95h
-                                   + SparkleOctave(wp, 0.30, footprint, baseN, halfVec, 41.2) * 0.70h;
+                        // Single grains at your feet, crystals a stride away, and further out the
+                        // big glints of wind crust: real snow glitters grain by grain at every range.
+                        half glint = SparkleOctave(wp, 0.065, footprint, baseN, halfVec, 77.7) * 0.85h
+                                   + SparkleOctave(wp, 0.13, footprint, baseN, halfVec, 0.0) * 0.95h
+                                   + SparkleOctave(wp, 0.30, footprint, baseN, halfVec, 41.2) * 0.75h
+                                   + SparkleOctave(wp, 0.62, footprint, baseN, halfVec, 19.9) * 0.6h;
                     #endif
-                    half distFade = saturate((half)(1.0 - distanceToEye / sparkleDist));
+                    half distFade = sqrt(saturate((half)(1.0 - distanceToEye / sparkleDist)));
                     half powderBoost = lerp(1.18h, 0.72h, groomed);
                     surface.emission += sun.color * (glint * _Glitter * sunVis * saturate(rawNdotL * 3.5h)
                                                      * distFade * powderBoost * 1.6h);

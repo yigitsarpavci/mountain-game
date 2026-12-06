@@ -74,7 +74,7 @@ namespace Mountain
             (0, "KAYAK VE SÜRÜŞ", new[] { ("W · S", "Hızlan, çömel / fren"), ("A · D", "Dönüş, direksiyon") }),
             (1, "TAKIM VE BİNEK (dururken)", new[] { ("E", "Kayak giy / çıkar"), ("B", "Snowboard giy / çıkar"), ("N", "Taşıma: elde / sırtta / gizli"),
                                                      ("V X Y", "ATV / araba / kar motoru"), ("L", "Kızak"), ("P", "At (Shift: dörtnal)") }),
-            (1, "HAVADA VE RAYDA", new[] { ("O", "Kayakla kanat aç / kapat"), ("I", "Wingsuit: atla · Boşluk: paraşüt"), ("Shift + W S / Q", "Takla / tutuş"), ("A D · Boşluk", "Rayda çevir · atla") }),
+            (1, "HAVADA VE RAYDA", new[] { ("O", "Kayakla kanat aç / kapat"), ("I", "Wingsuit · Shift: roket · Boşluk: paraşüt"), ("Shift + W S / Q", "Takla / tutuş"), ("A D · Boşluk", "Rayda çevir · atla") }),
             (2, "ÇARŞI VE LİFT", new[] { ("F", "Kullan, otur, lifte bin"), ("Z · P", "Liftte: ışınlan · görünüm"), ("Shift", "Lift ve heliyi hızlandır"),
                                          ("J · U", "İçki · sigara (her yerde)") }),
             (2, "KAMERA VE DÜNYA", new[] { ("Fare", "Sürükle: etrafa bak"), ("Tekerlek", "Yaklaş / uzaklaş"), ("C · F5", "Ortala · birinci şahıs"),

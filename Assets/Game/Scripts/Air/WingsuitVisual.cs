@@ -10,6 +10,8 @@ namespace Mountain
     {
         public RiderMotor motor;
         public Material cloth;
+        /// <summary>For another player's figure, which has no motor: whether their suit is spread.</summary>
+        public bool remoteOpen;
 
         RiderAnimator animator;
         Mesh mesh;
@@ -61,8 +63,9 @@ namespace Mountain
 
         void LateUpdate()
         {
-            if (!motor || !animator || !animator.body || !view) return;
-            open = Mathf.MoveTowards(open, motor.Wingsuit && !motor.Grounded ? 1f : 0f, Time.deltaTime * 3f);
+            if (!animator || !animator.body || !view) return;
+            bool spread = motor ? motor.Wingsuit && !motor.Grounded : remoteOpen;
+            open = Mathf.MoveTowards(open, spread ? 1f : 0f, Time.deltaTime * 3f);
             view.enabled = open > 0.01f;
             if (!view.enabled) return;
             var p = animator.Drawn;
