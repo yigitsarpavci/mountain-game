@@ -749,10 +749,12 @@ namespace Mountain
             float reach = 1f + 0.22f * style;
             Vector3 Arm(Vector3 shoulder, float side, float s, float sFore, out Vector3 bend)
             {
-                float angle = s * Mathf.Lerp(22f, 40f, run) * reach - Mathf.Lerp(4f, 2f, run);
-                float flex = Mathf.Lerp(14f, 80f, run) + 7f * style * (1f - run) + Mathf.Max(0f, sFore) * Mathf.Lerp(26f, 28f, run) * reach
-                             - Mathf.Max(0f, -sFore) * Mathf.Lerp(6f, 14f, run);
-                float outward = Mathf.Lerp(8f, 5f, run);
+                float angle = s * Mathf.Lerp(22f, 36f, run) * reach - Mathf.Lerp(4f, 2f, run);
+                // Running the elbow stays folded near a right angle and only breathes a little: opening
+                // at the back of the swing, closing as the hand comes up to the chest.
+                float flex = Mathf.Lerp(14f, 88f, run) + 7f * style * (1f - run) + Mathf.Max(0f, sFore) * Mathf.Lerp(26f, 9f, run) * reach
+                             - Mathf.Max(0f, -sFore) * Mathf.Lerp(6f, 22f, run);
+                float outward = Mathf.Lerp(8f, 3f, run);
                 var upperDir = Quaternion.Euler(0f, 0f, side * outward) * Quaternion.Euler(-angle, 0f, 0f) * Vector3.down;
                 // The forearm comes in a little toward the body as it bends.
                 var foreDir = Quaternion.Euler(0f, 0f, side * outward * (1f - 0.9f * Mathf.Sin(flex * Mathf.Deg2Rad)))
@@ -762,7 +764,7 @@ namespace Mountain
                 return elbow + foreDir * ForeArm;
             }
             // Running, the swinging foot reaches forward earlier than a plain sine, so the arms lead too.
-            float armPhase = i.WalkPhase - 0.18f + 0.78f * run;
+            float armPhase = i.WalkPhase - 0.18f + 0.4f * run;
             float armSwing = Mathf.Sin(armPhase);
             float foreSwing = Mathf.Sin(armPhase - Mathf.Lerp(0.5f, 0.3f, run));
             handL = Vector3.Lerp(handL, Arm(p.ShoulderL, -1f, -armSwing, -foreSwing, out bendL), amount);
