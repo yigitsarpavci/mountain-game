@@ -105,25 +105,41 @@ namespace Mountain
     }
 
     /// <summary>
-    /// Texas hold'em against three others with free bet sizes. Everyone puts in the ante; on
-    /// each of the four rounds you speak first and may check or bet any amount from the
-    /// ante up to the pot (or all the chips you have). Against a bet you may call, raise or
-    /// fold; there are at most three bets or raises a round. The others work out their
-    /// hands, count the pot odds and sometimes bluff (see PokerBrain). Pure rules with no
-    /// scene, so they can be tested.
+    /// Texas hold'em at a table of four seats: friends take the seats they sit in and the
+    /// others are played by the table. Everyone puts in the ante; on each of the four rounds
+    /// the seats speak in turn and may check or bet any amount from the ante up to the pot
+    /// (or all the chips they have). Against a bet they may call, raise or fold; there are at
+    /// most three bets or raises a round. The table's own players work out their hands, count
+    /// the pot odds and sometimes bluff (see PokerBrain). Pure rules with no scene, so they
+    /// can be tested.
+    /// 
+    /// Every machine runs the same table from the same seed and is told each friend's move in
+    /// turn, so all of them stay in step. Seats are numbered the same everywhere inside; what
+    /// a machine reads (Hands, In, Said, Put, Winner) is turned so that its own seat is 0.
     /// </summary>
     public class PokerTable
     {
         public const int Seats = PokerGame.Seats;
         public const int MaxRaises = 3;
         public static string[] SeatNames => PokerGame.SeatNames;
-        static readonly float[] Aggression = { 0f, 0.5f, 0.3f, 0.7f };
-        static readonly float[] Bluffing = { 0f, 0.1f, 0.04f, 0.18f };
+        static readonly string[] BotNames = { "Ada", "Mira", "Kaya", "Deniz" };
+        static readonly float[] Aggression = { 0.4f, 0.5f, 0.3f, 0.7f };
+        static readonly float[] Bluffing = { 0.08f, 0.1f, 0.04f, 0.18f };
 
-        readonly Random random;
+        public enum Act { Fold, Check, Bet, Call, Raise }
+
+        Random random;
         readonly List<int> deck = new();
         readonly bool[] acted = new bool[Seats];
+        // Inside, seats are the same on every machine.
+        readonly List<int>[] cards = { new(), new(), new(), new() };
+        readonly bool[] inHand = new bool[Seats];
+        readonly bool[] human = new bool[Seats];
+        readonly int[] stack = new int[Seats], paid = new int[Seats], put = new int[Seats], won = new int[Seats];
+        readonly string[] said = new string[Seats], names = new string[Seats];
+        int me;
 
+        // What this machine reads, with its own seat as 0.
         public readonly List<int>[] Hands = { new(), new(), new(), new() };
         public readonly List<int> Board = new();
         public readonly bool[] In = new bool[Seats];
@@ -134,20 +150,27 @@ namespace Mountain
         public PokerGame.Street Round { get; private set; }
         public int Stake { get; private set; }
         public int Pot { get; private set; }
-        public int PlayerPaid { get; private set; }
+        public int PlayerPaid => paid[me];
         public bool Over { get; private set; } = true;
         public bool Folded { get; private set; }
         public bool Showdown { get; private set; }
-        public int Payout { get; private set; }
+        public int Payout => won[me];
         public int Winner { get; private set; } = -1;
         public string Result { get; private set; } = "";
+        /// <summary>True while friends sit at this hand.</summary>
+        public bool Shared { get; private set; }
 
-        int turn, streetBet, lastRaise, raises, playerChips;
+        int turn, streetBet, lastRaise, raises;
 
         public PokerTable(Random random) => this.random = random;
 
         /// <summary>The fewest chips that may sit down: the ante and a bet or two.</summary>
         public static int MostExposure(int stake) => stake * 5;
+
+        int Seat(int shown) => (me + shown) % Seats;
+        int Shown(int seat) => (seat - me + Seats) % Seats;
+        public string NameAt(int shown) => shown == 0 ? SeatNames[0] : names[Seat(shown)];
+        public bool IsPlayer(int shown) => human[Seat(shown)];
 
         int Draw()
         {
@@ -157,10 +180,29 @@ namespace Mountain
         }
 
         /// <param name="playerChips">The chips you have when the cards are dealt, the ante included.</param>
-        public void Deal(int stake, int playerChips)
+        public void Deal(int stake, int playerChips) =>
+            DealTable(stake, null, 0, new[] { playerChips, 0, 0, 0 }, new string[Seats]);
+
+        /// <param name="seed">The shuffle and the table's decisions: the same on every machine. Null: this machine's own.</param>
+        /// <param name="mySeat">Where this machine sits.</param>
+        /// <param name="chips">For each seat: a friend's chips (the ante included), or 0 for a seat the table plays.</param>
+        /// <param name="friendNames">What each friend is called.</param>
+        public void DealTable(int stake, int? seed, int mySeat, int[] chips, string[] friendNames)
         {
+            if (seed.HasValue) random = new Random(seed.Value);
+            me = mySeat;
             Stake = stake;
-            this.playerChips = playerChips;
+            Shared = false;
+            int friends = 0;
+            for (int s = 0; s < Seats; s++)
+            {
+                human[s] = chips[s] > 0;
+                stack[s] = chips[s];
+                paid[s] = human[s] ? stake : 0;
+                names[s] = human[s] ? (friendNames != null && friendNames[s] != null ? friendNames[s] : "Oyuncu") : BotNames[s];
+                if (human[s]) friends++;
+            }
+            Shared = friends > 1;
             deck.Clear();
             for (int c = 0; c < 52; c++) deck.Add(c);
             for (int i = deck.Count - 1; i > 0; i--)
@@ -171,20 +213,21 @@ namespace Mountain
             Board.Clear();
             for (int s = 0; s < Seats; s++)
             {
-                Hands[s].Clear();
-                Hands[s].Add(Draw());
-                Hands[s].Add(Draw());
-                In[s] = true;
-                Said[s] = "";
+                cards[s].Clear();
+                cards[s].Add(Draw());
+                cards[s].Add(Draw());
+                inHand[s] = true;
+                said[s] = "";
+                won[s] = 0;
             }
             Round = PokerGame.Street.PreFlop;
             Pot = stake * Seats;
-            PlayerPaid = stake;
             Over = Folded = Showdown = false;
-            Payout = 0;
             Winner = -1;
             Result = "";
             ResetStreet();
+            Advance();
+            Mirror();
         }
 
         /// <summary>For tests: puts cards in the hands and on the board, and takes them out of the deck.</summary>
@@ -192,20 +235,34 @@ namespace Mountain
         {
             for (int s = 0; s < hands.Count; s++)
             {
-                Hands[s].Clear();
-                Hands[s].AddRange(hands[s]);
+                cards[s].Clear();
+                cards[s].AddRange(hands[s]);
             }
             var used = new HashSet<int>();
-            foreach (var hand in Hands) foreach (int c in hand) used.Add(c);
+            foreach (var hand in cards) foreach (int c in hand) used.Add(c);
             foreach (int c in nextBoard) used.Add(c);
             deck.RemoveAll(c => used.Contains(c));
             // The next board cards come off the end of the deck, the first one last.
             for (int i = nextBoard.Count - 1; i >= 0; i--) deck.Add(nextBoard[i]);
+            Mirror();
+        }
+
+        void Mirror()
+        {
+            for (int d = 0; d < Seats; d++)
+            {
+                int s = Seat(d);
+                Hands[d].Clear();
+                Hands[d].AddRange(cards[s]);
+                In[d] = inHand[s];
+                Said[d] = said[s];
+                Put[d] = put[s];
+            }
         }
 
         void ResetStreet()
         {
-            Array.Clear(Put, 0, Put.Length);
+            Array.Clear(put, 0, put.Length);
             Array.Clear(acted, 0, acted.Length);
             streetBet = 0;
             lastRaise = 0;
@@ -214,15 +271,24 @@ namespace Mountain
         }
 
         // ----- what you may do -----
-        public int PlayerLeft => Math.Max(0, playerChips - PlayerPaid);
-        public int ToCall => Over ? 0 : Math.Max(0, streetBet - Put[0]);
-        /// <summary>The most any bet this round may come to: you must always be able to meet it.</summary>
-        int MaxTotal => Put[0] + PlayerLeft;
+        int Left(int seat) => Math.Max(0, stack[seat] - paid[seat]);
+        /// <summary>The most a seat's total in this round may come to: every friend still in must be able to meet it.</summary>
+        int MaxTotalFor(int seat)
+        {
+            int most = int.MaxValue;
+            for (int s = 0; s < Seats; s++)
+                if (human[s] && inHand[s]) most = Math.Min(most, put[s] + Left(s));
+            if (most == int.MaxValue) most = put[seat] + Left(seat);
+            return most;
+        }
+
+        public int PlayerLeft => Left(me);
+        public int ToCall => Over ? 0 : Math.Max(0, streetBet - put[me]);
         public int MinBet => Stake;
-        public int MaxBet => Math.Min(MaxTotal, Pot);
+        public int MaxBet => Math.Min(MaxTotalFor(me), Pot);
         public int MinRaiseTo => streetBet + Math.Max(lastRaise, Stake);
-        public int MaxRaiseTo => Math.Min(MaxTotal, streetBet + Pot + ToCall);
-        public bool Waiting => !Over && turn == 0;
+        public int MaxRaiseTo => Math.Min(MaxTotalFor(me), streetBet + Pot + ToCall);
+        public bool Waiting => !Over && human[me] && inHand[me] && turn == me;
         public bool CanBet => Waiting && streetBet == 0 && raises < MaxRaises && MaxBet >= MinBet;
         public bool CanRaise => Waiting && streetBet > 0 && raises < MaxRaises && MaxRaiseTo >= MinRaiseTo;
 
@@ -239,11 +305,11 @@ namespace Mountain
 
         void Commit(int seat, int total)
         {
-            int pay = total - Put[seat];
+            int pay = total - put[seat];
             if (pay <= 0) return;
-            Put[seat] = total;
+            put[seat] = total;
             Pot += pay;
-            if (seat == 0) PlayerPaid += pay;
+            if (human[seat]) paid[seat] += pay;
         }
 
         void Aggress(int seat, int total, string words)
@@ -254,56 +320,76 @@ namespace Mountain
             raises++;
             Array.Clear(acted, 0, acted.Length);
             acted[seat] = true;
-            Said[seat] = $"{words} ({total})";
+            said[seat] = $"{words} ({total})";
         }
 
-        /// <summary>Open the betting with any amount from the ante up to the pot (or all your chips).</summary>
-        public bool Bet(int amount)
+        // ----- moves: your own, and a friend's as it is told -----
+        public bool Bet(int amount) => Apply(me, Act.Bet, amount);
+        public bool Raise(int to) => Apply(me, Act.Raise, to);
+        public void Check() => Apply(me, Act.Check, 0);
+        public void Call() => Apply(me, Act.Call, 0);
+        public void Fold() => Apply(me, Act.Fold, 0);
+
+        /// <summary>The seat a friend sits in, in this machine's own numbering.</summary>
+        public int ShownSeat(int seat) => Shown(seat);
+        public int MySeat => me;
+        /// <summary>Whose turn it is, in this machine's own numbering (for tests).</summary>
+        public int TurnSeat => turn;
+
+        /// <summary>A seat does something. A fold may come at any time (getting up); the rest only in turn.</summary>
+        public bool Apply(int seat, Act act, int amount)
         {
-            if (!CanBet) return false;
-            Aggress(0, ClampBet(amount), "Bahis açtınız");
-            turn = 1;
+            if (Over || seat < 0 || seat >= Seats || !human[seat] || !inHand[seat]) return false;
+            if (act == Act.Fold)
+            {
+                inHand[seat] = false;
+                said[seat] = "Pas";
+                if (seat == me) Folded = true;
+                acted[seat] = true;
+                FinishIfNoFriends();
+                if (!Over) Advance();
+                Mirror();
+                return true;
+            }
+            if (turn != seat) return false;
+            int toCall = Math.Max(0, streetBet - put[seat]);
+            int maxTotal = MaxTotalFor(seat);
+            int maxBet = Math.Min(maxTotal, Pot), maxRaiseTo = Math.Min(maxTotal, streetBet + Pot + toCall);
+            switch (act)
+            {
+                case Act.Bet:
+                    if (!(streetBet == 0 && raises < MaxRaises && maxBet >= Stake)) return false;
+                    Aggress(seat, Math.Max(Stake, Math.Min(maxBet, amount)), seat == me ? "Bahis açtınız" : "Bahis açtı");
+                    break;
+                case Act.Raise:
+                    int low = streetBet + Math.Max(lastRaise, Stake);
+                    if (!(streetBet > 0 && raises < MaxRaises && maxRaiseTo >= low)) return false;
+                    Aggress(seat, Math.Max(low, Math.Min(maxRaiseTo, amount)), seat == me ? "Artırdınız" : "Artırdı");
+                    break;
+                case Act.Check:
+                    if (toCall > 0) return false;
+                    acted[seat] = true;
+                    said[seat] = seat == me ? "Beklediniz" : "Bekledi";
+                    break;
+                default:
+                    if (toCall <= 0) return false;
+                    Commit(seat, streetBet);
+                    acted[seat] = true;
+                    said[seat] = seat == me ? "Gördünüz" : "Gördü";
+                    break;
+            }
+            turn = (seat + 1) % Seats;
             Advance();
+            Mirror();
             return true;
         }
 
-        /// <summary>Raise a bet: the whole amount you will have put in this round, within the limits.</summary>
-        public bool Raise(int to)
+        void FinishIfNoFriends()
         {
-            if (!CanRaise) return false;
-            Aggress(0, ClampRaise(to), "Artırdınız");
-            turn = 1;
-            Advance();
-            return true;
-        }
-
-        /// <summary>Say nothing this round, and let the others speak.</summary>
-        public void Check()
-        {
-            if (!Waiting || ToCall > 0) return;
-            acted[0] = true;
-            Said[0] = "Beklediniz";
-            turn = 1;
-            Advance();
-        }
-
-        public void Call()
-        {
-            if (!Waiting || ToCall <= 0) return;
-            Commit(0, streetBet);
-            acted[0] = true;
-            Said[0] = "Gördünüz";
-            turn = 1;
-            Advance();
-        }
-
-        public void Fold()
-        {
-            if (Over) return;
-            In[0] = false;
-            Folded = true;
-            Said[0] = "Pas";
-            Finish(0, "Pas geçtiniz");
+            for (int s = 0; s < Seats; s++)
+                if (human[s] && inHand[s]) return;
+            // Nobody who was dealt in is left: what is in the pot stays on the table.
+            Finish(me, inHand[me] ? "" : (Shared ? "Eller pas geçti" : "Pas geçtiniz"));
         }
 
         // ----- the others -----
@@ -311,11 +397,11 @@ namespace Mountain
         {
             int n = 0;
             for (int s = 0; s < Seats; s++)
-                if (In[s]) n++;
+                if (inHand[s]) n++;
             return n;
         }
 
-        bool Owes(int seat) => In[seat] && (!acted[seat] || Put[seat] < streetBet);
+        bool Owes(int seat) => inHand[seat] && (!acted[seat] || put[seat] < streetBet);
 
         void Advance()
         {
@@ -323,8 +409,12 @@ namespace Mountain
             {
                 if (CountIn() == 1)
                 {
-                    Winner = 0;
-                    Finish(Pot, "Herkes pas geçti: pot sizin");
+                    int last = Array.FindIndex(inHand, x => x);
+                    won[last] = Pot;
+                    Winner = Shown(last);
+                    string by = last == me ? "Herkes pas geçti: pot sizin" : $"Herkes pas geçti: {names[last]} aldı";
+                    if (!human[last]) for (int s = 0; s < Seats; s++) won[s] = 0;
+                    Finish(last, by);
                     return;
                 }
                 bool open = false;
@@ -336,42 +426,43 @@ namespace Mountain
                 }
                 int seat = turn;
                 if (!Owes(seat)) { turn = (seat + 1) % Seats; continue; }
-                if (seat == 0)
+                if (human[seat])
                 {
                     // With no chips left there is nothing to decide: the cards just run out.
-                    if (PlayerLeft == 0 && ToCall == 0) { acted[0] = true; continue; }
+                    if (Left(seat) == 0 && streetBet - put[seat] <= 0) { acted[seat] = true; continue; }
                     return;
                 }
-                Act(seat);
+                BotActs(seat);
                 turn = (seat + 1) % Seats;
             }
         }
 
-        void Act(int seat)
+        void BotActs(int seat)
         {
-            int toCall = streetBet - Put[seat];
+            int toCall = streetBet - put[seat];
             bool opening = streetBet == 0;
+            int total = MaxTotalFor(seat);
             int low = opening ? Stake : MinRaiseTo;
-            int high = opening ? Math.Min(MaxTotal, Pot) : Math.Min(MaxTotal, streetBet + Pot + toCall);
+            int high = opening ? Math.Min(total, Pot) : Math.Min(total, streetBet + Pot + toCall);
             bool canRaise = raises < MaxRaises && high >= low;
-            float equity = PokerBrain.Equity(Hands[seat], Board, CountIn() - 1, random);
+            float equity = PokerBrain.Equity(cards[seat], Board, CountIn() - 1, random);
             var choice = PokerBrain.Decide(equity, Pot, toCall, Aggression[seat], Bluffing[seat], canRaise, random);
             if (choice.Move == PokerBrain.Move.Raise && canRaise)
             {
                 double wanted = opening ? Pot * choice.Size : streetBet + (Pot + toCall) * choice.Size;
-                int total = (int)(Math.Round(wanted / 5.0) * 5.0);
-                Aggress(seat, Math.Max(low, Math.Min(high, total)), opening ? "Bahis açtı" : "Artırdı");
+                int to = (int)(Math.Round(wanted / 5.0) * 5.0);
+                Aggress(seat, Math.Max(low, Math.Min(high, to)), opening ? "Bahis açtı" : "Artırdı");
             }
             else if (choice.Move == PokerBrain.Move.Fold && toCall > 0)
             {
-                In[seat] = false;
+                inHand[seat] = false;
                 acted[seat] = true;
-                Said[seat] = "Pas";
+                said[seat] = "Pas";
             }
             else
             {
-                if (toCall > 0) { Commit(seat, streetBet); Said[seat] = "Gördü"; }
-                else Said[seat] = "Bekledi";
+                if (toCall > 0) { Commit(seat, streetBet); said[seat] = "Gördü"; }
+                else said[seat] = "Bekledi";
                 acted[seat] = true;
             }
         }
@@ -384,8 +475,8 @@ namespace Mountain
                 return false;
             }
             Round++;
-            int cards = Round == PokerGame.Street.Flop ? 3 : 1;
-            for (int i = 0; i < cards; i++) Board.Add(Draw());
+            int dealt = Round == PokerGame.Street.Flop ? 3 : 1;
+            for (int i = 0; i < dealt; i++) Board.Add(Draw());
             ResetStreet();
             return true;
         }
@@ -397,29 +488,30 @@ namespace Mountain
             var scores = new int[Seats];
             for (int s = 0; s < Seats; s++)
             {
-                if (!In[s]) continue;
-                var cards = new List<int>(Board) { Hands[s][0], Hands[s][1] };
-                scores[s] = PokerHand.Evaluate(cards);
+                if (!inHand[s]) continue;
+                var all = new List<int>(Board) { cards[s][0], cards[s][1] };
+                scores[s] = PokerHand.Evaluate(all);
                 if (scores[s] > best) { best = scores[s]; winners = 1; }
                 else if (scores[s] == best) winners++;
             }
             string name = PokerHand.Names[PokerHand.Category(best)];
-            if (In[0] && scores[0] == best)
+            int first = -1;
+            bool mine = false;
+            for (int s = 0; s < Seats; s++)
             {
-                Winner = 0;
-                Finish(Pot / winners, winners > 1 ? $"Berabere ({name}): pot bölündü" : $"{name} ile kazandınız");
+                won[s] = 0;
+                if (!inHand[s] || scores[s] != best) continue;
+                if (first < 0) first = s;
+                if (human[s]) won[s] = Pot / winners;
+                if (s == me) mine = true;
             }
-            else
-            {
-                int who = Array.FindIndex(scores, x => x == best);
-                Winner = who;
-                Finish(0, $"{SeatNames[who]} kazandı: {name}");
-            }
+            Winner = mine ? 0 : Shown(first);
+            if (mine) Finish(first, winners > 1 ? $"Berabere ({name}): pot bölündü" : $"{name} ile kazandınız");
+            else Finish(first, $"{names[first]} kazandı: {name}");
         }
 
-        void Finish(int payout, string result)
+        void Finish(int winnerSeat, string result)
         {
-            Payout = payout;
             Result = result;
             Over = true;
         }

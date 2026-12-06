@@ -367,5 +367,37 @@ namespace Mountain.Tests
                 Assert.GreaterOrEqual(game.Pot, game.PlayerPaid);
             }
         }
+
+        // ----- poker with friends -----
+        [Test]
+        public void TwoMachinesAtOnePokerTableStayInStep()
+        {
+            for (int seed = 1; seed <= 25; seed++)
+            {
+                var a = new PokerTable(new System.Random(1));
+                var b = new PokerTable(new System.Random(2));
+                var chips = new[] { 400, 400, 0, 0 };
+                var names = new[] { "A", "B", null, null };
+                a.DealTable(20, seed, 0, chips, names);
+                b.DealTable(20, seed, 1, chips, names);
+                var chooser = new System.Random(seed);
+                for (int guard = 0; guard < 80 && !a.Over; guard++)
+                {
+                    int seat = a.TurnSeat;                    // a's numbering is the shared one (it sits at 0)
+                    var table = seat == 0 ? a : b;
+                    var act = chooser.Next(10) == 0 ? PokerTable.Act.Fold : table.ToCall > 0 ? PokerTable.Act.Call : PokerTable.Act.Check;
+                    if (chooser.Next(6) == 0 && table.CanBet) act = PokerTable.Act.Bet;
+                    int amount = 40;
+                    Assert.IsTrue(a.Apply(seat, act, amount), "a applies seed " + seed);
+                    Assert.IsTrue(b.Apply(seat, act, amount), "b applies seed " + seed);
+                }
+                Assert.AreEqual(a.Over, b.Over, "over " + seed);
+                Assert.AreEqual(a.Pot, b.Pot, "pot " + seed);
+                CollectionAssert.AreEqual(a.Board, b.Board, "board " + seed);
+                CollectionAssert.AreEqual(a.Hands[1], b.Hands[0], "hands " + seed);
+                Assert.LessOrEqual(a.Payout + b.Payout, a.Pot, "never pays out more than the pot " + seed);
+                if (a.Winner >= 0 && b.Winner >= 0) Assert.AreEqual((a.Winner + 3) % 4 == b.Winner || a.Winner == b.Winner, true, "winner " + seed + " " + a.Winner + "/" + b.Winner);
+            }
+        }
     }
 }

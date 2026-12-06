@@ -24,7 +24,7 @@ namespace Mountain
     public class NetSession : MonoBehaviour
     {
         public const int MaxPlayers = 16;
-        const string StateMessage = "mtn.state", LeftMessage = "mtn.left";
+        const string StateMessage = "mtn.state", LeftMessage = "mtn.left", PokerMessage = "mtn.poker";
         const float SendEvery = 0.033f;
 
         public enum Phase { Offline, Starting, Hosting, Joined, Failed }
@@ -237,6 +237,7 @@ namespace Mountain
             {
                 manager.CustomMessagingManager.RegisterNamedMessageHandler(StateMessage, OnState);
                 manager.CustomMessagingManager.RegisterNamedMessageHandler(LeftMessage, OnLeft);
+                manager.CustomMessagingManager.RegisterNamedMessageHandler(PokerMessage, OnPoker);
                 handlersOn = true;
             }
             if (!handlersOn) return;
@@ -338,6 +339,66 @@ namespace Mountain
             if (RiderState.TryRead(reader, out var heard)) Heard(who, heard);
         }
 
+        // ---------- poker words ----------
+
+        static void WriteMsg(FastBufferWriter w, in PokerMsg m)
+        {
+            w.WriteValueSafe((byte)m.Kind);
+            w.WriteValueSafe(m.From);
+            w.WriteValueSafe(m.Table);
+            w.WriteValueSafe(m.A);
+            w.WriteValueSafe(m.B);
+            for (int i = 0; i < 4; i++)
+            {
+                w.WriteValueSafe(m.Ids != null ? m.Ids[i] : -1L);
+                w.WriteValueSafe(m.Chips != null ? m.Chips[i] : 0);
+            }
+        }
+
+        static PokerMsg ReadMsg(FastBufferReader r)
+        {
+            var m = new PokerMsg { Ids = new long[4], Chips = new int[4] };
+            r.ReadValueSafe(out byte kind);
+            m.Kind = (PokerMsg.Kinds)kind;
+            r.ReadValueSafe(out m.From);
+            r.ReadValueSafe(out m.Table);
+            r.ReadValueSafe(out m.A);
+            r.ReadValueSafe(out m.B);
+            for (int i = 0; i < 4; i++)
+            {
+                r.ReadValueSafe(out m.Ids[i]);
+                r.ReadValueSafe(out m.Chips[i]);
+            }
+            return m;
+        }
+
+        /// <summary>Tells every friend (through the host) something about the poker table.</summary>
+        public void SendPoker(PokerMsg msg)
+        {
+            if (!manager || !manager.IsListening || manager.CustomMessagingManager == null) return;
+            using var writer = new FastBufferWriter(160, Allocator.Temp);
+            WriteMsg(writer, msg);
+            if (manager.IsServer) manager.CustomMessagingManager.SendNamedMessageToAll(PokerMessage, writer, NetworkDelivery.ReliableSequenced);
+            else manager.CustomMessagingManager.SendNamedMessage(PokerMessage, NetworkManager.ServerClientId, writer, NetworkDelivery.ReliableSequenced);
+        }
+
+        void OnPoker(ulong sender, FastBufferReader reader)
+        {
+            var msg = ReadMsg(reader);
+            if (manager.IsServer)
+            {
+                if (sender == manager.LocalClientId) return;
+                msg.From = sender;      // the host trusts the connection, not what the packet says
+                using var writer = new FastBufferWriter(160, Allocator.Temp);
+                WriteMsg(writer, msg);
+                foreach (var client in manager.ConnectedClientsIds)
+                    if (client != sender && client != manager.LocalClientId)
+                        manager.CustomMessagingManager.SendNamedMessage(PokerMessage, client, writer, NetworkDelivery.ReliableSequenced);
+            }
+            else if (msg.From == manager.LocalClientId) return;
+            PokerNet.Receive(msg);
+        }
+
         void OnLeft(ulong sender, FastBufferReader reader)
         {
             reader.ReadValueSafe(out ulong who);
@@ -359,6 +420,7 @@ namespace Mountain
             if (!remotes.TryGetValue(who, out var remote)) return;
             remote.Destroy();
             remotes.Remove(who);
+            PokerNet.Gone(who);
         }
     }
 }
