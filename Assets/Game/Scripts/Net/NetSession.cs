@@ -25,7 +25,7 @@ namespace Mountain
     {
         public const int MaxPlayers = 16;
         const string StateMessage = "mtn.state", LeftMessage = "mtn.left";
-        const float SendEvery = 0.05f;
+        const float SendEvery = 0.033f;
 
         public enum Phase { Offline, Starting, Hosting, Joined, Failed }
 

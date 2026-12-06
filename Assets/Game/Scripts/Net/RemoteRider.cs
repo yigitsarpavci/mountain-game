@@ -13,7 +13,7 @@ namespace Mountain
     {
         // Drawn this far behind the newest state (in the sender's own time), so that nearly
         // always there is a state on either side of the moment drawn.
-        public const float Delay = 0.1f;
+        public const float Delay = 0.08f;
         // When the states stop coming, carried on along their velocity this long, then held still.
         public const float Ahead = 0.25f;
         // After guessing ahead, the figure glides back onto the real path over about this long.
@@ -31,6 +31,7 @@ namespace Mountain
         RiderState last;                // the state being drawn: in between two heard ones
         readonly SnapshotClock clock = new();
         bool extrapolating;
+        float gearWait;
         float easing;
         bool known, fallShown, worn;
         Puppet puppet;
@@ -165,7 +166,11 @@ namespace Mountain
             animator.ShowMount(last.Kind);
             sounds ??= new RemoteSounds(puppet.transform, horse);
             sounds.Tick(last);
-            puppet.Hold(last.Carry, last.CarryOnBack, last.Prop);
+            // Gear that was put aside (indoors, sitting) is not on their back the instant they
+            // step out of the door: it shows after a short moment, as they take it up.
+            if (last.Carry == MoveKind.Walk) gearWait = 0.6f;
+            else if (gearWait > 0f) gearWait -= dt;
+            puppet.Hold(gearWait > 0f ? MoveKind.Walk : last.Carry, last.CarryOnBack, last.Prop);
             Feed(t);
 
             if (last.Crashed)

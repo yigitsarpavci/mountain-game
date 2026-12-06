@@ -128,8 +128,14 @@ namespace Mountain
             return true;
         }
 
+        float warmAt = -1f;
+
         void Update()
         {
+            // The relief is painted once per map: do it a moment after loading, while the
+            // game is still settling, rather than as a hitch the first time M is pressed.
+            if (warmAt < 0f) warmAt = Time.unscaledTime + 3f;
+            else if (warmAt > 0f && Time.unscaledTime > warmAt) { warmAt = 0f; EnsureMapBuilt(); }
             if (GameMenu.IsOpen || GameMenu.ClosedFrame == Time.frameCount) return;
             // On a pad the map is reached from the pause menu (Start); Start or B closes it.
             if (IsOpen && Gamepad.current != null && Gamepad.current.buttonEast.wasPressedThisFrame) { Show(false); return; }
@@ -165,6 +171,8 @@ namespace Mountain
             pointerDown = false;
             dragged = false;
             hovered = default;
+            // The map covers the screen: the world behind it is drawn small and without shadows.
+            GameSettings.MenuLite(open);
             if (!open) return;
             EnsureMapBuilt();
             viewport.Reset();
