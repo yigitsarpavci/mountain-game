@@ -502,7 +502,87 @@ namespace Mountain.EditorTools
                              297f, 125f, 45f, 215f);
                 BuildPeakTop(root, crowd, seed + 7, ZirveMap.KaPeak, "Karadoruk",
                              "Geçit pisti: en kolay iniş\nKarakış ve Kuzey Duvarı: yalnız uzmanlar", 245f, 145f, 35f, 305f);
+                BuildWesternStations(root, crowd, seed + 200);
             }
+        }
+
+        /// <summary>
+        /// The western mountains get the same dressing as Zirve: at every lift's two stations a
+        /// hut, racks, benches, a crowd, flags and snow banks to the side of the station, a
+        /// parked groomer at each foot, and snow banks and flags along every run.
+        /// </summary>
+        static void BuildWesternStations(Transform root, NpcCrowd crowd, int seed)
+        {
+            int n = 0;
+            bool Place(Vector2 at, float radius)
+            {
+                if (LiftLayout.OnRunCentre(at, radius + 6f) || !Occupancy.Free(at, radius + 1f)) return false;
+                Occupancy.Claim(at, radius + 1.2f);
+                return true;
+            }
+            for (int l = 0; l < MountainShape.Lifts.Length; l++)
+            {
+                var def = MountainShape.Lifts[l];
+                if (def.Top.x > -900f && def.Top.y > -900f && def.Top.magnitude < 1400f) continue;      // Zirve's own: hand-placed above
+                var down = LiftLayout.Direction(l);
+                var side = Vector3.Cross(Vector3.up, down);
+                var flatDown = new Vector2(down.x, down.z).normalized;
+                var flatSide = new Vector2(side.x, side.z).normalized;
+                foreach (bool top in new[] { false, true })
+                {
+                    var station = top ? def.Top : def.Bottom;
+                    float away = top ? 1f : -1f;
+                    for (int sgn = -1; sgn <= 1; sgn += 2)
+                    {
+                        Vector2 At(float across, float along) => station + flatSide * (sgn * across) + flatDown * (away * along);
+                        float yaw = Mathf.Atan2(-sgn * flatSide.x, -sgn * flatSide.y) * Mathf.Rad2Deg;
+                        void Try(string kind, float across, float along, float radius, Action<Vector2, Vector3> build)
+                        {
+                            var at = At(across, along);
+                            if (!Place(at, radius)) return;
+                            build(at, MountainShape.OnSnow(at));
+                            seed += 11; n++;
+                        }
+                        string tag = $"{def.Name} {(top ? "Üst" : "Alt")} {sgn}";
+                        Try("rack", 17f, 2f, 1.45f, (at, foot) => BuildSkiRack(root, tag + " Rack", foot, yaw, seed));
+                        Try("bench", 19f, -3f, 1.15f, (at, foot) => BuildBench(root, tag + " Bench", foot, yaw, "Bank", sgn > 0, crowd, seed));
+                        Try("crowd", 21f, 5f, 1.2f, (at, foot) => BuildCrowdGroup(root, tag + " Crowd", at, yaw, 3 + (seed & 1), crowd, seed));
+                        Try("flag", 16f, -7f, 0.6f, (at, foot) => BuildFlag(root, tag + " Flag", foot, yaw, seed & 3));
+                        Try("bank", 24f, 0f, 1.35f, (at, foot) => BuildSnowBank(root, tag + " Bank", foot, yaw, seed % 3));
+                        Try("bank2", 15f, 10f, 1.3f, (at, foot) => BuildSnowBank(root, tag + " Bank B", foot, yaw + 40f, (seed + 1) % 3));
+                        if (sgn > 0 && !top)
+                        {
+                            Try("hut", 28f, 6f, 3.8f, (at, foot) => BuildHut(root, tag + " Hut", foot, yaw, false, def.Name.ToUpper(new System.Globalization.CultureInfo("tr-TR")), "Sıcak içecek • Dinlenme"));
+                            Try("groomer", 30f, -12f, 3.3f, (at, foot) => BuildGroomer(root, tag + " Groomer", at, yaw + 90f));
+                        }
+                        if (top && sgn < 0)
+                            Try("mast", 24f, 8f, 1.6f, (at, foot) => BuildWeatherMast(root, tag + " Mast", foot, yaw));
+                    }
+                }
+            }
+            // Along every western run: banks at the shoulders and a flag now and then.
+            foreach (var piste in MountainShape.Pistes)
+            {
+                if (piste.Grade == Grade.Road || piste.Points.Length == 0) continue;
+                var start = piste.PointAt(0f);
+                if (start.magnitude < 1400f) continue;
+                for (float d = 140f; d < piste.Length - 80f; d += 95f)
+                {
+                    var at = piste.PointAt(d);
+                    var dir = piste.DirectionAt(d);
+                    var perp = new Vector2(dir.y, -dir.x);
+                    foreach (float sgn in new[] { -1f, 1f })
+                    {
+                        var spot = at + perp * sgn * (piste.HalfWidth + 3.5f + (seed % 3));
+                        if (!Place(spot, 1.4f)) continue;
+                        float yaw = Mathf.Atan2(dir.x, dir.y) * Mathf.Rad2Deg + (sgn > 0 ? 90f : -90f);
+                        if ((int)(d / 95f) % 3 == 0) BuildFlag(root, piste.Name + " Flag", MountainShape.OnSnow(spot), yaw, seed & 3);
+                        else BuildSnowBank(root, piste.Name + " Bank", MountainShape.OnSnow(spot), yaw, seed % 3);
+                        seed += 7; n++;
+                    }
+                }
+            }
+            Debug.Log($"Western stations: {n} pieces");
         }
 
         /// <summary>What stands on a western top: a warming hut, a weather mast and a place to look out from.</summary>

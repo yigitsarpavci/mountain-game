@@ -643,6 +643,9 @@ namespace Mountain
             // Indoors they are left by the door.
             bool putAside = kind != MoveKind.Walk || (motor ? motor.Carrying == CarryStyle.Hidden || motor.Crashed || (motor.Seated && !motor.HoldingForLift) || IndoorArea.At(motor.transform.position) : !puppetCarryDecided && pose.Sit > 0.5f);
             var carrying = putAside ? MoveKind.Walk : motor ? motor.StoredGear : puppetCarry;
+            // In the wingsuit the skis are off: the feet are bare in the suit's legs.
+            bool suited = motor && motor.Wingsuit;
+            if (suited) { skiing = false; carrying = MoveKind.Walk; }
             SetActive(skiL.transform, skiing || carrying == MoveKind.Ski);
             SetActive(skiR.transform, skiing || carrying == MoveKind.Ski);
             SetActive(board.transform, boarding || carrying == MoveKind.Snowboard);
@@ -794,7 +797,10 @@ namespace Mountain
             if (skins != null)
                 foreach (var skin in skins)
                     if (skin && skin.gameObject.activeInHierarchy)
+                    {
+                        if (motor) skin.EnsureHeadlamp();
                         skin.Follow(p, footL, footR, stance, chestStance, head, bootL, bootR, shoulderL, shoulderR, ownEyes);
+                    }
 
             ShowProp(p);
             bool poles = (skiing && pose.Rope < 0.5f) || pose.Climb > 0.5f;

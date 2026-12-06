@@ -563,7 +563,7 @@ namespace Mountain
             // The western tops are bare rock and snow far further down than Zirve's.
             int peak = PeakAt(x, z);
             float radius = From(SummitOf(x, z), x, z);
-            if (radius > peak switch { 1 => 430f, 2 => 540f, _ => 180f } && radius < PlayEdge + 60f) return true;
+            if (radius > peak switch { 1 => 300f, 2 => 340f, _ => 180f } && radius < PlayEdge + 60f) return true;
             if (Heli != null)
             {
                 Heli.Polar(x, z, out float d, out float phi);

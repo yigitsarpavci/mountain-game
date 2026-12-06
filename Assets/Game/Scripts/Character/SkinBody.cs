@@ -58,6 +58,48 @@ namespace Mountain
             restHeadCentre = space.InverseTransformPoint(headOriginWorld) - Rest(Bone.Head);
         }
 
+        Transform lamp;
+
+        /// <summary>
+        /// A small headlamp on the forehead: a dark housing with a lens that lights up at
+        /// night (the same lens shader as the floodlights). Made once, on the head bone, so it
+        /// turns with the head and goes with it in first person.
+        /// </summary>
+        public void EnsureHeadlamp()
+        {
+            if (lamp || bones == null || restRotation == null || bones.Length <= (int)Bone.Head || !B(Bone.Head)) return;
+            var shader = Shader.Find("Mountain/LampGlow");
+            if (!shader) return;
+            var rot = Quaternion.Inverse(restRotation[(int)Bone.Head]);
+            var root = new GameObject("Headlamp Visual").transform;
+            root.SetParent(B(Bone.Head), false);
+            root.localPosition = rot * restHeadCentre;
+            root.localRotation = rot;
+            Material Paint(Color day, Color night)
+            {
+                var m = new Material(shader);
+                m.SetColor("_DayColor", day);
+                m.SetColor("_NightColor", night);
+                return m;
+            }
+            var dark = Paint(new Color(0.08f, 0.08f, 0.1f), new Color(0.04f, 0.04f, 0.05f));
+            var lens = Paint(new Color(0.7f, 0.7f, 0.66f), new Color(8f, 6.6f, 4.4f));
+            void Part(string name, Vector3 at, Vector3 size, Material m)
+            {
+                var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                go.name = name;
+                Object.Destroy(go.GetComponent<Collider>());
+                go.transform.SetParent(root, false);
+                go.transform.localPosition = at;
+                go.transform.localScale = size;
+                go.GetComponent<Renderer>().sharedMaterial = m;
+            }
+            Part("Strap", new Vector3(0f, 0.045f, 0f), new Vector3(0.205f, 0.02f, 0.215f), dark);
+            Part("Housing", new Vector3(0f, 0.05f, 0.125f), new Vector3(0.075f, 0.05f, 0.04f), dark);
+            Part("Lens", new Vector3(0f, 0.05f, 0.147f), new Vector3(0.055f, 0.035f, 0.01f), lens);
+            lamp = root;
+        }
+
         /// <summary>Hides the skull, neck, eyes and brows when looking through the rider's own eyes, keeping body and limbs.</summary>
         public void SetFirstPerson(bool ownEyes)
         {

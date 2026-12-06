@@ -146,12 +146,13 @@ namespace Mountain
                 motor.FlipRate = 0f;
                 motor.Tuck = 0f;
                 motor.Grabbing = false;
-                motor.Edge = Mathf.MoveTowards(motor.Edge, input.Steer, 3.5f * dt);
-                motor.Throttle = Mathf.MoveTowards(motor.Throttle, input.Throttle, 2.5f * dt);
-                float bank = Mathf.MoveTowards(motor.FlightBank, motor.Edge * WingsuitPhysics.MostBank, 70f * dt);
+                motor.Edge = Mathf.MoveTowards(motor.Edge, input.Steer, 7f * dt);
+                motor.Throttle = Mathf.MoveTowards(motor.Throttle, input.Throttle, 3.5f * dt);
+                float bank = Mathf.MoveTowards(motor.FlightBank, motor.Edge * WingsuitPhysics.MostBank, 150f * dt);
                 motor.FlightBank = bank;
                 var before = motor.Body.linearVelocity;
                 var after = WingsuitPhysics.Step(before, motor.Wind, motor.Throttle, bank, dt);
+                after = WingsuitPhysics.Brake(after, Mathf.Max(0f, -motor.Throttle), dt);
                 // Rocket wing: Shift lights the motor on the back while it has fuel.
                 motor.Rocketing = input.Sprint && motor.RocketFuel > 0f;
                 if (motor.Rocketing)
