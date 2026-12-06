@@ -50,7 +50,7 @@ namespace Mountain
         Phase phase = Phase.Offline;
         ISession session;
         NetworkManager manager;
-        bool handlersOn;
+        bool handlersOn, warnedVersion;
         float sendDue;
         readonly Dictionary<ulong, RemoteRider> remotes = new();
 
@@ -75,6 +75,19 @@ namespace Mountain
             if (!instance) return false;
             foreach (var other in instance.remotes.Values)
                 if (other.Figure && (other.Figure.transform.position - place).sqrMagnitude < reach * reach) return true;
+            return false;
+        }
+
+        /// <summary>Whether a friend with a lower slot is already seated at this place.</summary>
+        public static bool SomeoneSeatedEarlierAt(Vector3 place, float reach)
+        {
+            if (!Online || !instance.manager || !instance.manager.IsListening) return false;
+            ulong mine = instance.manager.LocalClientId;
+            float reachSq = reach * reach;
+            foreach (var other in instance.remotes.Values)
+                if (other.Id < mine && other.Figure && !other.Last.Carried && !other.Last.Crashed
+                    && other.Last.Pose.Sit > 0.5f && (other.Figure.transform.position - place).sqrMagnitude < reachSq)
+                    return true;
             return false;
         }
 
@@ -122,6 +135,7 @@ namespace Mountain
         async Task Begin(string status, Func<Task> start)
         {
             phase = Phase.Starting;
+            warnedVersion = false;
             Status = status;
             Application.runInBackground = true;     // others must keep seeing you when you switch windows
             try
@@ -153,6 +167,7 @@ namespace Mountain
         async Task StopSession()
         {
             handlersOn = false;
+            warnedVersion = false;
             foreach (var pair in remotes) { pair.Value.Destroy(); PokerNet.Gone(pair.Key); }
             remotes.Clear();
             PokerNet.Forget();
@@ -360,6 +375,15 @@ namespace Mountain
             return rider;
         }
 
+        void WarnVersionMismatch()
+        {
+            if (warnedVersion) return;
+            warnedVersion = true;
+            string message = GameSettings.T("Bir arkadaşınızın oyun sürümü farklı", "A friend has a different game version");
+            Status = message;
+            FindAnyObjectByType<InteractionSystem>()?.Say(message);
+        }
+
         void OnState(ulong sender, FastBufferReader reader)
         {
             reader.ReadValueSafe(out ulong who);
@@ -369,7 +393,7 @@ namespace Mountain
                 if (sender == manager.LocalClientId) return;
                 who = sender;      // the host trusts the connection, not what the packet says
                 // A player on another build of the game: their packets cannot be read.
-                if (!RiderState.TryRead(reader, out var state)) return;
+                if (!RiderState.TryRead(reader, out var state)) { WarnVersionMismatch(); return; }
                 // Pass it on to everyone else, with who it is from.
                 using var writer = new FastBufferWriter(RiderState.MaxBytes, Allocator.Temp);
                 writer.WriteValueSafe(who);
@@ -381,7 +405,8 @@ namespace Mountain
                 return;
             }
             if (who == manager.LocalClientId) return;
-            if (RiderState.TryRead(reader, out var heard)) Heard(who, heard);
+            if (!RiderState.TryRead(reader, out var heard)) { WarnVersionMismatch(); return; }
+            Heard(who, heard);
         }
 
         // ---------- poker words ----------
@@ -443,7 +468,7 @@ namespace Mountain
         void OnPoker(ulong sender, FastBufferReader reader)
         {
             reader.ReadValueSafe(out byte format);
-            if (format != PokerFormat) return;
+            if (format != PokerFormat) { WarnVersionMismatch(); return; }
             var msg = ReadMsg(reader);
             if (manager.IsServer)
             {

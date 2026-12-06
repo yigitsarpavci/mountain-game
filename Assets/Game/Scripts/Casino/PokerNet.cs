@@ -21,6 +21,27 @@ namespace Mountain
         public int[] Chips;
     }
 
+    /// <summary>A friend's deal request kept by the dealer until the table is ready, or dropped after 15 s.</summary>
+    public struct PendingDeal
+    {
+        public const float Lifetime = 15f;
+
+        public bool Active { get; private set; }
+        public int Stake { get; private set; }
+        float askedAt;
+
+        public void Set(int stake, float now)
+        {
+            Active = true;
+            Stake = stake;
+            askedAt = now;
+        }
+
+        public void Clear() => Active = false;
+
+        public bool Expired(float now) => Active && now - askedAt > Lifetime;
+    }
+
     /// <summary>
     /// Who sits at which poker table, and the words they send each other: sitting down,
     /// getting up, a deal, a move. The rules run on every machine from the same shuffle (see

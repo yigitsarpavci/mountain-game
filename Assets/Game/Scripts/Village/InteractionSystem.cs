@@ -110,6 +110,13 @@ namespace Mountain
                 savedAt = Time.unscaledTime;
                 Wallet.Save();
             }
+            // Two players pressing F at the same moment can share one seat: the higher slot gives way.
+            if (rider && rider.Sitting && NetSession.SomeoneSeatedEarlierAt(rider.transform.position, 0.45f))
+            {
+                rider.StandUp();
+                if (Open != Screen_.None) Show(Screen_.None);
+                Say("Bu koltuğa arkadaşınız oturdu");
+            }
             // Standing up from a table leaves the game.
             if (CasinoStation.Active && !rider.Sitting)
             {

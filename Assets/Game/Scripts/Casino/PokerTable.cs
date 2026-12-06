@@ -25,6 +25,9 @@ namespace Mountain
             }
         }
 
+        /// <summary>Rounds a 0..1 ratio to thousandths so tiny float differences across platforms cannot flip a decision.</summary>
+        public static int Milli(double value) => (int)Math.Round(value * 1000.0, MidpointRounding.AwayFromZero);
+
         /// <summary>
         /// The chance of winning (a tie counts as its share) against that many players holding
         /// unknown cards, with the rest of the board still to come.
@@ -42,7 +45,9 @@ namespace Mountain
             var full = new List<int>(7);
             var mine = new List<int>(7);
             var theirs = new List<int>(7);
-            double total = 0;
+            // Exact 1/12 sums for 1..4-way ties (all 4-seat tables); double fallback only for larger tests.
+            long exact = 0;
+            double extra = 0;
             for (int t = 0; t < trials; t++)
             {
                 for (int i = 0; i < draw; i++)
@@ -68,9 +73,13 @@ namespace Mountain
                     if (other > score) beaten = true;
                     else if (other == score) ties++;
                 }
-                if (!beaten) total += 1.0 / ties;
+                if (!beaten)
+                {
+                    if (ties <= 4) exact += 12 / ties;
+                    else extra += 1.0 / ties;
+                }
             }
-            return (float)(total / trials);
+            return Milli((exact / 12.0 + extra) / trials) / 1000f;
         }
 
         /// <summary>What to do with a hand of that strength.</summary>
@@ -79,28 +88,34 @@ namespace Mountain
         /// <param name="bluff">0..1: how often it bets with nothing.</param>
         public static Decision Decide(float equity, int pot, int toCall, float aggression, float bluff, bool canRaise, Random random)
         {
-            float e = equity + ((float)random.NextDouble() - 0.5f) * 0.1f;
-            double roll = random.NextDouble();
+            // Compare in rounded thousandths so Mac/Windows float differences never diverge.
+            int eq = Milli(equity);
+            int agg = Milli(aggression);
+            int blf = Milli(bluff);
+            int e = eq + (Milli(random.NextDouble()) - 500) / 10;
+            int roll = Math.Min(999, Milli(random.NextDouble()));
             if (toCall <= 0)
             {
                 if (!canRaise) return new Decision(Move.Call);
-                if (e > 0.6f - aggression * 0.08f)
+                if (e > 600 - (agg * 80) / 1000)
                 {
                     // A very strong hand is sometimes kept quiet, to draw the others in.
-                    if (e > 0.85f && roll < 0.2) return new Decision(Move.Call);
-                    float size = Math.Min(1f, Math.Max(0.33f, 0.4f + (e - 0.55f) * 1.4f + aggression * 0.15f));
-                    return new Decision(Move.Raise, size);
+                    if (e > 850 && roll < 200) return new Decision(Move.Call);
+                    int size = Math.Min(1000, Math.Max(330, 400 + ((e - 550) * 1400) / 1000 + (agg * 150) / 1000));
+                    return new Decision(Move.Raise, size / 1000f);
                 }
                 // A bluff: a poor hand bet as if it were a good one.
-                if (e < 0.4f && roll < bluff) return new Decision(Move.Raise, 0.5f + (float)random.NextDouble() * 0.3f);
+                if (e < 400 && roll < blf)
+                    return new Decision(Move.Raise, (500 + (Milli(random.NextDouble()) * 300) / 1000) / 1000f);
                 return new Decision(Move.Call);
             }
             // What the call must win back to be worth it: the pot odds.
-            float needed = toCall / (float)(pot + toCall);
-            if (canRaise && e > 0.78f && roll < 0.45 + aggression * 0.4)
-                return new Decision(Move.Raise, Math.Min(1f, 0.6f + (e - 0.78f) * 1.5f));
-            if (canRaise && e < 0.3f && roll < bluff * 0.35) return new Decision(Move.Raise, 0.7f);
-            return e >= needed + 0.02f - aggression * 0.05f ? new Decision(Move.Call) : new Decision(Move.Fold);
+            long totalPot = Math.Max(1L, (long)pot + toCall);
+            int needed = (int)((toCall * 1000L + totalPot / 2L) / totalPot);
+            if (canRaise && e > 780 && roll < 450 + (agg * 400) / 1000)
+                return new Decision(Move.Raise, Math.Min(1000, 600 + ((e - 780) * 1500) / 1000) / 1000f);
+            if (canRaise && e < 300 && roll < (blf * 350) / 1000) return new Decision(Move.Raise, 0.7f);
+            return e >= needed + 20 - (agg * 50) / 1000 ? new Decision(Move.Call) : new Decision(Move.Fold);
         }
     }
 
@@ -230,6 +245,7 @@ namespace Mountain
             Result = "";
             ResetStreet();
             Advance();
+            TurnStep++;
             Mirror();
         }
 
@@ -338,6 +354,10 @@ namespace Mountain
         public int MySeat => me;
         /// <summary>Whose turn it is, in this machine's own numbering (for tests).</summary>
         public int TurnSeat => turn;
+        /// <summary>Name of the player whose turn it is, or empty once the hand is over.</summary>
+        public string TurnName => !Over && turn >= 0 && turn < Seats ? names[turn] : "";
+        /// <summary>Counts each change of turn so the table UI can restart the turn timer.</summary>
+        public int TurnStep { get; private set; }
 
         /// <summary>A seat does something. A fold may come at any time (getting up); the rest only in turn.</summary>
         public bool Apply(int seat, Act act, int amount)
@@ -357,6 +377,7 @@ namespace Mountain
                 acted[seat] = true;
                 FinishIfNoFriends();
                 if (!Over) Advance();
+                TurnStep++;
                 Mirror();
                 return true;
             }
@@ -389,6 +410,7 @@ namespace Mountain
             }
             turn = (seat + 1) % Seats;
             Advance();
+            TurnStep++;
             Mirror();
             return true;
         }
@@ -477,8 +499,10 @@ namespace Mountain
             var choice = PokerBrain.Decide(equity, Pot, toCall, Aggression[seat], Bluffing[seat], canRaise, random);
             if (choice.Move == PokerBrain.Move.Raise && canRaise)
             {
-                double wanted = opening ? Pot * choice.Size : streetBet + (Pot + toCall) * choice.Size;
-                int to = (int)(Math.Round(wanted / 5.0) * 5.0);
+                int share = PokerBrain.Milli(choice.Size);
+                long basis = opening ? Pot : Pot + toCall;
+                long milliWanted = (opening ? 0L : streetBet * 1000L) + basis * share;
+                int to = (int)(((milliWanted + 2500L) / 5000L) * 5L);
                 Aggress(seat, Math.Max(low, Math.Min(high, to)), opening ? "Bahis açtı" : "Artırdı");
             }
             else if (choice.Move == PokerBrain.Move.Fold && toCall > 0)

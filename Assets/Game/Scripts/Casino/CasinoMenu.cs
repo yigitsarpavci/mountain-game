@@ -11,6 +11,8 @@ namespace Mountain
     public class CasinoMenu : MonoBehaviour
     {
         const float PanelHeight = 292f, RoulettePanelHeight = 344f, PanelWidth = 1180f;
+        const float TurnSeconds = 45f;
+        const string WaitingDealer = "Dağıtıcı bekleniyor";
         static readonly int[] Stakes = { 10, 20, 50, 100 };
         // Drinks are on the house, as they are in a casino.
         static readonly (string name, Emote emote)[] Drinks =
@@ -43,8 +45,9 @@ namespace Mountain
         CasinoStation played;           // the table the last action was at
         // Friends at the poker table: who is dealt in (in seat order), and where we have said we sit.
         long[] handIds;
-        int handSeed;
+        int handSeed, lastTurnStep = -1;
         float turnWaited, lastBeat;
+        PendingDeal pendingAsk;
         CardStation sitAt;
         int sitId, sitChips;
 
@@ -58,6 +61,7 @@ namespace Mountain
         CachedText<(int chips, int coins)> money;
         CachedText<int> machineTitle, machineRule, needText, cashOutText, callText, potText, openText, amountText, straightText, insureText, splitText;
         CachedText<(int, bool)> raiseText;
+        CachedText<(string, int)> turnText;
         string blackjackHidden = "", blackjackOpen = "", pokerLine = "";
 
         void Awake()
@@ -179,11 +183,13 @@ namespace Mountain
             if (friends.Count > 0)
             {
                 // At a table with friends the lowest-numbered one deals; the others ask.
-                if (!IsDealer(friends))
+                if (!IsDealer(friends, stake))
                 {
                     PokerNet.Send(new PokerMsg { Kind = PokerMsg.Kinds.AskDeal, Table = id, A = stake });
+                    outcome = WaitingDealer;
                     return true;
                 }
+                pendingAsk.Clear();
                 var all = new List<(long id, int chips)> { ((long)PokerNet.Me, Wallet.Chips) };
                 foreach (var friend in friends)
                     if (friend.Value >= PokerTable.MostExposure(stake) && all.Count < PokerTable.Seats) all.Add(((long)friend.Key, friend.Value));
@@ -196,6 +202,7 @@ namespace Mountain
                 StartHand(table, seed, ids, chips);
                 return true;
             }
+            pendingAsk.Clear();
             handIds = null;
             played = table;
             table.Clear();
@@ -218,17 +225,29 @@ namespace Mountain
             return live;
         }
 
-        bool IsDealer(Dictionary<ulong, int> friends)
+        bool IsDealer(Dictionary<ulong, int> friends, int forStake)
         {
             // Friends too poor to be dealt in cannot deal either.
             foreach (var friend in friends)
-                if (friend.Key < PokerNet.Me && friend.Value >= PokerTable.MostExposure(stake)) return false;
+                if (friend.Key < PokerNet.Me && friend.Value >= PokerTable.MostExposure(forStake)) return false;
             return true;
+        }
+
+        bool TryFulfillAskDeal(int askedStake)
+        {
+            if (askedStake <= 0 || !Ready || !sitAt || CasinoStation.Active != sitAt) return false;
+            var friends = LiveFriends(sitId);
+            if (friends.Count == 0 || !IsDealer(friends, askedStake)) return false;
+            if (Wallet.Chips < PokerTable.MostExposure(askedStake)) return false;
+            stake = askedStake;
+            pendingAsk.Clear();
+            return DealPoker();
         }
 
         /// <summary>Sits the hand down on this machine: the same shuffle as everyone else's, our own seat as 0.</summary>
         void StartHand(CardStation table, int seed, long[] ids, int[] chips)
         {
+            pendingAsk.Clear();
             handIds = ids;
             handSeed = seed;
             int mine = System.Array.IndexOf(ids, (long)PokerNet.Me);
@@ -259,7 +278,12 @@ namespace Mountain
             if (station && station.game != CasinoGame.Poker) station = null;
             if (station != sitAt)
             {
-                if (sitAt) PokerNet.Send(new PokerMsg { Kind = PokerMsg.Kinds.Leave, Table = sitId });
+                pendingAsk.Clear();
+                if (sitAt)
+                {
+                    PokerNet.Send(new PokerMsg { Kind = PokerMsg.Kinds.Leave, Table = sitId });
+                    if (outcome == WaitingDealer) outcome = "";
+                }
                 sitAt = station;
                 if (sitAt)
                 {
@@ -293,11 +317,8 @@ namespace Mountain
                     if (m.A == -1) PokerNet.Send(new PokerMsg { Kind = PokerMsg.Kinds.Sit, Table = sitId, A = Wallet.Chips });
                     break;
                 case PokerMsg.Kinds.AskDeal:
-                    if (poker.Over && Ready && IsDealer(LiveFriends(sitId)) && CasinoStation.Active == sitAt)
-                    {
-                        stake = m.A;
-                        DealPoker();
-                    }
+                    if (m.A > 0 && !TryFulfillAskDeal(m.A) && !Ready && IsDealer(LiveFriends(sitId), m.A))
+                        pendingAsk.Set(m.A, Time.unscaledTime);
                     break;
                 case PokerMsg.Kinds.Deal:
                     {
@@ -315,6 +336,11 @@ namespace Mountain
                 case PokerMsg.Kinds.Move:
                 case PokerMsg.Kinds.Leave:
                     {
+                        if (m.Kind == PokerMsg.Kinds.Leave)
+                        {
+                            pendingAsk.Clear();
+                            if (outcome == WaitingDealer && IsDealer(LiveFriends(sitId), stake)) outcome = "";
+                        }
                         if (handIds == null || poker.Over) break;
                         // Only words about the hand being played here.
                         if (m.Kind == PokerMsg.Kinds.Move && (m.Ids == null || m.Ids[0] != handSeed)) break;
@@ -331,6 +357,8 @@ namespace Mountain
 
         void OnFriendGone(ulong who)
         {
+            pendingAsk.Clear();
+            if (sitAt && outcome == WaitingDealer && IsDealer(LiveFriends(sitId), stake)) outcome = "";
             if (handIds == null || poker.Over) return;
             int seat = System.Array.IndexOf(handIds, (long)who);
             if (seat < 0) return;
@@ -374,6 +402,7 @@ namespace Mountain
         {
             PokerNet.Heard -= OnPokerWord;
             PokerNet.Dropped -= OnFriendGone;
+            pendingAsk.Clear();
             if (blackjack == null) return;
             if (!blackjack.Over)
             {
@@ -394,11 +423,30 @@ namespace Mountain
         void Update()
         {
             KeepSeat();
-            // Someone who has not moved for a good while folds, so the others are not kept waiting.
-            if (handIds != null && !poker.Over && poker.Waiting && sitAt) turnWaited += Time.unscaledDeltaTime; else turnWaited = 0f;
-            if (turnWaited > 45f) { turnWaited = 0f; PokerMove(PokerAction.Fold); }
+            // Track the 45 s turn timer across shared hands; only our own turn auto-folds here.
+            if (handIds != null && poker.Shared && !poker.Over && sitAt)
+            {
+                if (poker.TurnStep != lastTurnStep) { lastTurnStep = poker.TurnStep; turnWaited = 0f; }
+                turnWaited += Time.unscaledDeltaTime;
+                if (poker.Waiting && turnWaited > TurnSeconds) { turnWaited = 0f; PokerMove(PokerAction.Fold); }
+            }
+            else
+            {
+                turnWaited = 0f;
+                lastTurnStep = -1;
+            }
             shownChips = Mathf.MoveTowards(shownChips, Wallet.Chips, Mathf.Max(40f, Mathf.Abs(Wallet.Chips - shownChips) * 2.5f) * Time.deltaTime);
             if (Waiting && (!owedAt || !owedAt.Busy)) PayOut();
+            if (pendingAsk.Active)
+            {
+                if (!sitAt || pendingAsk.Expired(Time.unscaledTime)) pendingAsk.Clear();
+                else if (Ready && CasinoStation.Active == sitAt)
+                {
+                    int asked = pendingAsk.Stake;
+                    pendingAsk.Clear();
+                    TryFulfillAskDeal(asked);
+                }
+            }
             // A hand left on the table is settled as it stands.
             if (played && CasinoStation.Active != played)
             {
@@ -772,6 +820,13 @@ namespace Mountain
                 }
                 else if (Button(new Rect(area.x + 122, area.y, 200, 56), "BEKLE", ready)) PokerMove(PokerAction.Check);
                 SizeControls(area, ready);
+                if (poker.Shared)
+                {
+                    string who = poker.TurnName;
+                    int left = Mathf.Clamp(Mathf.CeilToInt(TurnSeconds - turnWaited), 0, (int)TurnSeconds);
+                    if (turnText.Stale((who, left))) turnText.Text = $"Sıra: {who}  ({left} s)";
+                    ui.Label(new Rect(area.x + 440, area.y - 52, area.width - 440, 40), turnText.Text, 22, poker.Waiting ? UiKit.Accent : Color.white, TextAnchor.MiddleRight, true);
+                }
                 if (potText.Stale(poker.Pot)) potText.Text = $"Pot: {poker.Pot}";
                 ui.Label(new Rect(area.x + 480, area.y - 100, 300, 40), potText.Text, 26, UiKit.Accent, TextAnchor.MiddleCenter, true);
             }
