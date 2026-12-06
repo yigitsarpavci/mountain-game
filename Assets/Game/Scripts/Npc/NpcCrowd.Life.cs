@@ -66,7 +66,8 @@ namespace Mountain
         }
 
         bool PlayerNear(Vector3 at, float within) =>
-            playerKnown && (playerAt - Flat(at)).sqrMagnitude < within * within;
+            (playerKnown && (playerAt - Flat(at)).sqrMagnitude < within * within)
+            || NetSession.SomeoneAt(at, within);
 
         /// <summary>Gives a walker something to go and do; false if nothing suits just now.</summary>
         bool TakeErrand(Person p)

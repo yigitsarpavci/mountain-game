@@ -22,7 +22,7 @@ namespace Mountain
         float clock;
         GameObject[] people;        // other passengers, by carrier (null = empty)
         Renderer[][] peopleDrawn;
-        bool[] peopleShadows;
+        bool[] peopleShadows, seatHidden;
         int ridden = -1;
         Transform passenger;
 
@@ -195,8 +195,10 @@ namespace Mountain
             people[carrier] = passengers;
             peopleDrawn ??= new Renderer[carriers.Length][];
             peopleShadows ??= new bool[carriers.Length];
+            seatHidden ??= new bool[carriers.Length];
             peopleDrawn[carrier] = passengers ? passengers.GetComponentsInChildren<Renderer>(true) : null;
             peopleShadows[carrier] = false;
+            seatHidden[carrier] = false;
             if (passengers) CastShadows(carrier, false);
         }
 
@@ -273,6 +275,20 @@ namespace Mountain
             float range = (at - eye).sqrMagnitude;
             bool show = aboard && range < ShowPeopleWithin * ShowPeopleWithin;
             if (passengers.activeSelf != show) passengers.SetActive(show);
+            if (show && !drag && (NetSession.Online || (seatHidden != null && seatHidden[carrier])))
+            {
+                // Keep NPC passengers off any chair or cabin seat where a friend is sitting.
+                bool any = false;
+                var root = passengers.transform;
+                for (int c = 0; c < root.childCount; c++)
+                {
+                    var seat = root.GetChild(c);
+                    bool occupied = NetSession.Online && NetSession.SomeoneAt(seat.position, 0.75f);
+                    if (occupied) any = true;
+                    if (seat.gameObject.activeSelf == occupied) seat.gameObject.SetActive(!occupied);
+                }
+                if (seatHidden != null) seatHidden[carrier] = any;
+            }
             bool shadows = range < PassengerShadowsWithin * PassengerShadowsWithin;
             if (shadows != peopleShadows[carrier]) CastShadows(carrier, peopleShadows[carrier] = shadows);
             if (!show || !drag) return;
@@ -337,7 +353,8 @@ namespace Mountain
                 }
                 carriers[i].SetPositionAndRotation(at, drag ? rotation : Hang(i, d, at, rotation, now, eye));
                 bool aboard = PassengerAboard(i, d, drag);
-                MoveParts(i, d, aboard);
+                bool friendAboard = NetSession.Online && !drag && NetSession.SomeoneAt(at + Vector3.down * LiftLayout.DropFor(Kind), 1.4f);
+                MoveParts(i, d, aboard || friendAboard);
                 ShowPassengers(i, d, at, rotation, drag, aboard, eye);
 
                 // An empty drag bar is wound up out of the way; a ridden one extends down to the rider's hips.

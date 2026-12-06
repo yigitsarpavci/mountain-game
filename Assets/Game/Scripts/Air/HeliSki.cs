@@ -25,8 +25,10 @@ namespace Mountain
 
         State state;
         LiftPath path;
+        sbyte seatSide;
+        double ownDepartTime, departTime;
         /// <summary>Playing together: this player's own seat across the cabin.</summary>
-        static Vector3 Seat(Quaternion facing) => facing * new Vector3(0.45f * Party.Side(Party.Slot), 0f, 0f);
+        Vector3 Seat(Quaternion facing) => facing * new Vector3(0.45f * seatSide, 0f, 0f);
         float travelled, speed, power = 0.1f, spin, timer, gaining, yaw, roll, pitch;
         float doorSide = 1f, walkToDoorTime = 1f, downHeading;
         Vector3 boardStart, doorOut, cabinIn, clearSpot, parkedAt;
@@ -52,6 +54,10 @@ namespace Mountain
         void OnEnable() => current = this;
 
         public bool Flying => state is State.Boarding or State.Spooling or State.Out or State.Disembark;
+        public byte Stage => state switch { State.Boarding => 1, State.Spooling => 2, State.Out => 3, State.Disembark => 4, _ => 0 };
+        public sbyte SeatSide => seatSide;
+        public float Travelled => travelled;
+        public double DepartAt => departTime;
         public float RotorPower => power;
         public string Prompt => state switch
         {
@@ -120,22 +126,141 @@ namespace Mountain
 
         static float Heading(Vector3 direction) => Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg;
 
-        /// <summary>The way a friend near the pad is flying, or a fresh one.</summary>
-        int FriendsWay()
+        /// <summary>A friend currently boarding or spooling up on the pad, if any (lowest id first).</summary>
+        RemoteRider FindPadFriend()
         {
-            if (NetSession.Online && NetSession.Instance)
+            if (!NetSession.Online || !NetSession.Instance) return null;
+            RemoteRider found = null;
+            foreach (var other in NetSession.Instance.Others.Values)
+            {
+                if (!other.Figure) continue;
+                var s = other.Newest;
+                if (!s.Heli || s.HeliSeed == 0 || s.HeliStage is not (1 or 2)) continue;
+                if ((s.HeliAt - parkedAt).sqrMagnitude > 16f) continue;
+                if (found == null || other.Id < found.Id) found = other;
+            }
+            return found;
+        }
+
+        /// <summary>Picks a cabin seat (-1 left, 1 right, 0 middle) not already taken by a friend on the same flight.</summary>
+        sbyte ChooseSeat(int seed)
+        {
+            sbyte preferred = (sbyte)Party.Side(Party.Slot);
+            if (!NetSession.Online || !NetSession.Instance || seed == 0) return preferred;
+            bool leftTaken = false, rightTaken = false, midTaken = false;
+            foreach (var other in NetSession.Instance.Others.Values)
+            {
+                if (!other.Figure) continue;
+                var s = other.Newest;
+                if (!s.Heli || s.HeliSeed != seed || s.HeliStage is not (1 or 2 or 3)) continue;
+                if (s.HeliSeat < 0) leftTaken = true;
+                else if (s.HeliSeat > 0) rightTaken = true;
+                else midTaken = true;
+            }
+            bool Free(sbyte side) => side < 0 ? !leftTaken : side > 0 ? !rightTaken : !midTaken;
+            if (Free(preferred)) return preferred;
+            if (preferred != 0 && Free((sbyte)-preferred)) return (sbyte)-preferred;
+            if (!leftTaken) return -1;
+            if (!rightTaken) return 1;
+            if (!midTaken) return 0;
+            return preferred;
+        }
+
+        /// <summary>The rotor power of any friend boarding or spooling on the pad while our craft sits parked.</summary>
+        float PadFriendPower()
+        {
+            var friend = FindPadFriend();
+            return friend != null ? friend.Last.HeliPower : 0f;
+        }
+
+        /// <summary>Keeps our pad departure time in step with friends boarding or waiting on the same flight.</summary>
+        void SyncPadDeparture(double now)
+        {
+            double target = ownDepartTime;
+            if (NetSession.Online && NetSession.Instance && Seed != 0)
+            {
                 foreach (var other in NetSession.Instance.Others.Values)
-                    if (other.Last.Heli && other.Last.HeliSeed != 0
-                        && (other.Last.HeliAt - parkedAt).sqrMagnitude < 90f * 90f)
-                        return other.Last.HeliSeed;
-            return Random.Range(1, int.MaxValue);
+                {
+                    if (!other.Figure) continue;
+                    var s = other.Newest;
+                    if (!s.Heli || s.HeliSeed != Seed || s.HeliStage is not (1 or 2) || s.HeliDepart <= 0d) continue;
+                    // Wait for a friend finishing boarding, bounded so nobody can stall takeoff forever.
+                    if (s.HeliDepart > target) target = System.Math.Min(s.HeliDepart, ownDepartTime + 8d);
+                }
+            }
+            departTime = target;
+        }
+
+        /// <summary>Whether a friend on our flight has just lifted off from the pad.</summary>
+        bool FriendLiftedOff()
+        {
+            if (!NetSession.Online || !NetSession.Instance || Seed == 0) return false;
+            foreach (var other in NetSession.Instance.Others.Values)
+            {
+                if (!other.Figure) continue;
+                var s = other.Newest;
+                if (s.Heli && s.HeliSeed == Seed && s.HeliStage == 3 && s.HeliProgress < 25f) return true;
+            }
+            return false;
+        }
+
+        /// <summary>Whether a friend is currently flying alongside us in the same helicopter.</summary>
+        bool HasFlightMate()
+        {
+            if (!NetSession.Online || !NetSession.Instance || Seed == 0 || !craft) return false;
+            foreach (var other in NetSession.Instance.Others.Values)
+            {
+                if (!other.Figure) continue;
+                var s = other.Newest;
+                if (s.Heli && s.HeliSeed == Seed && s.HeliStage == 3 && (s.HeliAt - craft.position).sqrMagnitude < 40f * 40f)
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>Live distance travelled of the lowest-id moving friend on the same flight (if lower than ours).</summary>
+        bool TryFlightLeaderProgress(out float leaderProgress)
+        {
+            leaderProgress = 0f;
+            if (!NetSession.Online || !NetSession.Instance || Seed == 0) return false;
+            ulong best = NetSession.LocalId;
+            RemoteRider leader = null;
+            foreach (var other in NetSession.Instance.Others.Values)
+            {
+                if (other.Id >= best || !other.Figure) continue;
+                var s = other.Newest;
+                if (!s.Heli || s.HeliSeed != Seed || s.HeliStage != 3 || s.Velocity.sqrMagnitude < 0.25f) continue;
+                best = other.Id;
+                leader = other;
+            }
+            if (leader == null) return false;
+            float age = Mathf.Clamp(Time.unscaledTime - leader.HeardAt, 0f, 0.25f);
+            leaderProgress = leader.Newest.HeliProgress + age * speed;
+            return true;
+        }
+
+        /// <summary>Advances flight progress slightly if we entered State.Out just after the shared departure time.</summary>
+        void CatchUpDeparture(double now)
+        {
+            float late = Mathf.Clamp((float)(now - departTime), 0f, 1.5f);
+            const float step = 0.02f;
+            while (late > step && travelled < path.Length)
+            {
+                float ahead = Mathf.Min(2.5f + travelled * 0.22f, 2.5f + Mathf.Max(0f, path.Length - travelled) * 0.2f);
+                speed = Mathf.MoveTowards(speed, Mathf.Min(Cruise, ahead), 6f * step);
+                travelled += speed * step;
+                late -= step;
+            }
         }
 
         public void Board()
         {
             if (state != State.Parked || rider.Crashed || rider.IsDriving || rider.Carried) return;
             state = State.Boarding;
-            path = AnotherWay(FriendsWay());
+            var friend = FindPadFriend();
+            int chosenSeed = friend != null ? friend.Newest.HeliSeed : Random.Range(1, int.MaxValue);
+            seatSide = ChooseSeat(chosenSeed);
+            path = AnotherWay(chosenSeed);
             timer = travelled = speed = 0f;
 
             // Choose the open side door nearest the player so they never walk through the hull.
@@ -145,7 +270,23 @@ namespace Mountain
             doorOut = parkedAt + parkedFacing * new Vector3(doorSide * 1.65f, 0f, 0.05f);
             doorOut.y = MountainShape.Height(doorOut.x, doorOut.z);
             cabinIn = parkedAt + Vector3.up * 0.05f + Seat(parkedFacing);
-            walkToDoorTime = Mathf.Clamp(Vector3.Distance(boardStart, doorOut) / 1.9f, 0.45f, 1.8f);
+            bool hurryBoard = friend != null && friend.Newest.HeliStage == 2;
+            walkToDoorTime = hurryBoard
+                ? Mathf.Clamp(Vector3.Distance(boardStart, doorOut) / 2.6f, 0.4f, 1.3f)
+                : Mathf.Clamp(Vector3.Distance(boardStart, doorOut) / 1.9f, 0.45f, 1.8f);
+
+            double now = LiftLine.SharedTime;
+            if (now >= 0d)
+            {
+                double boardLength = walkToDoorTime + StepInTime + SitTime;
+                if (friend != null && friend.Newest.HeliDepart > 0d)
+                {
+                    ownDepartTime = now + boardLength + 0.5d;
+                    departTime = System.Math.Max(friend.Newest.HeliDepart, ownDepartTime);
+                }
+                else ownDepartTime = departTime = now + boardLength + SpoolTime;
+            }
+            else ownDepartTime = departTime = 0d;
 
             rider.BeginCarry(LiftKind.Gondola);
             rider.SetBoarding(true, false);
@@ -194,6 +335,7 @@ namespace Mountain
             if (rider.Kind != MoveKind.Snowboard) rider.PutOnSkis();
             view.LookAhead();
             state = State.Home;
+            departTime = ownDepartTime = 0d;
             // And home by another way again: both start from where it hovers now.
             path = AnotherWay(Random.Range(1, int.MaxValue));
             travelled = path.Length;
@@ -206,12 +348,14 @@ namespace Mountain
             {
                 if (state == State.Disembark) travelled = path.Length;
                 state = State.Home;
+                departTime = ownDepartTime = 0d;
                 return;        // left by pressing R or a station key
             }
             float dt = Time.fixedDeltaTime;
 
             if (state == State.Boarding)
             {
+                if (LiftLine.SharedTime >= 0d && departTime > 0d) SyncPadDeparture(LiftLine.SharedTime);
                 TickBoarding(dt);
                 return;
             }
@@ -219,7 +363,17 @@ namespace Mountain
             {
                 timer += dt;
                 rider.CarryTo(path.PointAt(0f) + Vector3.up * 0.05f + Seat(Quaternion.Euler(0f, yaw, 0f)), yaw, Vector3.zero);
-                if (timer >= SpoolTime) state = State.Out;
+                double now = LiftLine.SharedTime;
+                if (now >= 0d && departTime > 0d)
+                {
+                    SyncPadDeparture(now);
+                    if (now >= departTime || (timer >= 0.25f && FriendLiftedOff()))
+                    {
+                        state = State.Out;
+                        CatchUpDeparture(now);
+                    }
+                }
+                else if (timer >= SpoolTime) state = State.Out;
                 return;
             }
             if (state == State.Disembark)
@@ -230,12 +384,14 @@ namespace Mountain
 
             // Gather speed gently, and shed it in good time before the hover.
             float ahead = Mathf.Min(2.5f + travelled * 0.22f, 2.5f + Mathf.Max(0f, path.Length - travelled) * 0.2f);
-            float target = Mathf.Min(Cruise, ahead) * (LiftInput.Hurry() ? 3f : 1f);
+            float target = Mathf.Min(Cruise, ahead) * (!HasFlightMate() && LiftInput.Hurry() ? 3f : 1f);
             float before = speed;
             speed = Mathf.MoveTowards(speed, target, 6f * dt);
             // Measured here, where speed changes; in LateUpdate it would be zero one frame and a spike the next.
             gaining = (speed - before) / dt;
             travelled += speed * dt;
+            if (TryFlightLeaderProgress(out float leaderProgress) && Mathf.Abs(leaderProgress - travelled) < 35f)
+                travelled = Mathf.Clamp(travelled + Mathf.Clamp(leaderProgress - travelled, -8f, 8f) * Mathf.Min(1f, 3f * dt), 0f, path.Length);
             if (travelled >= path.Length) { BeginDisembark(); return; }
             var tangent = path.DirectionAt(travelled);
             rider.CarryTo(path.PointAt(travelled) + Vector3.up * 0.05f + Seat(Quaternion.Euler(0f, yaw, 0f)), yaw, tangent * speed);
@@ -345,11 +501,14 @@ namespace Mountain
                 if (travelled <= 0f)
                 {
                     travelled = speed = 0f;
+                    Seed = 0;
                     state = State.Parked;
                 }
             }
 
-            float wantedPower = state == State.Parked ? 0.1f : state == State.Boarding ? 0.35f : 1f;
+            float friendPower = state == State.Parked ? PadFriendPower() : 0f;
+            bool active = state != State.Parked || friendPower > 0.15f;
+            float wantedPower = state == State.Parked ? Mathf.Max(0.1f, friendPower) : state == State.Boarding ? 0.35f : 1f;
             power = Mathf.MoveTowards(power, wantedPower, dt / (wantedPower > power ? SpoolTime : 5f));
             spin = Mathf.Repeat(spin + dt * 2100f * power * power, 360f);
             mainRotor.localRotation = Quaternion.Euler(0f, spin, 0f);
@@ -359,15 +518,15 @@ namespace Mountain
                 rotorBlur.enabled = power > 0.55f;
                 rotorBlur.transform.localRotation = Quaternion.Euler(0f, spin * 0.13f, 0f);
             }
-            if (beacon) beacon.enabled = state != State.Parked && Mathf.Repeat(Time.time * 1.1f, 1f) < 0.12f;
-            noise.level = Mathf.MoveTowards(noise.level, state == State.Parked ? 0f : 0.3f + 0.6f * power, dt);
+            if (beacon) beacon.enabled = active && Mathf.Repeat(Time.time * 1.1f, 1f) < 0.12f;
+            noise.level = Mathf.MoveTowards(noise.level, !active ? 0f : 0.3f + 0.6f * power, dt);
             // The blades slap harder and the note shifts when it banks, climbs or flares.
-            float load = state == State.Parked ? 0f : Mathf.Clamp01(Mathf.Abs(roll) / 24f + Mathf.Abs(pitch) / 20f);
+            float load = !active ? 0f : Mathf.Clamp01(Mathf.Abs(roll) / 24f + Mathf.Abs(pitch) / 20f);
             noise.Pitch = 0.5f + 0.5f * power - 0.04f * load + (Mathf.PerlinNoise(Time.time * 2.3f, 6.6f) - 0.5f) * 0.03f * power;
-            if (state != State.Parked) noise.level = Mathf.Clamp01(noise.level + (load - 0.3f) * 0.15f * dt);
+            if (active) noise.level = Mathf.Clamp01(noise.level + (load - 0.3f) * 0.15f * dt);
 
             MoveCraft(dt);
-            Downwash(dt);
+            Downwash(dt, active);
         }
 
         void MoveCraft(float dt)
@@ -410,9 +569,9 @@ namespace Mountain
         }
 
         /// <summary>Near the ground the rotor throws the snow out in a swirling ring.</summary>
-        void Downwash(float dt)
+        void Downwash(float dt, bool active)
         {
-            if (state == State.Parked || power < 0.22f) return;
+            if (!active || power < 0.22f) return;
             var below = craft.position;
             float ground = MountainShape.Height(below.x, below.z);
             float thrust = power * power;

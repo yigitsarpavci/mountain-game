@@ -172,8 +172,10 @@ namespace Mountain
         float sortDue;
 
         // Where everyone is, for keeping their distance. The player comes first in both lists;
-        // then those on skis (with how they are moving), or those walking and standing about.
+        // then those on skis (with how they are moving), or those walking and standing about;
+        // grounded online friends are appended dynamically in Watch().
         readonly List<Vector2> sliding = new(), motion = new(), afoot = new(), goals = new();
+        int baseSliding, baseAfoot, walkerOffset;
         Vector2 playerAt;
         bool playerKnown;
         Camera view;
@@ -307,6 +309,7 @@ namespace Mountain
                     Place(p);
                 }
             }
+            baseSliding = sliding.Count;
 
             // Those already sitting come first: others must go round them.
             foreach (var seat in seats)
@@ -345,6 +348,7 @@ namespace Mountain
             }
 
             // Walkers set off from different places and head for their own destinations.
+            walkerOffset = afoot.Count;
             for (int i = 0; i < villagers; i++)
             {
                 var p = Spawn(Role.Walker);
@@ -354,6 +358,7 @@ namespace Mountain
                 afoot.Add(p.at);
                 goals.Add(p.at);
             }
+            baseAfoot = afoot.Count;
             foreach (var p in people)
             {
                 if (p.role != Role.Walker) continue;
@@ -432,7 +437,7 @@ namespace Mountain
         {
             if (p.errand != Errand.None) DropErrand(p);
             // Somewhere open that no one else is making for or standing about at.
-            int mine = p.slot - (afoot.Count - goals.Count);     // walkers come last in "afoot"
+            int mine = p.slot - walkerOffset;     // walkers start at walkerOffset in "afoot"
             var goal = NpcSpacing.Spread(streetSample, obstacles, WalkerRadius + 0.3f, goals, 1.8f, self: mine);
             goals[mine] = goal;
             p.target = MountainShape.OnSnow(goal);
@@ -906,6 +911,28 @@ namespace Mountain
             motion[0] = Vector2.ClampMagnitude(moved, 30f);
             sliding[0] = afoot[0] = playerAt = place;
             playerKnown = down;
+
+            // Friends on the snow are steered around just like the local player.
+            if (sliding.Count > baseSliding)
+            {
+                sliding.RemoveRange(baseSliding, sliding.Count - baseSliding);
+                motion.RemoveRange(baseSliding, motion.Count - baseSliding);
+            }
+            if (afoot.Count > baseAfoot) afoot.RemoveRange(baseAfoot, afoot.Count - baseAfoot);
+            if (NetSession.Online && NetSession.Instance)
+            {
+                foreach (var other in NetSession.Instance.Others.Values)
+                {
+                    if (!other.Figure) continue;
+                    var otherAt = other.Figure.transform.position;
+                    if (Mathf.Abs(otherAt.y - MountainShape.Height(otherAt.x, otherAt.z)) >= 2.5f) continue;
+                    var flat = Flat(otherAt);
+                    sliding.Add(flat);
+                    afoot.Add(flat);
+                    var vel = other.Last.Velocity;
+                    motion.Add(Vector2.ClampMagnitude(new Vector2(vel.x, vel.z), 30f));
+                }
+            }
         }
 
         void Update()
@@ -1271,7 +1298,7 @@ namespace Mountain
             // Where that cannot be (no lift here, none free), they are away up the lift once
             // nobody would see them vanish; on the way, the same once they have been going a
             // while. Nobody waits for ever, and not long with the player in the way.
-            bool blocked = playerKnown && (playerAt - p.exit).sqrMagnitude < (QueueReach + 2f) * (QueueReach + 2f);
+            bool blocked = PlayerNear(MountainShape.OnSnow(p.exit), QueueReach + 2f);
             if (p.reaching > (blocked ? 25f : 45f) || ((queued || p.reaching > 8f) && !sight.Notices(p.at))) { Leave(p); return; }
             var way = left > 1e-3f ? NpcSteering.Around(obstacles, p.at, to / left, 3f, SkierRadius, ref p.hand) : Flat(p.body.forward);
             var facing = Flat(p.body.forward).normalized;

@@ -4,10 +4,10 @@ using UnityEngine;
 
 namespace Mountain
 {
-    /// <summary>One word between friends at a poker table.</summary>
+    /// <summary>One word between friends in the casino: poker hands, table broadcasts and waiter orders.</summary>
     public struct PokerMsg
     {
-        public enum Kinds : byte { Sit, Leave, Deal, Move, AskDeal, Order }
+        public enum Kinds : byte { Sit, Leave, Deal, Move, AskDeal, Order, Slot, Roulette, Blackjack }
 
         public Kinds Kind;
         public ulong From;
@@ -57,7 +57,7 @@ namespace Mountain
         public static event Action<ulong> Dropped;
 
         public static bool Online => NetSession.Online;
-        public static ulong Me => (ulong)Mathf.Max(0, NetSession.Slot);
+        public static ulong Me => NetSession.Online ? NetSession.LocalId : (ulong)Mathf.Max(0, NetSession.Slot);
 
         /// <summary>The same number for the same table on every machine: its map and its name.</summary>
         public static int TableId(CasinoStation station)
@@ -82,6 +82,51 @@ namespace Mountain
         public static IReadOnlyDictionary<ulong, int> Friends(int table) =>
             seated.TryGetValue(table, out var group) ? group : new Dictionary<ulong, int>();
 
+        /// <summary>Whether any connected friend currently occupies this casino station.</summary>
+        public static bool StationTaken(CasinoStation station)
+        {
+            if (!Online || !station || !NetSession.Instance) return false;
+            var others = NetSession.Instance.Others;
+            foreach (var id in Friends(TableId(station)).Keys)
+                if (others.ContainsKey(id)) return true;
+            return false;
+        }
+
+        /// <summary>Whether a connected friend with a lower id also occupies this casino station.</summary>
+        public static bool HasEarlierFriend(CasinoStation station)
+        {
+            if (!Online || !station || !NetSession.Instance) return false;
+            ulong mine = Me;
+            var others = NetSession.Instance.Others;
+            foreach (var id in Friends(TableId(station)).Keys)
+                if (id < mine && others.ContainsKey(id)) return true;
+            return false;
+        }
+
+        /// <summary>Packs up to 16 blackjack cards (1..13) into one 64-bit word, 4 bits per card.</summary>
+        public static long PackCards(IReadOnlyList<int> cards)
+        {
+            long packed = 0;
+            if (cards == null) return 0;
+            int count = Mathf.Min(cards.Count, 16);
+            for (int i = 0; i < count; i++)
+                packed |= ((long)(cards[i] & 0xF)) << (i * 4);
+            return packed;
+        }
+
+        /// <summary>Unpacks blackjack cards (1..13) previously packed with PackCards.</summary>
+        public static List<int> UnpackCards(long packed)
+        {
+            var cards = new List<int>();
+            for (int i = 0; i < 16; i++)
+            {
+                int c = (int)((packed >> (i * 4)) & 0xF);
+                if (c == 0) break;
+                if (c <= 13) cards.Add(c);
+            }
+            return cards;
+        }
+
         /// <summary>Same for everyone on one map: which casino a word is about.</summary>
         public static int MapId()
         {
@@ -95,8 +140,12 @@ namespace Mountain
 
         public static void Receive(PokerMsg msg)
         {
-            // The waiter's errand is the room's, not a table's.
-            if (msg.Kind == PokerMsg.Kinds.Order) { Heard?.Invoke(msg); return; }
+            // Room-wide waiter errands and table broadcasts do not change seat rosters.
+            if (msg.Kind is PokerMsg.Kinds.Order or PokerMsg.Kinds.Slot or PokerMsg.Kinds.Roulette or PokerMsg.Kinds.Blackjack)
+            {
+                Heard?.Invoke(msg);
+                return;
+            }
             if (!seated.TryGetValue(msg.Table, out var group)) seated[msg.Table] = group = new Dictionary<ulong, int>();
             if (msg.Kind == PokerMsg.Kinds.Sit)
             {

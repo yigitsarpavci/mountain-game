@@ -37,6 +37,7 @@ namespace Mountain
             float x = kind is LiftKind.RopeTow or LiftKind.Platter ? 0f : NpcSteering.SeatPlace(kind, 1, 0, jitter);
             var at = loop.Path.PointAt(loop.BoardUp) + LiftLayout.BesideRope(kind, heading)
                      - heading * LiftLayout.DragTrail(kind) + right * x;
+            if (NetSession.Online && NetSession.SomeoneAt(at, 1.4f)) return false;
             var spot = Flat(at);
             // A cabin is met beside its doors, on the gate's side, not stood in the way of.
             if (kind == LiftKind.Gondola)
@@ -48,6 +49,9 @@ namespace Mountain
             // Time to get out there, but no long stand on the line while others pass over it.
             float walk = Vector2.Distance(p.at, spot) / BoardPace + 0.6f;
             if (carrier < 0 || seconds < walk || seconds > walk + 1.5f) return false;
+            if (NetSession.Online && !LiftLayout.OnSnowAllTheWay(kind)
+                && NetSession.SomeoneAt(line.carriers[carrier].position + Vector3.down * LiftLayout.DropFor(kind), 1.4f))
+                return false;
             line.Reserve(carrier, true);
             stepping.Add(line);
             p.boardCarrier = carrier;
@@ -112,6 +116,13 @@ namespace Mountain
             int carrier = p.boardCarrier;
             StopBoarding(p);
             if (line.Taken(carrier)) return;
+            if (NetSession.Online)
+            {
+                if (NetSession.SomeoneAt(line.SeatAt(line.Loop.BoardUp), 1.4f)) return;
+                if (!LiftLayout.OnSnowAllTheWay(line.Kind)
+                    && NetSession.SomeoneAt(line.carriers[carrier].position + Vector3.down * LiftLayout.DropFor(line.Kind), 1.4f))
+                    return;
+            }
             var group = PassengerGroup(line, carrier, LiftLayout.OnSnowAllTheWay(line.Kind));
             var seated = AddPassenger(line, carrier, group.transform, 1, 0, p.colour, p.seatJitter);
             line.Occupy(carrier, group);

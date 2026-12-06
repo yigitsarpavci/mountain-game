@@ -53,6 +53,7 @@ namespace Mountain
         GameObject root;
         readonly List<Action> refreshers = new();
         NetSession.Phase shownPhase;
+        InputField nameField;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Create()
@@ -215,6 +216,7 @@ namespace Mountain
         void Show(Page target)
         {
             if (page == Page.Settings && target != Page.Settings) GameSettings.SaveNow();
+            if (page == Page.Online && target != Page.Online && nameField) NetSession.OwnName = nameField.text;
             if ((target == Page.Settings || target == Page.Stats || target == Page.Online) && page != Page.Settings && page != Page.Stats && page != Page.Online) back = page;
             if (target == Page.Start) startFromPause = page == Page.Pause;
             page = target;
@@ -249,6 +251,7 @@ namespace Mountain
                 Destroy(c.gameObject);
             }
             refreshers.Clear();
+            nameField = null;
             // The settings are the longest page: tighter rows keep its lettering large enough to read.
             column.spacing = page == Page.Settings ? 8f : 16f;
             Selectable first = null;
@@ -351,38 +354,86 @@ namespace Mountain
         {
             Title(GameSettings.T("Arkadaşlarla oyna", "Play with friends"), 52);
             var net = NetSession.Instance;
-            var status = Label(panel, "", 26, Soft);
-            Size(status.gameObject, 620f, 40f);
-            var code = Label(panel, "", 64, Accent);
-            Size(code.gameObject, 620f, 90f);
-            var players = Label(panel, "", 24, Soft);
-            Size(players.gameObject, 620f, 36f);
-            int shownPlayers = -1;
+            nameField = NameRow();
+            var status = Label(panel, "", 24, Soft);
+            Size(status.gameObject, 620f, 36f);
+            bool hasCode = NetSession.Online || net.State == NetSession.Phase.Hosting;
+            Text code = null;
+            if (hasCode)
+            {
+                code = Label(panel, "", 60, Accent);
+                Size(code.gameObject, 620f, 78f);
+            }
+            var players = Fit(Label(panel, "", 22, Soft));
+            Size(players.gameObject, 620f, 34f);
+            int shownPlayers = -1, shownNames = -1;
             refreshers.Add(() =>
             {
                 status.text = net.Status;
-                code.text = NetSession.Online || net.State == NetSession.Phase.Hosting ? net.Code : "";
-                // Put into words only when the count changes, not every frame.
+                if (code) code.text = NetSession.Online || net.State == NetSession.Phase.Hosting ? net.Code : "";
+                // Put into words only when the count or names change, not every frame.
                 int count = NetSession.Online ? net.Players : 0;
-                if (count == shownPlayers) return;
+                int ver = NetSession.NamesVersion;
+                if (count == shownPlayers && ver == shownNames) return;
                 shownPlayers = count;
-                players.text = count > 0 ? GameSettings.T($"{count} oyuncu", $"{count} players") : "";
+                shownNames = ver;
+                if (count <= 0) { players.text = ""; return; }
+                var list = new List<string>(count) { NetSession.NameOf(NetSession.LocalId) };
+                foreach (var id in net.Others.Keys) list.Add(NetSession.NameOf(id));
+                players.text = GameSettings.T($"{count} oyuncu", $"{count} players") + "  ·  " + string.Join(", ", list);
             });
 
             if (NetSession.Online)
             {
                 var copy = MenuButton(GameSettings.T("Kodu kopyala", "Copy code"), () => GUIUtility.systemCopyBuffer = net.Code);
-                MenuButton(GameSettings.T("Oyundan ayrıl", "Leave the game"), () => { net.Leave(); BuildPage(); });
+                MenuButton(GameSettings.T("Oyundan ayrıl", "Leave the game"), () => { NetSession.OwnName = nameField.text; net.Leave(); BuildPage(); });
                 MenuButton(GameSettings.T("Geri", "Back"), () => Show(back));
                 return copy;
             }
 
-            var host = MenuButton(GameSettings.T("Oyun kur, davet kodu al", "Host: get an invite code"), () => { net.Host(); BuildPage(); });
+            var host = MenuButton(GameSettings.T("Oyun kur, davet kodu al", "Host: get an invite code"), () => { NetSession.OwnName = nameField.text; net.Host(); BuildPage(); });
             Note(GameSettings.T("veya arkadaşınızın davet kodunu girin:", "or type a friend's code:"));
             var field = CodeField();
-            MenuButton(GameSettings.T("Katıl", "Join"), () => { net.Join(field.text); BuildPage(); });
+            MenuButton(GameSettings.T("Katıl", "Join"), () => { NetSession.OwnName = nameField.text; net.Join(field.text); BuildPage(); });
             MenuButton(GameSettings.T("Geri", "Back"), () => Show(back));
             return host;
+        }
+
+        /// <summary>A row for the player's short display name (up to 12 characters, saved in PlayerPrefs).</summary>
+        InputField NameRow()
+        {
+            var row = new GameObject("Name Row", typeof(RectTransform));
+            row.transform.SetParent(panel, false);
+            var layout = row.AddComponent<HorizontalLayoutGroup>();
+            layout.spacing = 14f;
+            layout.childAlignment = TextAnchor.MiddleLeft;
+            layout.childControlWidth = layout.childControlHeight = true;
+            layout.childForceExpandWidth = layout.childForceExpandHeight = false;
+            Size(row, 620f, 58f);
+            Size(Fit(Label(row.transform, GameSettings.T("Görünen adınız", "Your name"), 24, Soft, TextAnchor.MiddleLeft)).gameObject, 220f, 58f);
+
+            var image = Box("Name", row.transform, new Color(0.03f, 0.05f, 0.08f, 1f));
+            Size(image.gameObject, 386f, 58f);
+            var field = image.gameObject.AddComponent<InputField>();
+            var text = Label(image.transform, "", 28, Color.white);
+            text.supportRichText = false;
+            Stretch(text.rectTransform);
+            string fallback = GameSettings.T($"Oyuncu {NetSession.LocalId + 1}", $"Player {NetSession.LocalId + 1}");
+            var hint = Label(image.transform, fallback, 26, new Color(1f, 1f, 1f, 0.25f));
+            Stretch(hint.rectTransform);
+            field.textComponent = text;
+            field.placeholder = hint;
+            field.characterLimit = NetSession.MaxNameLength;
+            field.contentType = InputField.ContentType.Standard;
+            field.onValidateInput += (_, _, c) => char.IsControl(c) ? '\0' : c;
+            field.SetTextWithoutNotify(NetSession.OwnName);
+            field.onEndEdit.AddListener(v =>
+            {
+                NetSession.OwnName = v;
+                field.SetTextWithoutNotify(NetSession.OwnName);
+            });
+            field.colors = Colors(Button, ButtonHover);
+            return field;
         }
 
         /// <summary>A text box for the invite code: capitals only, at most 12 characters.</summary>

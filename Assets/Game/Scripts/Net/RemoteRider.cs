@@ -61,6 +61,8 @@ namespace Mountain
         public Transform Craft => craft && craft.gameObject.activeInHierarchy ? craft : null;
         /// <summary>The state being drawn now.</summary>
         public RiderState Last => last;
+        /// <summary>The latest state received from this friend (without interpolation delay).</summary>
+        public RiderState Newest => newest;
         /// <summary>How many states are waiting in the buffer (for tests).</summary>
         public int Buffered => snapshots.Count;
 
@@ -396,10 +398,21 @@ namespace Mountain
                 tailRotor = Same(heli.tailRotor, heli.craft, craft);
                 craft.SetPositionAndRotation(last.HeliAt, last.HeliTurn);
             }
-            // In the same cabin as me (flying together): one helicopter is enough.
+            // In the same cabin as me (flying together) or winding up on the pad: one helicopter is enough.
             var mine = HeliSki.Current;
-            bool shared = mine && mine.craft && (mine.craft.position - last.HeliAt).sqrMagnitude < 36f;
+            bool sameFlight = mine && mine.Flying && mine.craft && mine.Seed != 0 && mine.Seed == last.HeliSeed
+                              && (mine.craft.position - last.HeliAt).sqrMagnitude < 25f * 25f;
+            bool onPad = mine && !mine.Flying && mine.craft && last.HeliStage is 1 or 2
+                         && (mine.craft.position - last.HeliAt).sqrMagnitude < 4f;
+            bool shared = sameFlight || onPad;
             craft.gameObject.SetActive(!shared);
+            if (sameFlight && puppet)
+            {
+                // Anchor to our shared cabin so network interpolation delay never leaves the friend trailing behind.
+                var localPos = Quaternion.Inverse(last.HeliTurn) * (last.Position - last.HeliAt);
+                var localRot = Quaternion.Inverse(last.HeliTurn) * last.Rotation;
+                puppet.transform.SetPositionAndRotation(mine.craft.position + mine.craft.rotation * localPos, mine.craft.rotation * localRot);
+            }
             // Already smooth: it comes from the same buffer as the rider.
             craft.SetPositionAndRotation(last.HeliAt, last.HeliTurn);
             rotor = Mathf.Repeat(rotor + dt * 2100f * last.HeliPower * last.HeliPower, 360f);

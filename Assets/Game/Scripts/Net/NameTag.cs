@@ -24,7 +24,7 @@ namespace Mountain
         public float Raise { get; set; }
 
         CachedText<int> far;
-        string number, title;
+        string number, title, shownCustom;
         GameSettings.Language titleIn;
 
         public static Color ColourOf(ulong player) => Colours[(int)(player % (ulong)Colours.Length)];
@@ -49,12 +49,14 @@ namespace Mountain
             GUIUtility.ScaleAroundPivot(new Vector2(size, size), new Vector2(x, y) * pixels);
 
             number ??= (Player + 1).ToString();
-            // Put together once (and again only if the language changes), not on every repaint.
+            // Put together once (and again only if the language or player's name changes), not on every repaint.
             var language = GameSettings.Lang;
-            if (title == null || language != titleIn)
+            string custom = NetSession.CustomNameOf(Player);
+            if (title == null || language != titleIn || custom != shownCustom)
             {
                 titleIn = language;
-                title = GameSettings.T("Oyuncu " + number, "Player " + number);
+                shownCustom = custom;
+                title = !string.IsNullOrEmpty(custom) ? custom : GameSettings.T("Oyuncu " + number, "Player " + number);
             }
             bool away = distance > 12f;
             if (away)

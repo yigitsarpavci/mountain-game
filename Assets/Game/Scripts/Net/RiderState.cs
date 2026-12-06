@@ -15,7 +15,7 @@ namespace Mountain
         /// The layout of a state on the wire. Raised whenever Write and Read change, so a game
         /// of another build ignores the packets instead of misreading them.
         /// </summary>
-        public const byte Format = 2;
+        public const byte Format = 3;
 
         /// <summary>When it was sent, on the sender's own clock (unscaled seconds): orders and spaces the states.</summary>
         public float SentAt;
@@ -39,6 +39,10 @@ namespace Mountain
         public Quaternion HeliTurn;
         public float HeliPower;
         public int HeliSeed;                // which way the flight goes, so a friend can take the same
+        public byte HeliStage;              // 0 parked/none, 1 boarding, 2 spooling, 3 out, 4 disembark
+        public sbyte HeliSeat;              // -1 left, 0 middle, 1 right
+        public float HeliProgress;          // distance travelled along path while flying out
+        public double HeliDepart;           // shared server time of liftoff (0 when offline)
 
         public static RiderState From(RiderMotor rider, string map)
         {
@@ -86,6 +90,10 @@ namespace Mountain
                 s.HeliTurn = heli.craft.rotation;
                 s.HeliPower = heli.RotorPower;
                 s.HeliSeed = heli.Seed;
+                s.HeliStage = heli.Stage;
+                s.HeliSeat = heli.SeatSide;
+                s.HeliProgress = heli.Travelled;
+                s.HeliDepart = heli.DepartAt;
             }
             return s;
         }
@@ -123,7 +131,11 @@ namespace Mountain
             w.WriteValueSafe(Throttle); w.WriteValueSafe(Edge); w.WriteValueSafe(YawRate);
             w.WriteValueSafe(Heading); w.WriteValueSafe(FlightBank); w.WriteValueSafe(FlightPitch);
             if (Crashed) WriteFall(w, Fall);
-            if (Heli) { w.WriteValueSafe(HeliAt); w.WriteValueSafe(HeliTurn); w.WriteValueSafe(HeliPower); w.WriteValueSafe(HeliSeed); }
+            if (Heli)
+            {
+                w.WriteValueSafe(HeliAt); w.WriteValueSafe(HeliTurn); w.WriteValueSafe(HeliPower); w.WriteValueSafe(HeliSeed);
+                w.WriteValueSafe(HeliStage); w.WriteValueSafe(HeliSeat); w.WriteValueSafe(HeliProgress); w.WriteValueSafe(HeliDepart);
+            }
         }
 
         /// <summary>Reads a state; throws if it was written by a build with another layout (see TryRead).</summary>
@@ -182,7 +194,11 @@ namespace Mountain
             r.ReadValueSafe(out s.Throttle); r.ReadValueSafe(out s.Edge); r.ReadValueSafe(out s.YawRate);
             r.ReadValueSafe(out s.Heading); r.ReadValueSafe(out s.FlightBank); r.ReadValueSafe(out s.FlightPitch);
             if (s.Crashed) s.Fall = ReadFall(r);
-            if (s.Heli) { r.ReadValueSafe(out s.HeliAt); r.ReadValueSafe(out s.HeliTurn); r.ReadValueSafe(out s.HeliPower); r.ReadValueSafe(out s.HeliSeed); }
+            if (s.Heli)
+            {
+                r.ReadValueSafe(out s.HeliAt); r.ReadValueSafe(out s.HeliTurn); r.ReadValueSafe(out s.HeliPower); r.ReadValueSafe(out s.HeliSeed);
+                r.ReadValueSafe(out s.HeliStage); r.ReadValueSafe(out s.HeliSeat); r.ReadValueSafe(out s.HeliProgress); r.ReadValueSafe(out s.HeliDepart);
+            }
             return true;
         }
 
@@ -248,6 +264,10 @@ namespace Mountain
                 s.HeliTurn = Quaternion.Slerp(a.HeliTurn, b.HeliTurn, t);
                 s.HeliPower = Mathf.Lerp(a.HeliPower, b.HeliPower, t);
                 s.HeliSeed = b.HeliSeed;
+                s.HeliStage = b.HeliStage;
+                s.HeliSeat = b.HeliSeat;
+                s.HeliProgress = Mathf.Lerp(a.HeliProgress, b.HeliProgress, t);
+                s.HeliDepart = b.HeliDepart;
             }
             // Getting on or off something changes the whole figure: that is not blended.
             if (a.Kind != b.Kind || a.Crashed != b.Crashed) return s;

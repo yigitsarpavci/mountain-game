@@ -111,11 +111,19 @@ namespace Mountain
                 Wallet.Save();
             }
             // Two players pressing F at the same moment can share one seat: the higher slot gives way.
-            if (rider && rider.Sitting && NetSession.SomeoneSeatedEarlierAt(rider.transform.position, 0.45f))
+            // Poker tables stay shared among friends.
+            bool sharedPoker = CasinoStation.Active && CasinoStation.Active.game == CasinoGame.Poker;
+            if (rider && rider.Sitting && !sharedPoker)
             {
-                rider.StandUp();
-                if (Open != Screen_.None) Show(Screen_.None);
-                Say("Bu koltuğa arkadaşınız oturdu");
+                bool earlierAtSeat = NetSession.SomeoneSeatedEarlierAt(rider.transform.position, 0.45f, out ulong earlier);
+                bool earlierAtTable = CasinoStation.Active && PokerNet.HasEarlierFriend(CasinoStation.Active);
+                if (earlierAtSeat || earlierAtTable)
+                {
+                    bool atCasino = CasinoStation.Active != null;
+                    rider.StandUp();
+                    if (Open != Screen_.None) Show(Screen_.None);
+                    Say(atCasino ? "Bu masa dolu" : $"Bu koltuğa {NetSession.NameOf(earlier)} oturdu");
+                }
             }
             // Standing up from a table leaves the game.
             if (CasinoStation.Active && !rider.Sitting)
@@ -260,10 +268,15 @@ namespace Mountain
         public void Use(Interactable place)
         {
             Nearby = place;
-            if (place.IsSeat && NetSession.SomeoneAt(place.transform.position, 0.45f)) { Say("Bu koltuk dolu"); return; }
             if (place.kind == PlaceKind.CasinoSeat)
             {
                 if (!place.station) return;
+                bool sharedPoker = place.station.game == CasinoGame.Poker;
+                if (!sharedPoker && (NetSession.SomeoneAt(place.transform.position, 0.65f) || PokerNet.StationTaken(place.station)))
+                {
+                    Say("Bu masa dolu");
+                    return;
+                }
                 rider.SitDown(place.transform.position, place.transform.eulerAngles.y, RiderMotor.StandUpOffsetFor(place.kind));
                 CasinoStation.Active = place.station;
                 Show(Screen_.Casino);
@@ -274,7 +287,11 @@ namespace Mountain
                 Counter = CashierStation.Watching = place.cashier;
                 Show(Screen_.Casino);
             }
-            else if (place.IsSeat) rider.SitDown(place.transform.position, place.transform.eulerAngles.y, RiderMotor.StandUpOffsetFor(place.kind));
+            else if (place.IsSeat)
+            {
+                if (NetSession.SomeoneAt(place.transform.position, 0.45f)) { Say("Bu koltuk dolu"); return; }
+                rider.SitDown(place.transform.position, place.transform.eulerAngles.y, RiderMotor.StandUpOffsetFor(place.kind));
+            }
             else if (place.kind == PlaceKind.Heli) { if (HeliReady(heli, HeliSki.Ends().pad)) heli.Board(); }
             else if (place.kind == PlaceKind.Shop) GameMenu.OpenWardrobe();
             else

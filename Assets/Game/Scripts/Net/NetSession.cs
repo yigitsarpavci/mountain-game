@@ -24,12 +24,26 @@ namespace Mountain
     public class NetSession : MonoBehaviour
     {
         public const int MaxPlayers = 16;
-        const string StateMessage = "mtn.state", LeftMessage = "mtn.left", PokerMessage = "mtn.poker", SkyMessage = "mtn.sky";
+        public const int MaxNameLength = 12;
+        const string StateMessage = "mtn.state", LeftMessage = "mtn.left", PokerMessage = "mtn.poker",
+                     SkyMessage = "mtn.sky", NameMessage = "mtn.name";
+        const string NamePrefKey = "online.playerName";
         const float SendEvery = 0.033f;
 
         public enum Phase { Offline, Starting, Hosting, Joined, Failed }
 
         static NetSession instance;
+        static string ownName;
+        static bool ownNameLoaded;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics()
+        {
+            instance = null;
+            ownName = null;
+            ownNameLoaded = false;
+        }
+
         public static NetSession Instance
         {
             get
@@ -50,9 +64,89 @@ namespace Mountain
         Phase phase = Phase.Offline;
         ISession session;
         NetworkManager manager;
-        bool handlersOn, warnedVersion;
+        bool handlersOn, warnedVersion, nameSent;
         float sendDue;
         readonly Dictionary<ulong, RemoteRider> remotes = new();
+        readonly Dictionary<ulong, string> names = new();
+        readonly HashSet<ulong> greeted = new();
+        int namesVersion;
+
+        /// <summary>Changes whenever any player's display name is updated.</summary>
+        public static int NamesVersion => instance ? instance.namesVersion : 0;
+
+        /// <summary>This player's network client id while online, or 0 alone.</summary>
+        public static ulong LocalId => Online && instance.manager && instance.manager.IsListening ? instance.manager.LocalClientId : 0;
+
+        /// <summary>Trims whitespace, removes control characters and caps length at MaxNameLength.</summary>
+        public static string CleanName(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "";
+            var sb = new System.Text.StringBuilder(MaxNameLength);
+            bool prevSpace = true;
+            for (int i = 0; i < raw.Length && sb.Length < MaxNameLength; i++)
+            {
+                char c = raw[i];
+                if (char.IsControl(c)) continue;
+                if (char.IsWhiteSpace(c))
+                {
+                    if (prevSpace) continue;
+                    sb.Append(' ');
+                    prevSpace = true;
+                }
+                else
+                {
+                    sb.Append(c);
+                    prevSpace = false;
+                }
+            }
+            return sb.ToString().TrimEnd();
+        }
+
+        /// <summary>The player's chosen display name (empty for the default "Oyuncu N"), saved in PlayerPrefs.</summary>
+        public static string OwnName
+        {
+            get
+            {
+                if (!ownNameLoaded)
+                {
+                    ownNameLoaded = true;
+                    ownName = CleanName(PlayerPrefs.GetString(NamePrefKey, ""));
+                }
+                return ownName;
+            }
+            set
+            {
+                string clean = CleanName(value);
+                if (ownNameLoaded && ownName == clean) return;
+                ownNameLoaded = true;
+                ownName = clean;
+                if (clean.Length > 0) PlayerPrefs.SetString(NamePrefKey, clean);
+                else PlayerPrefs.DeleteKey(NamePrefKey);
+                PlayerPrefs.Save();
+                if (instance)
+                {
+                    instance.namesVersion++;
+                    if (Online) instance.SendOwnName(NameModeRename);
+                }
+            }
+        }
+
+        /// <summary>The custom name chosen by a player, or empty if they kept the default.</summary>
+        public static string CustomNameOf(ulong id)
+        {
+            if (instance && instance.manager && instance.manager.IsListening && id == instance.manager.LocalClientId)
+                return OwnName;
+            return instance && instance.names.TryGetValue(id, out var name) ? name : "";
+        }
+
+        /// <summary>What a player is called: their chosen name, or "Oyuncu N" / "Player N".</summary>
+        public static string NameOf(ulong id)
+        {
+            string custom = CustomNameOf(id);
+            if (!string.IsNullOrEmpty(custom)) return custom;
+            string n = (id + 1).ToString();
+            return GameSettings.T("Oyuncu " + n, "Player " + n);
+        }
 
         /// <summary>This player's number in the game being played together (0 the host), or -1 alone.</summary>
         public static int Slot
@@ -79,15 +173,23 @@ namespace Mountain
         }
 
         /// <summary>Whether a friend with a lower slot is already seated at this place.</summary>
-        public static bool SomeoneSeatedEarlierAt(Vector3 place, float reach)
+        public static bool SomeoneSeatedEarlierAt(Vector3 place, float reach) =>
+            SomeoneSeatedEarlierAt(place, reach, out _);
+
+        /// <summary>Whether a friend with a lower slot is already seated at this place, and who they are.</summary>
+        public static bool SomeoneSeatedEarlierAt(Vector3 place, float reach, out ulong who)
         {
+            who = 0;
             if (!Online || !instance.manager || !instance.manager.IsListening) return false;
             ulong mine = instance.manager.LocalClientId;
             float reachSq = reach * reach;
             foreach (var other in instance.remotes.Values)
                 if (other.Id < mine && other.Figure && !other.Last.Carried && !other.Last.Crashed
                     && other.Last.Pose.Sit > 0.5f && (other.Figure.transform.position - place).sqrMagnitude < reachSq)
+                {
+                    who = other.Id;
                     return true;
+                }
             return false;
         }
 
@@ -100,7 +202,7 @@ namespace Mountain
             var text = new System.Text.StringBuilder();
             var own = FindRider();
             if (own) text.Append($"me={own.transform.position:F1}");
-            foreach (var pair in remotes) text.Append($" | player {pair.Key + 1}: {pair.Value.Describe()}");
+            foreach (var pair in remotes) text.Append($" | {NameOf(pair.Key)}: {pair.Value.Describe()}");
             return text.ToString();
         }
 
@@ -136,6 +238,7 @@ namespace Mountain
         {
             phase = Phase.Starting;
             warnedVersion = false;
+            nameSent = false;
             Status = status;
             Application.runInBackground = true;     // others must keep seeing you when you switch windows
             try
@@ -168,8 +271,12 @@ namespace Mountain
         {
             handlersOn = false;
             warnedVersion = false;
+            nameSent = false;
             foreach (var pair in remotes) { pair.Value.Destroy(); PokerNet.Gone(pair.Key); }
             remotes.Clear();
+            names.Clear();
+            greeted.Clear();
+            namesVersion++;
             PokerNet.Forget();
             try { if (session != null) await session.LeaveAsync(); } catch (Exception e) { Debug.LogWarning("Online leave: " + e.Message); }
             session = null;
@@ -281,9 +388,15 @@ namespace Mountain
                 manager.CustomMessagingManager.RegisterNamedMessageHandler(LeftMessage, OnLeft);
                 manager.CustomMessagingManager.RegisterNamedMessageHandler(PokerMessage, OnPoker);
                 manager.CustomMessagingManager.RegisterNamedMessageHandler(SkyMessage, OnSky);
+                manager.CustomMessagingManager.RegisterNamedMessageHandler(NameMessage, OnName);
                 handlersOn = true;
             }
             if (!handlersOn) return;
+            if (!nameSent)
+            {
+                if (manager.IsServer) nameSent = true;
+                else if (manager.IsConnectedClient) { nameSent = true; SendOwnName(NameModeHello); }
+            }
 
             // The host's hour and weather are everyone's.
             skyDue -= Time.unscaledDeltaTime;
@@ -375,11 +488,13 @@ namespace Mountain
             return rider;
         }
 
-        void WarnVersionMismatch()
+        void WarnVersionMismatch(ulong who = ulong.MaxValue)
         {
             if (warnedVersion) return;
             warnedVersion = true;
-            string message = GameSettings.T("Bir arkadaşınızın oyun sürümü farklı", "A friend has a different game version");
+            string message = who == ulong.MaxValue
+                ? GameSettings.T("Bir arkadaşınızın oyun sürümü farklı", "A friend has a different game version")
+                : GameSettings.T($"{NameOf(who)} farklı bir oyun sürümü kullanıyor", $"{NameOf(who)} has a different game version");
             Status = message;
             FindAnyObjectByType<InteractionSystem>()?.Say(message);
         }
@@ -393,7 +508,7 @@ namespace Mountain
                 if (sender == manager.LocalClientId) return;
                 who = sender;      // the host trusts the connection, not what the packet says
                 // A player on another build of the game: their packets cannot be read.
-                if (!RiderState.TryRead(reader, out var state)) { WarnVersionMismatch(); return; }
+                if (!RiderState.TryRead(reader, out var state)) { WarnVersionMismatch(who); return; }
                 // Pass it on to everyone else, with who it is from.
                 using var writer = new FastBufferWriter(RiderState.MaxBytes, Allocator.Temp);
                 writer.WriteValueSafe(who);
@@ -405,7 +520,7 @@ namespace Mountain
                 return;
             }
             if (who == manager.LocalClientId) return;
-            if (!RiderState.TryRead(reader, out var heard)) { WarnVersionMismatch(); return; }
+            if (!RiderState.TryRead(reader, out var heard)) { WarnVersionMismatch(who); return; }
             Heard(who, heard);
         }
 
@@ -454,8 +569,90 @@ namespace Mountain
         }
 
         float skyDue, lostFor;
-        // Raised when the poker words change shape: an older build's words are then ignored.
-        const byte PokerFormat = 1;
+        // Raised when the poker words or name words change shape: an older build's words are then ignored.
+        const byte PokerFormat = 2, NameFormat = 1;
+        const byte NameModeHello = 0, NameModeRoster = 1, NameModeAnnounce = 2, NameModeRename = 3;
+
+        void SendOwnName(byte mode)
+        {
+            if (!manager || !manager.IsListening || manager.CustomMessagingManager == null) return;
+            using var writer = new FastBufferWriter(96, Allocator.Temp);
+            writer.WriteValueSafe(NameFormat);
+            writer.WriteValueSafe(mode);
+            writer.WriteValueSafe((byte)1);
+            writer.WriteValueSafe(manager.LocalClientId);
+            writer.WriteValueSafe(new FixedString64Bytes(OwnName));
+            if (manager.IsServer)
+                manager.CustomMessagingManager.SendNamedMessageToAll(NameMessage, writer, NetworkDelivery.Reliable);
+            else
+                manager.CustomMessagingManager.SendNamedMessage(NameMessage, NetworkManager.ServerClientId, writer, NetworkDelivery.Reliable);
+        }
+
+        void SendRosterTo(ulong target)
+        {
+            if (!manager || !manager.IsListening || manager.CustomMessagingManager == null) return;
+            var entries = new List<(ulong id, string name)> { (manager.LocalClientId, OwnName) };
+            foreach (var pair in names)
+                if (pair.Key != target && pair.Key != manager.LocalClientId)
+                    entries.Add((pair.Key, pair.Value));
+            int count = Mathf.Min(entries.Count, byte.MaxValue);
+            using var writer = new FastBufferWriter(16 + count * 80, Allocator.Temp);
+            writer.WriteValueSafe(NameFormat);
+            writer.WriteValueSafe(NameModeRoster);
+            writer.WriteValueSafe((byte)count);
+            for (int i = 0; i < count; i++)
+            {
+                writer.WriteValueSafe(entries[i].id);
+                writer.WriteValueSafe(new FixedString64Bytes(entries[i].name ?? ""));
+            }
+            manager.CustomMessagingManager.SendNamedMessage(NameMessage, target, writer, NetworkDelivery.Reliable);
+        }
+
+        void Announce(string text) => FindAnyObjectByType<InteractionSystem>()?.Say(text);
+
+        void OnName(ulong sender, FastBufferReader reader)
+        {
+            reader.ReadValueSafe(out byte format);
+            if (format != NameFormat) { WarnVersionMismatch(sender); return; }
+            reader.ReadValueSafe(out byte mode);
+            reader.ReadValueSafe(out byte count);
+            if (manager.IsServer)
+            {
+                if (sender == manager.LocalClientId || count == 0) return;
+                reader.ReadValueSafe(out ulong _);
+                reader.ReadValueSafe(out FixedString64Bytes raw);
+                string clean = CleanName(raw.ToString());
+                bool newcomer = !names.ContainsKey(sender);
+                names[sender] = clean;
+                namesVersion++;
+                // Tell all other clients about this player's name (joining or renaming).
+                byte forwardMode = mode == NameModeHello || newcomer ? NameModeAnnounce : NameModeRename;
+                using var writer = new FastBufferWriter(96, Allocator.Temp);
+                writer.WriteValueSafe(NameFormat);
+                writer.WriteValueSafe(forwardMode);
+                writer.WriteValueSafe((byte)1);
+                writer.WriteValueSafe(sender);
+                writer.WriteValueSafe(new FixedString64Bytes(clean));
+                foreach (var client in manager.ConnectedClientsIds)
+                    if (client != sender && client != manager.LocalClientId)
+                        manager.CustomMessagingManager.SendNamedMessage(NameMessage, client, writer, NetworkDelivery.Reliable);
+                if (mode == NameModeHello || newcomer) SendRosterTo(sender);
+                if ((mode == NameModeHello || newcomer) && greeted.Add(sender))
+                    Announce(GameSettings.T($"{NameOf(sender)} oyuna katıldı", $"{NameOf(sender)} joined the game"));
+                return;
+            }
+            for (int i = 0; i < count; i++)
+            {
+                reader.ReadValueSafe(out ulong id);
+                reader.ReadValueSafe(out FixedString64Bytes raw);
+                if (id == manager.LocalClientId) continue;
+                names[id] = CleanName(raw.ToString());
+                namesVersion++;
+                if (mode == NameModeRoster) greeted.Add(id);
+                else if (mode == NameModeAnnounce && greeted.Add(id))
+                    Announce(GameSettings.T($"{NameOf(id)} oyuna katıldı", $"{NameOf(id)} joined the game"));
+            }
+        }
 
         void OnSky(ulong sender, FastBufferReader reader)
         {
@@ -468,7 +665,7 @@ namespace Mountain
         void OnPoker(ulong sender, FastBufferReader reader)
         {
             reader.ReadValueSafe(out byte format);
-            if (format != PokerFormat) { WarnVersionMismatch(); return; }
+            if (format != PokerFormat) { WarnVersionMismatch(sender); return; }
             var msg = ReadMsg(reader);
             if (manager.IsServer)
             {
@@ -506,11 +703,22 @@ namespace Mountain
 
         void Drop(ulong who)
         {
-            if (!remotes.TryGetValue(who, out var remote)) return;
-            remote.Destroy();
-            remotes.Remove(who);
+            bool had = remotes.TryGetValue(who, out var remote);
+            bool named = names.ContainsKey(who);
+            if (!had && !named) return;
+            string leftName = NameOf(who);
+            if (had)
+            {
+                remote.Destroy();
+                remotes.Remove(who);
+            }
+            names.Remove(who);
+            bool wasGreeted = greeted.Remove(who);
+            namesVersion++;
             leftAt[who] = Time.unscaledTime;
             PokerNet.Gone(who);
+            if (Online && (had || wasGreeted))
+                Announce(GameSettings.T($"{leftName} oyundan ayrıldı", $"{leftName} left the game"));
         }
     }
 }
