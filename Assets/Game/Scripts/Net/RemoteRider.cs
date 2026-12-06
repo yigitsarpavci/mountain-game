@@ -21,6 +21,7 @@ namespace Mountain
         // A gap bigger than this (plus half a second's travel at their speed) is a teleport, not
         // lag: they are put there at once rather than seen sliding across the mountain.
         const float SnapDistance = 6f;
+        const float SkiLiftThreshold = 0.02f;
         const int Kept = 16;
 
         public readonly ulong Id;
@@ -46,6 +47,8 @@ namespace Mountain
         HorseVisual horse;
         WingVisual wing;
         WingsuitVisual suit;
+        SkiTrack trackL, trackR;
+        MoveKind trackKind;
         byte outfit, palette, skis, board;
 
         public RemoteRider(ulong id) { Id = id; }
@@ -76,6 +79,7 @@ namespace Mountain
                 if (newMap) lastMap = state.Map.ToString();
                 snapshots.Clear();
                 clock.Reset();
+                BreakTracks();
             }
             // A repeated or overtaken packet adds nothing.
             else if (snapshots.Count > 0 && state.SentAt <= snapshots[snapshots.Count - 1].SentAt) return;
@@ -128,14 +132,20 @@ namespace Mountain
         {
             if (!known) return;
             bool here = lastMap == map;
-            if (!here) { if (holder) holder.gameObject.SetActive(false); return; }
+            if (!here)
+            {
+                if (holder) holder.gameObject.SetActive(false);
+                else DestroyTracks();
+                BreakTracks();
+                return;
+            }
             var shown = Sample(Time.unscaledTime, out bool guessed);
             // New states after a guess: glide back onto the real path rather than jump to it.
             if (extrapolating && !guessed) easing = EaseBack;
             extrapolating = guessed;
             last = shown;
             if (!holder && !Build()) return;
-            if (!holder.gameObject.activeSelf) { holder.gameObject.SetActive(true); puppet.Snap(); worn = false; }
+            if (!holder.gameObject.activeSelf) { holder.gameObject.SetActive(true); puppet.Snap(); worn = false; BreakTracks(); }
 
             if (!worn || outfit != last.Outfit || palette != last.Palette || skis != last.SkiDesign || board != last.BoardDesign)
             {
@@ -181,6 +191,7 @@ namespace Mountain
                 EaseFall(jumped || !fallShown ? 1f : 1f - Mathf.Exp(-18f * dt));
                 fallShown = true;
                 animator.StrikeFallen(last.Kind, fall);
+                BreakTracks();
             }
             else
             {
@@ -188,7 +199,9 @@ namespace Mountain
                 var body = animator.body;
                 body.localPosition = Vector3.Lerp(body.localPosition, last.BodyAt, k);
                 body.localRotation = Quaternion.Slerp(body.localRotation, last.BodyTurn, k);
-                puppet.Pose(last.Pose, last.Kind, dt, 14f, Snow(t.position));
+                var under = Snow(t.position, out var groundHit);
+                puppet.Pose(last.Pose, last.Kind, dt, 14f, under);
+                UpdateTracks(t, animator, under, groundHit, jumped);
             }
 
             Helicopter(dt);
@@ -242,10 +255,124 @@ namespace Mountain
         }
 
         /// <summary>The snow, floor or deck under them, so their skis and boots lie on it.</summary>
-        Collider Snow(Vector3 at)
+        Collider Snow(Vector3 at, out RaycastHit hit)
         {
+            hit = default;
             if (!last.Grounded || last.Carried) return null;
-            return Physics.Raycast(at + Vector3.up, Vector3.down, out var hit, 3f, ~0, QueryTriggerInteraction.Ignore) ? hit.collider : null;
+            return Physics.Raycast(at + Vector3.up, Vector3.down, out hit, 3f, ~0, QueryTriggerInteraction.Ignore) ? hit.collider : null;
+        }
+
+        static Vector3 OnPlane(Vector3 point, Vector3 origin, Vector3 normal) =>
+            point - normal * Vector3.Dot(point - origin, normal);
+
+        /// <summary>Leaves snow grooves for skis, board, boots, sled and vehicles; no particles.</summary>
+        void UpdateTracks(Transform t, RiderAnimator animator, Collider under, RaycastHit groundHit, bool jumped)
+        {
+            if (trackL == null || trackR == null) return;
+            if (jumped || last.Kind != trackKind)
+            {
+                trackKind = last.Kind;
+                BreakTracks();
+            }
+
+            bool onDrag = last.Carried && (last.Pose.Drag > 0.1f || last.Pose.Rope > 0.1f || last.Pose.Platter);
+            if (!last.Grounded || last.Crashed || last.Heli || last.Pose.Chair || last.Pose.Sit > 0.5f
+                || last.Pose.RailAcross > 0.25f || (last.Carried && !onDrag) || IndoorArea.At(t.position))
+            {
+                BreakTracks();
+                return;
+            }
+
+            if (onDrag)
+            {
+                if (!SnowSurface.Raycast(t.position + Vector3.up, Vector3.down, out groundHit, 3f))
+                {
+                    BreakTracks();
+                    return;
+                }
+            }
+            else if (!under || ((1 << under.gameObject.layer) & SnowSurface.Mask) == 0
+                     || Mathf.Abs(t.position.y - groundHit.point.y) > 0.7f)
+            {
+                BreakTracks();
+                return;
+            }
+
+            var up = groundHit.normal;
+            var snowPoint = groundHit.point;
+            float speed = last.Velocity.magnitude;
+            float slip = Mathf.Abs(Vector3.Dot(last.Velocity, t.right));
+            float skid = Mathf.Max(Mathf.InverseLerp(0.6f, 5f, slip),
+                                   last.Pose.Brake * Mathf.InverseLerp(0.5f, 6f, speed));
+
+            switch (last.Kind)
+            {
+                case MoveKind.Ski:
+                    if (last.Pose.Herringbone > 0.5f) BreakTracks();
+                    else
+                    {
+                        float halfW = Mathf.Lerp(0.048f, 0.20f, skid);
+                        if (animator.skiL && animator.skiL.Lift < SkiLiftThreshold)
+                            trackL.Add(onDrag ? OnPlane(animator.skiL.Contact, snowPoint, up) : animator.skiL.Contact, up, halfW);
+                        else trackL.Break();
+                        if (animator.skiR && animator.skiR.Lift < SkiLiftThreshold)
+                            trackR.Add(onDrag ? OnPlane(animator.skiR.Contact, snowPoint, up) : animator.skiR.Contact, up, halfW);
+                        else trackR.Break();
+                    }
+                    break;
+                case MoveKind.Snowboard:
+                    if (animator.board)
+                        trackL.Add(onDrag ? OnPlane(animator.board.Contact, snowPoint, up) : animator.board.Contact, up, Mathf.Lerp(0.08f, 0.36f, skid));
+                    else trackL.Break();
+                    trackR.Break();
+                    break;
+                case MoveKind.Walk:
+                    var stepSide = Vector3.Cross(up, t.forward) * 0.12f;
+                    var footL = animator.bootL ? animator.bootL.position : t.position - stepSide;
+                    var footR = animator.bootR ? animator.bootR.position : t.position + stepSide;
+                    trackL.Add(OnPlane(footL, snowPoint, up), up, 0.06f);
+                    trackR.Add(OnPlane(footR, snowPoint, up), up, 0.06f);
+                    break;
+                case MoveKind.Sled:
+                    var runner = Vector3.Cross(up, t.forward) * 0.26f;
+                    trackL.Add(OnPlane(t.position - runner, snowPoint, up), up, 0.04f);
+                    trackR.Add(OnPlane(t.position + runner, snowPoint, up), up, 0.04f);
+                    break;
+                case MoveKind.Horse:
+                    BreakTracks();
+                    break;
+                default:
+                    var wheels = last.Kind == MoveKind.Car ? wheeled[1] : last.Kind == MoveKind.Snowmobile ? wheeled[2] : wheeled[0];
+                    if (!wheels || !wheels.rearLeft || !wheels.rearRight) BreakTracks();
+                    else if (last.Kind == MoveKind.Snowmobile)
+                    {
+                        var belt = OnPlane((wheels.RearContactLeft + wheels.RearContactRight) * 0.5f, snowPoint, up);
+                        trackL.Add(belt, up, TrackGeometry.SnowmobileBeltHalfWidth);
+                        trackR.Break();
+                    }
+                    else
+                    {
+                        float tyre = last.Kind == MoveKind.Car ? 0.17f : 0.13f;
+                        trackL.Add(OnPlane(wheels.RearContactLeft, snowPoint, up), up, tyre);
+                        trackR.Add(OnPlane(wheels.RearContactRight, snowPoint, up), up, tyre);
+                    }
+                    break;
+            }
+            trackL.Flush();
+            trackR.Flush();
+        }
+
+        void BreakTracks()
+        {
+            trackL?.Break();
+            trackR?.Break();
+        }
+
+        void DestroyTracks()
+        {
+            trackL?.Destroy();
+            trackR?.Destroy();
+            trackL = trackR = null;
         }
 
         /// <summary>Their helicopter: a copy of the one on the pad, flown where theirs is.</summary>
@@ -318,6 +445,15 @@ namespace Mountain
             rotorNoise = null;
             mainRotor = tailRotor = null;
 
+            DestroyTracks();
+            var effects = Object.FindAnyObjectByType<SkiEffects>();
+            if (effects && effects.trackMaterial)
+            {
+                trackL = new SkiTrack($"Remote Track L {Id}", effects.trackMaterial);
+                trackR = new SkiTrack($"Remote Track R {Id}", effects.trackMaterial);
+            }
+            trackKind = last.Kind;
+
             tag = holder.gameObject.AddComponent<NameTag>();
             tag.Player = Id;
             return true;
@@ -329,6 +465,7 @@ namespace Mountain
 
         public void Destroy()
         {
+            DestroyTracks();
             if (holder) Object.Destroy(holder.gameObject);
         }
     }

@@ -219,7 +219,8 @@ namespace Mountain
             bool snow = LiftLayout.OnSnowAllTheWay(riding.Kind);
             Prompt = snow ? ControlHints.RideDrag
                 : riding.Kind == LiftKind.Gondola ? ControlHints.RideCabin : ControlHints.RideHanging;
-            riding.Rate = !boardingCabin && LiftInput.Hurry() ? HurryFactor : 1f;
+            // Online, everyone shares one lift clock; speeding the line locally would desync friends.
+            riding.Rate = !boardingCabin && !NetSession.Online && LiftInput.Hurry() ? HurryFactor : 1f;
             if (LiftInput.ViewPressed())
             {
                 view.FirstPerson = !view.FirstPerson;
