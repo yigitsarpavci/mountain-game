@@ -203,7 +203,13 @@ namespace Mountain
         void EnsureManager()
         {
             if (manager) return;
-            if (NetworkManager.Singleton) { manager = NetworkManager.Singleton; return; }
+            if (NetworkManager.Singleton)
+            {
+                manager = NetworkManager.Singleton;
+                manager.OnClientDisconnectCallback -= OnDisconnected;
+                manager.OnClientDisconnectCallback += OnDisconnected;
+                return;
+            }
             var go = new GameObject("Network Manager");
             go.SetActive(false);
             DontDestroyOnLoad(go);
@@ -244,6 +250,15 @@ namespace Mountain
         void Update()
         {
             LiftLine.SharedTime = manager && manager.IsListening && Online ? manager.ServerTime.Time : -1d;
+            // A host that vanishes without a goodbye is noticed too, a moment later.
+            if (phase == Phase.Joined && manager && (!manager.IsListening || !manager.IsConnectedClient)) lostFor += Time.unscaledDeltaTime;
+            else lostFor = 0f;
+            if (lostFor > 4f)
+            {
+                lostFor = 0f;
+                LeaveSaying(GameSettings.T("Oyun kapandı ya da bağlantı koptu", "The game closed or the connection dropped"));
+                return;
+            }
             if (!manager || !manager.IsListening) return;
             if (!handlersOn && manager.CustomMessagingManager != null)
             {
@@ -373,6 +388,7 @@ namespace Mountain
 
         static void WriteMsg(FastBufferWriter w, in PokerMsg m)
         {
+            w.WriteValueSafe(PokerFormat);
             w.WriteValueSafe((byte)m.Kind);
             w.WriteValueSafe(m.From);
             w.WriteValueSafe(m.Table);
@@ -412,7 +428,9 @@ namespace Mountain
             else manager.CustomMessagingManager.SendNamedMessage(PokerMessage, NetworkManager.ServerClientId, writer, NetworkDelivery.ReliableSequenced);
         }
 
-        float skyDue;
+        float skyDue, lostFor;
+        // Raised when the poker words change shape: an older build's words are then ignored.
+        const byte PokerFormat = 1;
 
         void OnSky(ulong sender, FastBufferReader reader)
         {
@@ -424,6 +442,8 @@ namespace Mountain
 
         void OnPoker(ulong sender, FastBufferReader reader)
         {
+            reader.ReadValueSafe(out byte format);
+            if (format != PokerFormat) return;
             var msg = ReadMsg(reader);
             if (manager.IsServer)
             {
