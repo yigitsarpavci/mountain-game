@@ -273,6 +273,13 @@ namespace Mountain
 
         void OnPokerWord(PokerMsg m)
         {
+            if (m.Kind == PokerMsg.Kinds.Order)
+            {
+                var floor = FindAnyObjectByType<CasinoFloor>();
+                if (floor && m.Table == PokerNet.MapId())
+                    floor.CallWaiter(new Vector3(m.Chips[0], m.Chips[1], m.Chips[2]) * 0.01f, m.A * 0.01f, null);
+                return;
+            }
             if (!sitAt || m.Table != sitId) return;
             switch (m.Kind)
             {
@@ -528,6 +535,13 @@ namespace Mountain
                     system.Say($"{name} geldi. Afiyet olsun!");
                 })) return false;
             system.Say($"{name} sipariş edildi  (ücretsiz)");
+            // Friends in the room see the waiter come too.
+            var at = rider.transform.position;
+            PokerNet.Send(new PokerMsg
+            {
+                Kind = PokerMsg.Kinds.Order, Table = PokerNet.MapId(), A = Mathf.RoundToInt(rider.Heading * 100f),
+                Chips = new[] { Mathf.RoundToInt(at.x * 100f), Mathf.RoundToInt(at.y * 100f), Mathf.RoundToInt(at.z * 100f), 0 }
+            });
             return true;
         }
 

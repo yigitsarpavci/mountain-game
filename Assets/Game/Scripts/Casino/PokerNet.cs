@@ -7,7 +7,7 @@ namespace Mountain
     /// <summary>One word between friends at a poker table.</summary>
     public struct PokerMsg
     {
-        public enum Kinds : byte { Sit, Leave, Deal, Move, AskDeal }
+        public enum Kinds : byte { Sit, Leave, Deal, Move, AskDeal, Order }
 
         public Kinds Kind;
         public ulong From;
@@ -61,8 +61,21 @@ namespace Mountain
         public static IReadOnlyDictionary<ulong, int> Friends(int table) =>
             seated.TryGetValue(table, out var group) ? group : new Dictionary<ulong, int>();
 
+        /// <summary>Same for everyone on one map: which casino a word is about.</summary>
+        public static int MapId()
+        {
+            unchecked
+            {
+                int hash = 17;
+                foreach (char c in UnityEngine.SceneManagement.SceneManager.GetActiveScene().name) hash = hash * 31 + c;
+                return hash;
+            }
+        }
+
         public static void Receive(PokerMsg msg)
         {
+            // The waiter's errand is the room's, not a table's.
+            if (msg.Kind == PokerMsg.Kinds.Order) { Heard?.Invoke(msg); return; }
             if (!seated.TryGetValue(msg.Table, out var group)) seated[msg.Table] = group = new Dictionary<ulong, int>();
             if (msg.Kind == PokerMsg.Kinds.Sit)
             {
