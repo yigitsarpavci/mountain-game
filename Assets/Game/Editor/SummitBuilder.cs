@@ -41,7 +41,7 @@ namespace Mountain.EditorTools
         static Material beam, boards, stone, shingle, snow, steel, iron, dark, windowGlow, lampGlow;
         static Material glass, orangeNet, rescueRed, yellow, solar, planks;
         static Material[] accentColours;
-        static Mesh cyl8, cyl10, snowDome, octaGem;
+        static Mesh cyl8, cyl10, snowDome, octaGem, benchModel;
 
         // ---------------------------------------------------------------- pure layout & validation
 
@@ -651,6 +651,7 @@ namespace Mountain.EditorTools
             cyl10 = MakeCylinder(10);
             snowDome = MakeDome(12, 4);
             octaGem = MakeOctahedron();
+            benchModel = PropModels.LoadBench();
         }
 
         static Material PisteMapMaterial(Vector2 markerWorld)
@@ -1007,20 +1008,29 @@ namespace Mountain.EditorTools
                                bool hasSitter, NpcCrowd crowd, int seed)
         {
             var bench = Child(parent, name, foot, yaw);
-            // 3 thick seat slats & 2 backrest slats, matching VillageBuilder bench ergonomics.
-            foreach (float z in new[] { -0.37f, -0.2f, -0.03f })
-                Box(bench, boards, new Vector3(0f, 0.465f, z), new Vector3(2.0f, 0.075f, 0.145f));
-            foreach (float y in new[] { 0.72f, 0.94f })
-                Box(bench, boards, new Vector3(0f, y, -0.46f), new Vector3(2.0f, 0.17f, 0.065f));
-            Box(bench, snow, new Vector3(0.12f, 1.06f, -0.46f), new Vector3(1.65f, 0.075f, 0.095f));
-
-            foreach (float leg in new[] { -0.84f, 0.84f })
+            if (benchModel)
             {
-                // Legs reach down into the snow under each of them, so slopes never leave them hovering.
-                foreach (float z in new[] { -0.38f, -0.02f })
-                    Upright(bench, iron, leg, z, Mathf.Min(-0.22f, GroundUnder(bench, new Vector3(leg, 0f, z)) - 0.2f), 0.44f, 0.085f, 0.085f);
-                Box(bench, iron, new Vector3(leg, 0.72f, -0.51f), new Vector3(0.085f, 0.64f, 0.065f));
-                Box(bench, iron, new Vector3(leg, 0.4f, -0.2f), new Vector3(0.075f, 0.055f, 0.45f));
+                // Fit the scanned bench to the old box dimensions (2.0 x 1.025 x 0.585 m), backrest on -Z.
+                Shape(bench, boards, benchModel, new Vector3(0f, -0.2f, -0.25f), Quaternion.identity,
+                      PropModels.ScaleTo(benchModel, new Vector3(2.0f, 1.025f, 0.585f)));
+            }
+            else
+            {
+                // 3 thick seat slats & 2 backrest slats, matching VillageBuilder bench ergonomics.
+                foreach (float z in new[] { -0.37f, -0.2f, -0.03f })
+                    Box(bench, boards, new Vector3(0f, 0.465f, z), new Vector3(2.0f, 0.075f, 0.145f));
+                foreach (float y in new[] { 0.72f, 0.94f })
+                    Box(bench, boards, new Vector3(0f, y, -0.46f), new Vector3(2.0f, 0.17f, 0.065f));
+                Box(bench, snow, new Vector3(0.12f, 1.06f, -0.46f), new Vector3(1.65f, 0.075f, 0.095f));
+
+                foreach (float leg in new[] { -0.84f, 0.84f })
+                {
+                    // Legs reach down into the snow under each of them, so slopes never leave them hovering.
+                    foreach (float z in new[] { -0.38f, -0.02f })
+                        Upright(bench, iron, leg, z, Mathf.Min(-0.22f, GroundUnder(bench, new Vector3(leg, 0f, z)) - 0.2f), 0.44f, 0.085f, 0.085f);
+                    Box(bench, iron, new Vector3(leg, 0.72f, -0.51f), new Vector3(0.085f, 0.64f, 0.065f));
+                    Box(bench, iron, new Vector3(leg, 0.4f, -0.2f), new Vector3(0.075f, 0.055f, 0.45f));
+                }
             }
 
             // Player-usable seat on the left side of the bench.

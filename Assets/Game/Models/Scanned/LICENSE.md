@@ -1,9 +1,9 @@
 # Scanned models
 
 Poly Haven (https://polyhaven.com) models, released under CC0 1.0 (public domain).
-Downloaded 6 December 2026 as 1K FBX; the game keeps only the geometry, cut down by
-vertex clustering (see Assets/Game/Editor/RockModels.cs), and lays its own scanned stone
-texture over it.
+The game keeps only the geometry—rocks decimated by vertex clustering (see
+Assets/Game/Editor/RockModels.cs), wooden props loaded by Assets/Game/Editor/PropModels.cs—and
+lays its own scanned stone and wood materials over them.
 
 | File | Poly Haven asset |
 |---|---|
@@ -11,3 +11,5 @@ texture over it.
 | rock_09.fbx | https://polyhaven.com/a/rock_09 |
 | rock_face_01.fbx | https://polyhaven.com/a/rock_face_01 |
 | stone_01.fbx | https://polyhaven.com/a/stone_01 |
+| painted_wooden_bench.fbx | https://polyhaven.com/a/painted_wooden_bench |
+| wooden_barrels_01.fbx | https://polyhaven.com/a/wooden_barrels_01 |

@@ -21,7 +21,7 @@ namespace Mountain.EditorTools
         static Texture2D plankMap, plasterMap;
         static int houses;
         static readonly Dictionary<Vector3, Mesh> boxMeshes = new();
-        static Mesh cone, pyramid, dome, gem;
+        static Mesh cone, pyramid, dome, gem, benchModel, barrelModel;
 
         static Material Glow(string folder, string name, Color day, Color night)
         {
@@ -587,6 +587,13 @@ namespace Mountain.EditorTools
 
         static void Barrel(Transform parent, Vector3 foot, float size)
         {
+            if (barrelModel)
+            {
+                // Fit to the old barrel footprint (0.66 m diameter x 0.875 m height so mugs sit on top).
+                Shape(parent, deck, barrelModel, foot, Quaternion.identity,
+                      PropModels.ScaleTo(barrelModel, new Vector3(0.66f * size, 0.875f * size, 0.66f * size)));
+                return;
+            }
             Rod(parent, deck, foot + Vector3.up * (0.43f * size), 0.58f * size, 0.86f * size, Quaternion.identity);
             Rod(parent, deck, foot + Vector3.up * (0.43f * size), 0.64f * size, 0.42f * size, Quaternion.identity);
             foreach (float y in new[] { 0.12f, 0.32f, 0.55f, 0.75f })
@@ -777,17 +784,26 @@ namespace Mountain.EditorTools
                 if (x > 0f && (z == 31f || z == 10f)) continue;        // the terrace and shop front are there
                 if (x < 0f && (z == 31f || z == 10f)) continue;        // and the way into the casino
                 var bench = Child(root, "Bench", new Vector3(x, 0f, z), x < 0f ? 90f : -90f);
-                foreach (float slat in new[] { -0.37f, -0.2f, -0.03f })
-                    Box(bench, timber, new Vector3(0f, 0.465f, slat), new Vector3(1.9f, 0.075f, 0.145f));
-                foreach (float slat in new[] { 0.72f, 0.93f })
-                    Box(bench, timber, new Vector3(0f, slat, -0.46f), new Vector3(1.9f, 0.17f, 0.06f));
-                Box(bench, snow, new Vector3(0.1f, 1.045f, -0.46f), new Vector3(1.6f, 0.07f, 0.09f));
-                foreach (float leg in new[] { -0.82f, 0.82f })
+                if (benchModel)
                 {
-                    Box(bench, iron, new Vector3(leg, 0.22f, -0.38f), new Vector3(0.08f, 0.44f, 0.08f));
-                    Box(bench, iron, new Vector3(leg, 0.22f, -0.02f), new Vector3(0.08f, 0.44f, 0.08f));
-                    Box(bench, iron, new Vector3(leg, 0.72f, -0.51f), new Vector3(0.08f, 0.62f, 0.06f));
-                    Box(bench, iron, new Vector3(leg, 0.4f, -0.2f), new Vector3(0.07f, 0.05f, 0.44f));
+                    // Fit the scanned bench to the old box dimensions (1.9 x 1.015 x 0.58 m), backrest on -Z.
+                    Shape(bench, timber, benchModel, new Vector3(0f, -0.2f, -0.25f), Quaternion.identity,
+                          PropModels.ScaleTo(benchModel, new Vector3(1.9f, 1.015f, 0.58f)));
+                }
+                else
+                {
+                    foreach (float slat in new[] { -0.37f, -0.2f, -0.03f })
+                        Box(bench, timber, new Vector3(0f, 0.465f, slat), new Vector3(1.9f, 0.075f, 0.145f));
+                    foreach (float slat in new[] { 0.72f, 0.93f })
+                        Box(bench, timber, new Vector3(0f, slat, -0.46f), new Vector3(1.9f, 0.17f, 0.06f));
+                    Box(bench, snow, new Vector3(0.1f, 1.045f, -0.46f), new Vector3(1.6f, 0.07f, 0.09f));
+                    foreach (float leg in new[] { -0.82f, 0.82f })
+                    {
+                        Box(bench, iron, new Vector3(leg, 0.22f, -0.38f), new Vector3(0.08f, 0.44f, 0.08f));
+                        Box(bench, iron, new Vector3(leg, 0.22f, -0.02f), new Vector3(0.08f, 0.44f, 0.08f));
+                        Box(bench, iron, new Vector3(leg, 0.72f, -0.51f), new Vector3(0.08f, 0.62f, 0.06f));
+                        Box(bench, iron, new Vector3(leg, 0.4f, -0.2f), new Vector3(0.07f, 0.05f, 0.44f));
+                    }
                 }
                 Seat(bench, new Vector3(-0.45f, 0f, 0f), 0f, PlaceKind.Seat, "Bank", false);
                 Seat(bench, new Vector3(0.5f, 0f, 0f), 0f, PlaceKind.Seat, "Bank", index++ % 3 == 0);
@@ -999,6 +1015,8 @@ namespace Mountain.EditorTools
             pyramid = Cone(4);
             dome = Dome();
             gem = Gem();
+            benchModel = PropModels.LoadBench();
+            barrelModel = PropModels.LoadBarrel();
             plankMap = Draw("ChaletPlanks", PlankPixel);
             plasterMap = Draw("ChaletPlaster", PlasterPixel);
             var stones = Draw("ChaletStones", StonePixel);

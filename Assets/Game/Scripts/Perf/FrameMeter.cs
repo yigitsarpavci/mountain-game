@@ -28,6 +28,9 @@ namespace Mountain
 
         void Update()
         {
+            // Uncapped while measuring, so the figure shows the headroom and not the screen's refresh.
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
             float since = Time.realtimeSinceStartup - started;
             if (since < WarmUp) return;
             frames.Add(Time.unscaledDeltaTime);

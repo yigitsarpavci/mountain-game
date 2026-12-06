@@ -57,16 +57,41 @@ namespace Mountain
         bool ownedLoaded;
         int ownedMask;
 
+        void LoadOwned()
+        {
+            if (ownedLoaded) return;
+            ownedMask = PlayerPrefs.GetInt(OwnedKey, 0);
+            ownedLoaded = true;
+        }
+
         public int Palette { get; private set; }
         public bool Owns(int palette)
         {
             if (palette == 0) return true;
-            if (!ownedLoaded)
-            {
-                ownedMask = PlayerPrefs.GetInt(OwnedKey, 0);
-                ownedLoaded = true;
-            }
+            LoadOwned();
             return (ownedMask & (1 << palette)) != 0;
+        }
+
+        /// <summary>
+        /// Pure pay decision for dressing a colour set: clamps <paramref name="palette"/>,
+        /// checks whether it is already owned or affordable with <paramref name="coins"/>, and
+        /// returns the charge (0 if free or already owned) and updated ownership bitmask.
+        /// </summary>
+        public static bool TryBuyPalette(int palette, int ownedMask, int coins,
+                                         out int clamped, out int cost, out int nextOwnedMask)
+        {
+            clamped = Mathf.Clamp(palette, 0, Palettes.Length - 1);
+            bool owned = clamped == 0 || (ownedMask & (1 << clamped)) != 0;
+            int price = owned ? 0 : Palettes[clamped].price;
+            if (price > 0 && coins < price)
+            {
+                cost = 0;
+                nextOwnedMask = ownedMask;
+                return false;
+            }
+            cost = price;
+            nextOwnedMask = ownedMask | (1 << clamped);
+            return true;
         }
 
         Material[] dyed;
@@ -77,10 +102,12 @@ namespace Mountain
         /// </summary>
         public bool Dress(int palette)
         {
-            palette = Mathf.Clamp(palette, 0, Palettes.Length - 1);
-            if (!Owns(palette) && !Wallet.Spend(Palettes[palette].price)) return false;
-            Palette = palette;
-            ownedMask |= 1 << Palette;
+            LoadOwned();
+            if (!TryBuyPalette(palette, ownedMask, Wallet.Coins, out int clamped, out int cost, out int nextOwned))
+                return false;
+            if (cost > 0 && !Wallet.Spend(cost)) return false;
+            Palette = clamped;
+            ownedMask = nextOwned;
             PlayerPrefs.SetInt(OwnedKey, ownedMask);
             PlayerPrefs.SetInt(PaletteKey, Palette);
             PlayerPrefs.Save();
