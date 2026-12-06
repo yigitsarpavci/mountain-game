@@ -26,7 +26,9 @@ namespace Mountain
 
         // Per-frame emit caps prevent hitch spikes from saturating CPU particle buffers.
         const int MaxSprayPerFrame = 24, MaxCloudPerFrame = 10, MaxChunkPerFrame = 14, MaxBrakePerFrame = 22;
-        const float SkiLiftThreshold = 0.02f;
+        const float SkiLiftThreshold = 0.02f, BreakAfter = 0.35f;
+        float gapTime;
+        Vector3? lastFootL, lastFootR;
 
         SkiTrack trackL, trackR, frontTrackL, frontTrackR;
         ParticleSystem spray, powderCloud, chunks;
@@ -368,6 +370,22 @@ namespace Mountain
             var up = motor.GroundNormal;
             if (!SnowSurface.Raycast(boot.position + up, -up, out var hit, 2f)) return;
             prints.Stamp(hit.point, boot.forward, hit.normal);
+            // In soft snow the boot drags a shallow furrow on from its last print, so a trail
+            // reads as one line of steps and not as separate stamps.
+            if (softSnow > 0.25f && animator && (boot == animator.bootL || boot == animator.bootR))
+            {
+                bool left = boot == animator.bootL;
+                var line = left ? frontTrackL : frontTrackR;
+                var from = left ? lastFootL : lastFootR;
+                if (from.HasValue && (hit.point - from.Value).sqrMagnitude < 4.5f)
+                {
+                    line.Break();
+                    line.Add(from.Value, hit.normal, 0.05f, softSnow);
+                    line.Add(hit.point, hit.normal, 0.06f, softSnow);
+                    line.Break();
+                }
+                if (left) lastFootL = hit.point; else lastFootR = hit.point;
+            }
 
             var vel = motor.Body.linearVelocity;
             float walkSpeed = new Vector2(vel.x, vel.z).magnitude;
@@ -502,12 +520,19 @@ namespace Mountain
             bool leaving = motor.Kind != MoveKind.Walk && motor.Grounded && onSnow && !motor.Crashed && !motor.Grinding && speed >= 0.4f;
             if (!leaving)
             {
-                trackL.Break();
-                trackR.Break();
-                frontTrackL.Break();
-                frontTrackR.Break();
+                // A bump, a hop or a flicker of ground contact must not cut the line into pieces
+                // (each new piece starts narrow): only a real time off the snow ends it.
+                gapTime += Time.deltaTime;
+                if (gapTime > BreakAfter)
+                {
+                    trackL.Break();
+                    trackR.Break();
+                    frontTrackL.Break();
+                    frontTrackR.Break();
+                }
                 return;
             }
+            gapTime = 0f;
 
             float braking = motor.IsSliding ? motor.BrakeAmount : motor.Braking ? 1f : 0f;
             float skid = Mathf.Max(Mathf.InverseLerp(0.6f, 5f, motor.SlipSpeed),
@@ -537,7 +562,7 @@ namespace Mountain
                     break;
                 case MoveKind.Snowboard:        // one board, one groove
                     trackL.Add(board.Contact, up, Mathf.Lerp(0.08f, 0.36f, skid), softSnow);
-                    trackR.Break();
+                    trackR.Break();      // (a board has no second line)
                     EmitEdgeSpray(speed, braking, board.Tail, board.Contact, board.Tail, board.Contact);
                     break;
                 case MoveKind.Sled:             // two thin runner grooves (+ braking heel trenches)

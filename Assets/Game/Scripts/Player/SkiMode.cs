@@ -153,6 +153,7 @@ namespace Mountain
                 var before = motor.Body.linearVelocity;
                 var after = WingsuitPhysics.Step(before, motor.Wind, motor.Throttle, bank, dt);
                 after = WingsuitPhysics.Brake(after, Mathf.Max(0f, -motor.Throttle), dt);
+                after = WingsuitPhysics.Turn(after, bank, dt);
                 // Rocket wing: Shift lights the motor on the back while it has fuel.
                 motor.Rocketing = input.Sprint && motor.RocketFuel > 0f;
                 if (motor.Rocketing)

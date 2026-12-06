@@ -1968,7 +1968,12 @@ namespace Mountain
             bool planted = phase < 0.5f;
             float t = planted ? phase * 2f : (phase - 0.5f) * 2f;
             float handZ = planted ? Mathf.Lerp(0.5f, -0.12f, t) : Mathf.Lerp(-0.12f, 0.5f, t);
-            var pushHand = new Vector3(side * 0.36f, p.Hip.y + 0.18f, handZ);
+            // Both hands travel on an arc: up and ahead at the plant, pressing down and back past
+            // the hip, then lifting as they swing forward again; the elbows stay in and low.
+            float ease = Mathf.SmoothStep(0f, 1f, t);
+            float handY = planted ? Mathf.Lerp(0.36f, 0.02f, ease)
+                                  : Mathf.Lerp(0.02f, 0.36f, ease) + 0.05f * Mathf.Sin(t * Mathf.PI);
+            var pushHand = new Vector3(side * Mathf.Lerp(0.33f, 0.27f, planted ? ease : 1f - ease), p.Hip.y + handY, handZ);
             var pushTip = planted
                 ? new Vector3(side * 0.46f, 0.03f, Mathf.Lerp(0.42f, -0.75f, t))
                 : new Vector3(side * 0.48f, 0.03f + 0.28f * Mathf.Sin(t * Mathf.PI), Mathf.Lerp(-0.75f, 0.42f, t));

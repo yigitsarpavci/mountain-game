@@ -36,6 +36,20 @@ namespace Mountain
             return velocity - velocity / speed * slow;
         }
 
+        /// <summary>
+        /// The turn a banked suit makes: lying over on a side swings the flight path round in the
+        /// level at up to this many degrees a second, a little speed lost in the turn.
+        /// </summary>
+        public const float TurnRate = 62f;
+
+        public static Vector3 Turn(Vector3 velocity, float bank, float dt)
+        {
+            float lean = Mathf.Clamp(bank / (MostBank * 0.4f), -1f, 1f);   // full turn well before full bank
+            if (Mathf.Abs(lean) < 0.01f) return velocity;
+            var turned = Quaternion.AngleAxis(lean * TurnRate * dt, Vector3.up) * velocity;
+            return turned * (1f - 0.05f * Mathf.Abs(lean) * dt);
+        }
+
         public static float Lift(float pitch) =>
             pitch >= 0f ? Mathf.Lerp(LiftCruise, LiftDive, pitch) : Mathf.Lerp(LiftCruise, LiftFlare, -pitch);
 
