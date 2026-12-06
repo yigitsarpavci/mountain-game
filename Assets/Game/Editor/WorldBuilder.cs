@@ -412,12 +412,13 @@ namespace Mountain.EditorTools
 
             float reach = MountainShape.PlayEdge + 25f;
             float minX = -reach - MountainShape.Map.WestExtra, maxX = reach + MountainShape.Map.EastExtra;
+            float minZ = -reach - MountainShape.Map.SouthExtra, maxZ = reach + MountainShape.Map.NorthExtra;
             // A wider map holds more wood.
-            float wider = (maxX - minX) / (maxX + reach);
+            float wider = (maxX - minX) * (maxZ - minZ) / ((maxX + reach) * 2f * reach);
             // Woods: clumps of many trees, mostly one kind each, bigger and denser lower down.
-            for (int clump = 0; clump < 4200 * wider && placed < 5500 * wider; clump++)
+            for (int clump = 0; clump < 6000 * wider && placed < 8200 * wider; clump++)
             {
-                float cx = Range(minX, maxX), cz = Range(-reach, reach);
+                float cx = Range(minX, maxX), cz = Range(minZ, maxZ);
                 float lushness = Mathf.PerlinNoise(cx * 0.0075f + 5.1f, cz * 0.0075f + 9.4f);
                 if (lushness < 0.42f) continue;
                 int trees = Mathf.RoundToInt(Mathf.Lerp(3f, 24f, Mathf.InverseLerp(0.42f, 0.75f, lushness)) * Range(0.6f, 1.3f));
@@ -434,8 +435,8 @@ namespace Mountain.EditorTools
                 }
             }
             // Loners and saplings between the woods.
-            for (int i = 0; i < 3900 * wider && placed < 6300 * wider; i++)
-                Plant(Range(minX, maxX), Range(-reach, reach), random.NextDouble() < 0.4 ? Range(0.28f, 0.55f) : Range(0.7f, 1.25f), random.Next(3));
+            for (int i = 0; i < 5600 * wider && placed < 9000 * wider; i++)
+                Plant(Range(minX, maxX), Range(minZ, maxZ), random.NextDouble() < 0.4 ? Range(0.28f, 0.55f) : Range(0.7f, 1.25f), random.Next(3));
         }
 
         public static void BuildRocks(string folder, Material stone)
@@ -448,15 +449,16 @@ namespace Mountain.EditorTools
             int placed = 0;
             float reach = MountainShape.PlayEdge - 30f;
             float minX = -reach - MountainShape.Map.WestExtra, maxX = reach + MountainShape.Map.EastExtra;
-            float wider = (maxX - minX) / (maxX + reach);
-            for (int attempt = 0; attempt < 26000 * wider && placed < 430 * wider; attempt++)
+            float minZ = -reach - MountainShape.Map.SouthExtra, maxZ = reach + MountainShape.Map.NorthExtra;
+            float wider = (maxX - minX) * (maxZ - minZ) / ((maxX + reach) * 2f * reach);
+            for (int attempt = 0; attempt < 36000 * wider && placed < 760 * wider; attempt++)
             {
-                float x = Range(minX, maxX), z = Range(-reach, reach);
+                float x = Range(minX, maxX), z = Range(minZ, maxZ);
                 if (new Vector2(x - MountainShape.Map.Spawn.x, z - MountainShape.Map.Spawn.y).sqrMagnitude < 3600f) continue;
                 // Outcrops: a large boulder with a few smaller ones tumbled beside it.
                 int group = random.NextDouble() < 0.45 ? random.Next(2, 5) : 1;
                 float size = Range(0.9f, 3f);
-                for (int i = 0; i < group && placed < 330 * wider; i++)
+                for (int i = 0; i < group && placed < 640 * wider; i++)
                 {
                     float s = i == 0 ? size : size * Range(0.25f, 0.55f);
                     var at = i == 0 ? new Vector2(x, z)

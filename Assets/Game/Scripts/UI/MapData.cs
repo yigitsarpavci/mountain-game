@@ -10,8 +10,8 @@ namespace Mountain
         public static float Extent => MountainShape.HalfSize - 70f;
         public static float MinX => -Extent - MountainShape.Map.WestExtra;
         public static float MaxX => Extent + MountainShape.Map.EastExtra;
-        public static float MinZ => -Extent;
-        public static float MaxZ => Extent;
+        public static float MinZ => -Extent - MountainShape.Map.SouthExtra;
+        public static float MaxZ => Extent + MountainShape.Map.NorthExtra;
         public static float Aspect => (MaxX - MinX) / (MaxZ - MinZ);
 
         public static Color RunColour(Grade grade) => grade switch

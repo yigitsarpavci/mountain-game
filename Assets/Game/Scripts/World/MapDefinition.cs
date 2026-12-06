@@ -135,8 +135,10 @@ namespace Mountain
         public float WestExtra = 0f;        // extra westward extent for a second mountain
         public float MinX => -HalfSize - WestExtra;
         public float MaxX => HalfSize + EastExtra;
-        public float MinZ => -HalfSize;
-        public float MaxZ => HalfSize;
+        public float SouthExtra = 0f;       // extra southward extent (a mountain standing off the east-west line)
+        public float NorthExtra = 0f;
+        public float MinZ => -HalfSize - SouthExtra;
+        public float MaxZ => HalfSize + NorthExtra;
         public float PlayEdge = 1190f;      // runs and woods stay inside this
         public float Boundary = 1225f;      // nobody can go further than this
         public HeliMountain Heli;           // unpisted backcountry peak east of the resort
@@ -237,9 +239,10 @@ namespace Mountain
         public const float AkRise = 180f, AkHorn = 62f, AkGradient = 0.42f;
         const float AkRunOutStart = 1300f, AkRunOutEnd = 1420f, Saddle = 16f;
 
-        // Karadoruk: past Akdoruk to the west, the tallest and steepest of the three, with a
-        // broad rock horn on top. Its saddle with Akdoruk lies halfway between them.
-        public static readonly Vector2 KaPeak = new(-4700f, 0f);
+        // Karadoruk: to the south-west, the third corner of a triangle with Zirve and Akdoruk, the
+        // tallest and steepest of the three, with a broad rock horn on top. Its flanks run into
+        // both of the others and meet them in saddles.
+        public static readonly Vector2 KaPeak = new(-1250f, -1980f);
         public const float KaRise = 236f, KaHorn = 95f, KaGradient = 0.47f;
         const float KaHornReach = 560f;
 
@@ -481,7 +484,8 @@ namespace Mountain
             VillageYaw = 225f;          // the street faces back up toward the lift
             Helipad = Village + new Vector2(94f, -33f);
             EastExtra = 960f;
-            WestExtra = -KaPeak.x;
+            WestExtra = -AkPeak.x;
+            SouthExtra = -KaPeak.y;
             var outlet = new Vector2(1120f * Mathf.Sin(110f * Mathf.Deg2Rad), 1120f * Mathf.Cos(110f * Mathf.Deg2Rad));
             Heli = new HeliMountain(outlet, 110f, 30f, 860f, HeliMountain.ZirveKnots, 45f, 50f, 220f, ResortBase);
             HeliDrop = Heli.Drop;

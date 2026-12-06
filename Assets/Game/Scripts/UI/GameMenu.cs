@@ -222,6 +222,7 @@ namespace Mountain
             if (target != Page.Wardrobe) WardrobeStage.Close();
             // The wardrobe stands to the left and leaves the rider in plain view; other pages sit in the middle.
             bool aside = target == Page.Wardrobe;
+            GameSettings.MenuLite(target != Page.Closed && !aside && target != Page.Settings);
             if (panel)
             {
                 panel.anchorMin = panel.anchorMax = panel.pivot = new Vector2(aside ? 0f : 0.5f, 0.5f);

@@ -422,7 +422,7 @@ namespace Mountain
                 AltitudeText = $"Rakım: {FormatMetres(villageAlt)}",
                 ActionHint = "Çarşıya ışınlanmak için tıklayın",
                 Uv = cafeUv,
-                OverviewSpreadDir = spawnIsVillage ? new Vector2(-0.96f, 0.28f) : new Vector2(cafeSpread.x, -cafeSpread.y),
+                OverviewSpreadDir = spawnIsVillage ? new Vector2(-0.96f, 0.28f) : new Vector2(-0.45f, -0.9f),
                 OverviewSpreadPx = spawnIsVillage ? 32f : 28f
             });
 

@@ -577,7 +577,7 @@ namespace Mountain
                 var flat = new Vector3(Body.linearVelocity.x, 0f, Body.linearVelocity.z);
                 var ahead = flat.sqrMagnitude > 1f ? flat.normalized : Quaternion.Euler(0f, Heading, 0f) * Vector3.forward;
                 // A dive off: well forward and a little up, as from an exit point.
-                Body.linearVelocity = ahead * Mathf.Max(flat.magnitude, 9f) + Vector3.up * 3.5f;
+                Body.linearVelocity = ahead * Mathf.Max(flat.magnitude + 8f, 30f) + Vector3.up * 3f;
                 Jump(0f);
             }
             Wingsuit = true;

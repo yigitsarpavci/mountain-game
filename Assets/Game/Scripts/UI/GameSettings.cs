@@ -213,6 +213,19 @@ namespace Mountain
         static UniversalRenderPipelineAsset original, copy;
         static float originalLodBias;
 
+        static bool menuLite;
+
+        /// <summary>
+        /// Behind a full-screen menu the world is only a dim backdrop: draw it at half size
+        /// without shadows so the menu is smooth, and back to normal when it closes.
+        /// </summary>
+        public static void MenuLite(bool on)
+        {
+            if (menuLite == on) return;
+            menuLite = on;
+            ApplyGraphics();
+        }
+
         static void ApplyGraphics()
         {
             // Outside Play mode the quality settings belong to the project file: leave them alone.
@@ -240,7 +253,8 @@ namespace Mountain
             float cap = Screen.height > 0 ? Mathf.Min(1f, rows / Screen.height) : 1f;
             copy.renderScale = Mathf.Clamp(Mathf.Min(original.renderScale * scale, cap), 0.5f, 2f);
             copy.upscalingFilter = copy.renderScale < 0.99f && Application.platform != RuntimePlatform.WebGLPlayer ? UpscalingFilterSelection.FSR : UpscalingFilterSelection.Auto;
-            copy.shadowDistance = original.shadowDistance * shadows;
+            copy.shadowDistance = menuLite ? 1f : original.shadowDistance * shadows;
+            if (menuLite) copy.renderScale = Mathf.Max(0.5f, copy.renderScale * 0.55f);
             // Multisampling an HDR frame costs a third of the frame time here; SMAA smooths the
             // edges in one cheap pass instead.
             copy.msaaSampleCount = 1;
