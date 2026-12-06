@@ -749,15 +749,18 @@ namespace Mountain
             float reach = 1f + 0.22f * style;
             Vector3 Arm(Vector3 shoulder, float side, float s, float sFore, out Vector3 bend)
             {
-                float angle = s * Mathf.Lerp(22f, 36f, run) * reach - Mathf.Lerp(4f, 2f, run);
-                // Running the elbow stays folded near a right angle and only breathes a little: opening
-                // at the back of the swing, closing as the hand comes up to the chest.
-                float flex = Mathf.Lerp(14f, 88f, run) + 7f * style * (1f - run) + Mathf.Max(0f, sFore) * Mathf.Lerp(26f, 9f, run) * reach
-                             - Mathf.Max(0f, -sFore) * Mathf.Lerp(6f, 22f, run);
-                float outward = Mathf.Lerp(8f, 3f, run);
+                // The arm goes back further than it comes forward, as a runner's does.
+                float angle = (s > 0f ? s * Mathf.Lerp(22f, 33f, run) : s * Mathf.Lerp(22f, 48f, run)) * reach - Mathf.Lerp(4f, 2f, run);
+                // Running the elbow is folded to about a right angle, closing as the hand comes up
+                // and opening as the arm drives back.
+                float flex = Mathf.Lerp(14f, 92f, run) + 7f * style * (1f - run) + Mathf.Max(0f, sFore) * Mathf.Lerp(26f, 20f, run) * reach
+                             - Mathf.Max(0f, -sFore) * Mathf.Lerp(6f, 26f, run);
+                float outward = Mathf.Lerp(8f, 4f, run);
+                // The hand comes across toward the middle of the chest as it rises and goes wide behind.
+                float cross = run * (16f * Mathf.Max(0f, s) - 6f * Mathf.Max(0f, -s));
                 var upperDir = Quaternion.Euler(0f, 0f, side * outward) * Quaternion.Euler(-angle, 0f, 0f) * Vector3.down;
-                // The forearm comes in a little toward the body as it bends.
-                var foreDir = Quaternion.Euler(0f, 0f, side * outward * (1f - 0.9f * Mathf.Sin(flex * Mathf.Deg2Rad)))
+                var foreDir = Quaternion.Euler(0f, -side * cross, 0f)
+                              * Quaternion.Euler(0f, 0f, side * outward * (1f - 0.9f * Mathf.Sin(flex * Mathf.Deg2Rad)))
                               * Quaternion.Euler(-(angle + flex), 0f, 0f) * Vector3.down;
                 var elbow = shoulder + upperDir * UpperArm;
                 bend = elbow - shoulder;
@@ -1004,6 +1007,27 @@ namespace Mountain
             var kneeBend = new Vector3(carve * 0.9f, 0f, 1f);       // knees drive into the turn
             p.KneeL = SolveJoint(p.HipL, p.FootL, Thigh, Shin, kneeBend);
             p.KneeR = SolveJoint(p.HipR, p.FootR, Thigh, Shin, kneeBend);
+
+            // In the swing of a stride the boot hangs from the shin, toes down as the heel kicks
+            // up behind, rather than keeping a fixed tilt: the foot follows the leg it is on.
+            if (i.Walk > 0.001f)
+            {
+                float duty = Mathf.Lerp(0.60f, 0.32f, run01);
+                float Hang(float u, Vector3 knee, Vector3 foot, float rolled)
+                {
+                    if (u <= duty) return rolled;
+                    float w = (u - duty) / (1f - duty);
+                    float weight = Mathf.SmoothStep(0f, 1f, w / 0.14f) * (1f - Mathf.SmoothStep(0f, 1f, (w - 0.72f) / 0.28f)) * Mathf.Lerp(0.45f, 0.9f, run01);
+                    var shin = knee - foot;
+                    float tilt = Mathf.Atan2(shin.z, Mathf.Max(0.05f, shin.y)) * Mathf.Rad2Deg;
+                    float hung = Mathf.Clamp(-tilt * 0.9f, -75f, 8f);
+                    return Mathf.Lerp(rolled, hung, weight);
+                }
+                float uL2 = Mathf.Repeat((i.WalkPhase - Mathf.PI * 0.5f) / Tau, 1f);
+                float uR2 = Mathf.Repeat((i.WalkPhase + Mathf.PI * 0.5f) / Tau, 1f);
+                p.FootPitchL = Mathf.Lerp(p.FootPitchL, Hang(uL2, p.KneeL, p.FootL, p.FootPitchL), i.Walk);
+                p.FootPitchR = Mathf.Lerp(p.FootPitchR, Hang(uR2, p.KneeR, p.FootR, p.FootPitchR), i.Walk);
+            }
 
             // Skis: snowplough when braking straight, swung across when braking in a turn,
             // angled outward by the skating leg, or splayed in a V when herringbone climbing.
