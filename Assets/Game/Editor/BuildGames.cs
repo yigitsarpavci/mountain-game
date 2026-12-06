@@ -8,6 +8,9 @@ namespace Mountain.EditorTools
     public static class BuildGames
     {
         static readonly string[] Scenes = { "Assets/Game/Zirve.unity", "Assets/Game/Bansko.unity" };
+        // itch.io refuses any file over 200 MB; both maps together make a 470 MB data file,
+        // so the browser demo carries Bansko only (the in-game map switch hides itself).
+        static readonly string[] WebScenes = { "Assets/Game/Bansko.unity" };
 
         [MenuItem("Mountain/Build macOS")]
         public static void BuildMacOS()
@@ -46,7 +49,7 @@ namespace Mountain.EditorTools
             EditorUserBuildSettings.SetPlatformSettings("WebGL", "CodeOptimization", "RuntimeSpeed");
             var options = new BuildPlayerOptions
             {
-                scenes = Scenes,
+                scenes = WebScenes,
                 locationPathName = "Builds/Web",
                 target = BuildTarget.WebGL,
                 options = BuildOptions.None
