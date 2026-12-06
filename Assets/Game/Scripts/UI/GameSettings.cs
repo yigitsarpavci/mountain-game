@@ -236,13 +236,20 @@ namespace Mountain
             // A Retina or 4K screen has far more pixels than the eye gains from: draw at most
             // about 1440 rows (on High) and let the upscale fill the rest. This is the biggest
             // single saving on a Mac laptop, where the picture is otherwise drawn at 2x.
-            float rows = graphics == Graphics.High ? 1440f : graphics == Graphics.Medium ? 1200f : 900f;
+            float rows = graphics == Graphics.High ? 1200f : graphics == Graphics.Medium ? 1000f : 800f;
             float cap = Screen.height > 0 ? Mathf.Min(1f, rows / Screen.height) : 1f;
             copy.renderScale = Mathf.Clamp(Mathf.Min(original.renderScale * scale, cap), 0.5f, 2f);
             copy.upscalingFilter = copy.renderScale < 0.99f && Application.platform != RuntimePlatform.WebGLPlayer ? UpscalingFilterSelection.FSR : UpscalingFilterSelection.Auto;
             copy.shadowDistance = original.shadowDistance * shadows;
-            // Four samples of every pixel in HDR is heavy; two look almost the same.
-            copy.msaaSampleCount = graphics == Graphics.Low ? 1 : Mathf.Min(original.msaaSampleCount, 2);
+            // Multisampling an HDR frame costs a third of the frame time here; SMAA smooths the
+            // edges in one cheap pass instead.
+            copy.msaaSampleCount = 1;
+            var cam = Camera.main;
+            if (cam && cam.TryGetComponent<UniversalAdditionalCameraData>(out var camData))
+            {
+                camData.antialiasing = graphics == Graphics.Low ? AntialiasingMode.None : AntialiasingMode.SubpixelMorphologicalAntiAliasing;
+                camData.antialiasingQuality = AntialiasingQuality.Medium;
+            }
             QualitySettings.lodBias = originalLodBias * lod;
             screenRows = Screen.height;
         }

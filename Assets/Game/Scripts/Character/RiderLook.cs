@@ -71,20 +71,21 @@ namespace Mountain
 
         Material[] dyed;
 
-        /// <summary>Puts on a colour set (and remembers that it is now owned).</summary>
-        public void Dress(int palette)
+        /// <summary>
+        /// Puts on a colour set, paying for it the first time. False if it cannot be paid for:
+        /// then nothing changes.
+        /// </summary>
+        public bool Dress(int palette)
         {
-            Palette = Mathf.Clamp(palette, 0, Palettes.Length - 1);
-            if (!ownedLoaded)
-            {
-                ownedMask = PlayerPrefs.GetInt(OwnedKey, 0);
-                ownedLoaded = true;
-            }
+            palette = Mathf.Clamp(palette, 0, Palettes.Length - 1);
+            if (!Owns(palette) && !Wallet.Spend(Palettes[palette].price)) return false;
+            Palette = palette;
             ownedMask |= 1 << Palette;
             PlayerPrefs.SetInt(OwnedKey, ownedMask);
             PlayerPrefs.SetInt(PaletteKey, Palette);
             PlayerPrefs.Save();
             Wear(Current);
+            return true;
         }
 
         public Outfit[] outfits;
