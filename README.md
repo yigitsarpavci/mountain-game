@@ -2,7 +2,7 @@
 
 [![Play in Browser](https://img.shields.io/badge/Play%20in%20Browser-itch.io-FA5C5C?logo=itchdotio&logoColor=white)](https://yigitsarpavci.itch.io/mountain-game)
 [![Unity](https://img.shields.io/badge/Engine-Unity%206%20(URP)-000000?logo=unity&logoColor=white)](#build--run)
-[![EditMode Tests](https://img.shields.io/badge/Tests-517%20EditMode-brightgreen)](#tests--builds)
+[![EditMode Tests](https://img.shields.io/badge/Tests-560%2B%20EditMode-brightgreen)](#tests--builds)
 
 An open-world alpine sports game built in **Unity 6 (URP)** with **C#** and custom **HLSL** shaders. Ski or snowboard across two large maps (51 pistes and link trails served by 29 lifts of five types), drop into off-piste heli-ski bowls, and unwind in a base village with a lodge lounge and mini-games. Maps, models and textures are generated from code; sounds are CC0 recordings. A desktop game, alone or with friends online: it runs on macOS, and the same project builds for other desktop systems.
 
@@ -11,7 +11,7 @@ An open-world alpine sports game built in **Unity 6 (URP)** with **C#** and cust
 | Version | How |
 | :-- | :-- |
 | **Full version (computer)** | The best way to see the game, with the desktop quality settings (sharper, longer shadows, HDR and anti-aliasing). Follow the steps below. |
-| **Browser demo** | [Play on itch.io](https://yigitsarpavci.itch.io/mountain-game) with no installation. It is a demo with lighter graphics settings and does not show the game at its best. |
+| **Browser demo** | [Play on itch.io](https://yigitsarpavci.itch.io/mountain-game) with no installation. It is a demo with lighter graphics settings, **Bansko map only** (the three-peak Zirve map is too large for itch.io's file limit), and does not show the game at its best. |
 
 **Full version on a Mac (Apple Silicon, macOS 12 or later)**
 
@@ -147,7 +147,6 @@ Left stick steer, `RT`/`LT` throttle/brake, `LB` sprint/flip/lift boost, `RB` gr
 
 - **EditMode Tests:** Run via **Window → General → Test Runner → EditMode → Run All** in Unity (covers ski/vehicle/wing/horse physics, posture/herringbone solvers, both maps, heli-ski bowl, lifts, NPC obstacle avoidance, and mini-game rules).
 - **macOS & WebGL Builds:** Run **Mountain → Build macOS** (`Builds/macOS/MountainGame.app`) or **Mountain → Build Web** (`Builds/Web/`, Gzip + `decompressionFallback`).
-- **Performance Optimization:** Village scenes across both maps were profiled and optimized from **13–15 fps** up to **46–62 fps** in the Unity Editor (Mac) via static mesh merging (`StaticMerger`) and LOD/culling for distant NPCs.
 
 ---
 
