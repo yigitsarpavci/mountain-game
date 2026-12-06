@@ -120,6 +120,7 @@ namespace Mountain
         public float YawRate { get; set; }          // deg/s
         public float Tuck { get; set; }             // 0 upright .. 1 aerodynamic crouch
         public float SlipSpeed { get; set; }        // sideways sliding, m/s
+        public float LegCompression { get; set; }   // m the legs are currently compressed (written by RiderAnimator)
         public bool Braking { get; set; }
         public bool Pushing { get; set; }
         PushStroker stroker;
@@ -837,7 +838,7 @@ namespace Mountain
 
         void ResetMotionState()
         {
-            Edge = YawRate = Tuck = SlipSpeed = Throttle = BrakeAmount = 0f;
+            Edge = YawRate = Tuck = SlipSpeed = LegCompression = Throttle = BrakeAmount = 0f;
             Climbing = false;
             WingOpen = false;
             Wingsuit = false;
@@ -965,21 +966,22 @@ namespace Mountain
                 if (takeOffSpeed >= TrickRunUp) Award(Tricks.Evaluate());
             }
             Tricks.Reset();
-            AbsorbLanding(impact);
+            AbsorbLanding(impact, misalignment);
         }
 
         /// <summary>
-        /// Legs and snow soak up the drop, and that costs a little speed: landing on the steep
-        /// part of a landing hill keeps it all, coming down hard on the flat does not.
+        /// Legs and snow soak up the drop, and that costs a little speed: landing aligned on the
+        /// steep part of a landing hill keeps it all, coming down hard or crooked scrubs momentum.
         /// </summary>
-        void AbsorbLanding(float impact)
+        void AbsorbLanding(float impact, float misalignment)
         {
-            float loss = Mathf.Clamp(impact - 2f, 0f, 10f) * 0.1f;     // m/s along the snow
-            if (loss <= 0f) return;
             var velocity = Body.linearVelocity;
             var along = Vector3.ProjectOnPlane(velocity, GroundNormal);
             float speed = along.magnitude;
             if (speed < 1e-3f) return;
+            float soft = Mathf.Max(MountainShape.Powder(Body.position.x, Body.position.z), Snow.Soft);
+            float loss = SkiPhysics.LandingSpeedLoss(ActiveSettings, impact, misalignment, speed, soft);
+            if (loss <= 0f) return;
             Body.linearVelocity = velocity - along * (Mathf.Min(loss, speed) / speed);
         }
 

@@ -189,12 +189,18 @@ Shader "Mountain/SnowTrack"
                 half lamps = SAMPLE_TEXTURE2D(_PisteLight, sampler_PisteLight, mapUV).r;
                 surface.emission = albedo * _LampColor.rgb * (lamps * (half)_MountainNight * 0.95h);
 
+                // Match the surrounding snow's soft glacial subsurface tint in shadows.
+                Light sun = GetMainLight(data.shadowCoord);
+                half rawNdotL = (half)dot(grooveN, sun.direction);
+                half inShadow = (1.0h - saturate(sun.shadowAttenuation * terrain.x * saturate(rawNdotL * 2.5h))) * nightMask;
+                half sssLift = 0.045h * inShadow * TerrainSkyShade(terrain.y) * lerp(0.55h, 1.0h, ao);
+                surface.emission += albedo * rawGI * half3(0.70h, 0.85h, 1.04h) * (sssLift * 2.1h);
+
                 half4 colour = UniversalFragmentPBR(data, surface);
                 {
                     BRDFData brdf;
                     half a = surface.alpha;
                     InitializeBRDFData(surface.albedo, surface.metallic, surface.specular, surface.smoothness, a, brdf);
-                    Light sun = GetMainLight(data.shadowCoord);
                     colour.rgb = max(colour.rgb + LightingPhysicallyBased(brdf, sun, grooveN, data.viewDirectionWS) * (terrain.x - 1.0h), 0.0h);
                 }
                 colour.rgb = MixFog(colour.rgb, data.fogCoord);

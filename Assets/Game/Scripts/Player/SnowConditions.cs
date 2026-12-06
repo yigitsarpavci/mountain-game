@@ -38,7 +38,7 @@ namespace Mountain
 
             var f = new Feel
             {
-                Grip = (1f - 0.42f * ice) * Mathf.Lerp(1f, 0.82f, loose) * (1f - 0.1f * slush),
+                Grip = (1f - 0.42f * ice) * Mathf.Lerp(1f, 0.82f, loose) * Mathf.Lerp(1f, 0.78f, powder) * (1f - 0.1f * slush),
                 Friction = (1f - 0.25f * ice) * (1f + 0.18f * loose * (1f - hardness)) * (1f + 0.16f * slush),
                 Plough = loose * (1f - 0.7f * hardness) * 0.05f + powder * 0.07f + slush * 0.02f,
                 Ice = ice,

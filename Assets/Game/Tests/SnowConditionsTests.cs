@@ -58,4 +58,29 @@ public class SnowConditionsTests
         Assert.Greater(noon, dusk);
         Assert.Less(fresh, dawn);
     }
+
+    [Test]
+    public void DeepPowderHasSofterGripThanGroomedSnow()
+    {
+        var groomed = SnowConditions.At(1f, 0f, 18f, 0.5f);
+        var powder = SnowConditions.At(0f, 1f, 18f, 0.5f);
+        Assert.Less(powder.Grip, groomed.Grip);
+        Assert.Greater(powder.Plough, groomed.Plough);
+        Assert.Greater(powder.Soft, 0.9f);
+    }
+
+    [Test]
+    public void ColourGradingAdaptsToTimeOfDayAndWeather()
+    {
+        var sunrise = SkyState.Compose(TimeOfDay.Sunrise, Weather.Clear);
+        var day = SkyState.Compose(TimeOfDay.Day, Weather.Clear);
+        var sunset = SkyState.Compose(TimeOfDay.Sunset, Weather.Clear);
+        var night = SkyState.Compose(TimeOfDay.Night, Weather.Clear);
+        var storm = SkyState.Compose(TimeOfDay.Sunset, Weather.Blizzard);
+        Assert.Greater(sunrise.Temperature, day.Temperature);
+        Assert.Greater(sunset.Temperature, day.Temperature);
+        Assert.Less(night.Temperature, day.Temperature);
+        Assert.Greater(night.BloomIntensity, day.BloomIntensity);
+        Assert.Less(storm.Saturation, sunset.Saturation);
+    }
 }

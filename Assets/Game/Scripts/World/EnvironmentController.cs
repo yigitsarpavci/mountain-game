@@ -1,4 +1,6 @@
 using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 
 namespace Mountain
 {
@@ -28,6 +30,11 @@ namespace Mountain
         ParticleSystem snowfall, sparkles;
         float sparklePending;
         Material sky, originalSky, flakeSheet;
+        Volume gradeVolume;
+        ColorAdjustments colorGrade;
+        WhiteBalance whiteBalance;
+        SplitToning splitToning;
+        Bloom bloom;
         float pending;
 
         /// <summary>Changes the hour and the weather at once, with no slow turning from the old.</summary>
@@ -51,6 +58,17 @@ namespace Mountain
             {
                 originalSky = RenderSettings.skybox;
                 RenderSettings.skybox = sky = new Material(originalSky);
+            }
+            // Work on a runtime copy of the global post-process profile so grading never edits the saved asset.
+            foreach (var v in FindObjectsByType<Volume>(FindObjectsSortMode.None))
+                if (v.isGlobal && v.sharedProfile) { gradeVolume = v; break; }
+            if (gradeVolume)
+            {
+                var profile = gradeVolume.profile;
+                profile.TryGet(out colorGrade);
+                profile.TryGet(out whiteBalance);
+                profile.TryGet(out splitToning);
+                profile.TryGet(out bloom);
             }
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
             gameObject.AddComponent<FlagFlutter>();
@@ -178,6 +196,24 @@ namespace Mountain
                 headlamp.intensity = 55f * s.Night;
                 headlamp.enabled = s.Night > 0.05f;
             }
+            if (colorGrade)
+            {
+                colorGrade.postExposure.Override(s.Exposure);
+                colorGrade.contrast.Override(s.Contrast);
+                colorGrade.saturation.Override(s.Saturation);
+            }
+            if (whiteBalance)
+            {
+                whiteBalance.temperature.Override(s.Temperature);
+                whiteBalance.tint.Override(s.Tint);
+            }
+            if (splitToning)
+            {
+                splitToning.shadows.Override(s.ShadowTone);
+                splitToning.highlights.Override(s.HighlightTone);
+                splitToning.balance.Override(s.ToneBalance);
+            }
+            if (bloom) bloom.intensity.Override(s.BloomIntensity);
 
             // The wind slowly swings round and gusts.
             float swing = Mathf.PerlinNoise(Time.time * 0.05f, 4.2f) * 90f

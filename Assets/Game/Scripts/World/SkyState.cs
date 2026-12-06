@@ -15,6 +15,10 @@ namespace Mountain
         public float SnowHardness;                              // 0 soft and wet .. 1 frozen hard
         public float Night;                                     // 0 day .. 1 night
         public Vector4 Hour;                                    // how much of sunrise, day, sunset, night
+        public float Exposure, Contrast, Saturation;            // URP ColorAdjustments
+        public float Temperature, Tint;                         // URP WhiteBalance
+        public Color ShadowTone, HighlightTone;                 // URP SplitToning
+        public float ToneBalance, BloomIntensity;
 
         public static string Name(TimeOfDay time) => time switch
         {
@@ -65,6 +69,46 @@ namespace Mountain
             s.SnowHardness = hardness;
             s.Hour = time switch { TimeOfDay.Sunrise => new Vector4(1, 0, 0, 0), TimeOfDay.Day => new Vector4(0, 1, 0, 0),
                                    TimeOfDay.Sunset => new Vector4(0, 0, 1, 0), _ => new Vector4(0, 0, 0, 1) };
+
+            // Filmic colour grade per hour: rose-gold dawn, crisp high-altitude day,
+            // amber-copper alpenglow at dusk and cool moonlit night that lets warm lights pop.
+            switch (time)
+            {
+                case TimeOfDay.Sunrise:
+                    s.Exposure = 0.36f; s.Contrast = 11f; s.Saturation = 10f;
+                    s.Temperature = 11f; s.Tint = 6f;
+                    s.ShadowTone = new Color(0.42f, 0.46f, 0.64f);
+                    s.HighlightTone = new Color(0.68f, 0.56f, 0.44f);
+                    s.ToneBalance = 15f; s.BloomIntensity = 0.56f;
+                    break;
+                case TimeOfDay.Day:
+                    s.Exposure = 0.40f; s.Contrast = 13f; s.Saturation = 5f;
+                    s.Temperature = -3f; s.Tint = -1f;
+                    s.ShadowTone = new Color(0.45f, 0.51f, 0.62f);
+                    s.HighlightTone = new Color(0.60f, 0.57f, 0.51f);
+                    s.ToneBalance = 25f; s.BloomIntensity = 0.46f;
+                    break;
+                case TimeOfDay.Sunset:
+                    s.Exposure = 0.32f; s.Contrast = 15f; s.Saturation = 14f;
+                    s.Temperature = 18f; s.Tint = 9f;
+                    s.ShadowTone = new Color(0.38f, 0.42f, 0.62f);
+                    s.HighlightTone = new Color(0.72f, 0.53f, 0.38f);
+                    s.ToneBalance = 10f; s.BloomIntensity = 0.62f;
+                    break;
+                default:
+                    s.Exposure = 0.24f; s.Contrast = 16f; s.Saturation = 6f;
+                    s.Temperature = -14f; s.Tint = -2f;
+                    s.ShadowTone = new Color(0.36f, 0.44f, 0.62f);
+                    s.HighlightTone = new Color(0.66f, 0.54f, 0.40f);
+                    s.ToneBalance = 35f; s.BloomIntensity = 0.68f;
+                    break;
+            }
+            // Overcast, snowfall and fog mute the grade and cool it slightly.
+            s.Contrast = Mathf.Lerp(s.Contrast, 8f, grey * 0.45f);
+            s.Saturation = Mathf.Lerp(s.Saturation, -6f, grey * 0.6f);
+            s.Temperature = Mathf.Lerp(s.Temperature, Mathf.Min(s.Temperature, -4f), grey * 0.55f);
+            s.Tint = Mathf.Lerp(s.Tint, 0f, grey * 0.6f);
+            s.BloomIntensity = Mathf.Lerp(s.BloomIntensity, 0.35f, grey * 0.4f);
             return s;
         }
 
@@ -95,7 +139,16 @@ namespace Mountain
             SnowFriction = Mathf.Lerp(a.SnowFriction, b.SnowFriction, t),
             SnowHardness = Mathf.Lerp(a.SnowHardness, b.SnowHardness, t),
             Night = Mathf.Lerp(a.Night, b.Night, t),
-            Hour = Vector4.Lerp(a.Hour, b.Hour, t)
+            Hour = Vector4.Lerp(a.Hour, b.Hour, t),
+            Exposure = Mathf.Lerp(a.Exposure, b.Exposure, t),
+            Contrast = Mathf.Lerp(a.Contrast, b.Contrast, t),
+            Saturation = Mathf.Lerp(a.Saturation, b.Saturation, t),
+            Temperature = Mathf.Lerp(a.Temperature, b.Temperature, t),
+            Tint = Mathf.Lerp(a.Tint, b.Tint, t),
+            ShadowTone = Color.Lerp(a.ShadowTone, b.ShadowTone, t),
+            HighlightTone = Color.Lerp(a.HighlightTone, b.HighlightTone, t),
+            ToneBalance = Mathf.Lerp(a.ToneBalance, b.ToneBalance, t),
+            BloomIntensity = Mathf.Lerp(a.BloomIntensity, b.BloomIntensity, t)
         };
     }
 }

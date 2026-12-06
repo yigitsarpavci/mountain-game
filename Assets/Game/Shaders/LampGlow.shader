@@ -28,6 +28,7 @@ Shader "Mountain/LampGlow"
                 half _Glass;
             CBUFFER_END
             float _MountainNight;
+            float4 _TerrainSunMix;      // x: sunrise, y: day, z: sunset, w: night
 
             struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; };
             struct Varyings
@@ -64,26 +65,36 @@ Shader "Mountain/LampGlow"
                 half3 colour = lerp(_DayColor.rgb, _NightColor.rgb, night);
                 if (_Glass > 0.5h)
                 {
+                    // Chalet windows warm up at dusk (and softly at dawn) before blazing at night.
+                    half dusk = saturate((half)_TerrainSunMix.z * 0.58h + (half)_TerrainSunMix.x * 0.24h);
+                    half lit = max(night, dusk);
                     float3 normal = normalize(i.normalWS);
                     float3 viewDir = normalize(GetCameraPositionWS() - i.positionWS);
                     // Each room its own: a cell about one window wide picks how bright and how
                     // warm its lamp is, and a few rooms stand dark.
                     float2 cell = floor(float2(i.positionWS.x + i.positionWS.z, i.positionWS.y) / float2(2.6, 2.4));
                     half pick = (half)Hash(cell + 17.0);
-                    half lamp = pick < 0.14h ? 0.12h : lerp(0.65h, 1.15h, (half)Hash(cell + 41.0));
-                    half3 warmth = lerp(half3(1.0h, 0.9h, 0.8h), half3(1.05h, 1.0h, 1.05h), (half)Hash(cell + 7.0));
+                    half lamp = pick < 0.14h ? 0.10h : lerp(0.72h, 1.25h, (half)Hash(cell + 41.0));
+                    // Warm alpine hearth-amber to cosy tungsten glow; never sterile cold white.
+                    half3 warmth = lerp(half3(1.24h, 0.76h, 0.36h), half3(1.18h, 0.95h, 0.62h), (half)Hash(cell + 7.0));
+                    // Subtle vertical lamp gradient and gentle hearth breathing inside lit rooms.
+                    half paneY = (half)frac(i.positionWS.y / 2.4);
+                    half interior = 0.78h + 0.36h * saturate(1.0h - abs(paneY - 0.42h) * 1.4h);
+                    half pulse = 1.0h + 0.045h * (half)sin(_Time.y * (1.7 + Hash(cell + 53.0) * 2.1) + Hash(cell + 3.0) * 6.28318);
                     // The lamp hangs in the room: its glow is strongest straight in, dimmer at an angle.
                     half facing = (half)saturate(dot(normal, viewDir));
-                    half3 room = lerp(_DayColor.rgb * 0.45h, _NightColor.rgb * warmth * lamp * (0.55h + 0.45h * facing), night);
+                    half3 glow = _NightColor.rgb * warmth * (lamp * interior * pulse * (0.62h + 0.46h * facing) * 1.18h);
+                    half3 room = lerp(_DayColor.rgb * 0.45h, glow, lit);
 
-                    // Glass reflects about 4% straight on and nearly all at a grazing angle.
+                    // Glass reflects about 4% straight on and nearly all at a grazing angle;
+                    // at dusk and night keep less cold sky reflection so warm interiors shine out.
                     half fresnel = 0.04h + 0.96h * pow(max(1.0h - facing, 1e-4h), 5.0h);
                     float3 mirrored = reflect(-viewDir, normal);
                     half3 skyColour = SampleSH(mirrored) * 1.25h;
                     Light sun = GetMainLight();
                     half glint = pow(max((half)saturate(dot(mirrored, sun.direction)), 1e-4h), 600.0h) * (1.0h - night);
                     half3 mirror = skyColour + sun.color * glint * 12.0h;
-                    colour = lerp(room, mirror, fresnel * lerp(1.0h, 0.5h, night));
+                    colour = lerp(room, mirror, fresnel * lerp(1.0h, 0.28h, lit));
                 }
                 return half4(MixFog(colour, i.fog), 1);
             }

@@ -185,11 +185,21 @@ namespace Mountain
                 if (grounded && !wasGrounded && !motor.Carried)
                 {
                     float impact = Mathf.Max(0f, -Vector3.Dot(lastVelocity, up));
-                    legs.Hit(impact);
-                    dynamics.Land(impact);
+                    float load = sliding
+                        ? SkiPhysics.LandingImpactLoad(impact,
+                                                       SkiPhysics.Misalignment(Quaternion.Euler(0f, motor.Heading, 0f) * Vector3.forward, lastVelocity),
+                                                       lastVelocity.magnitude)
+                        : impact;
+                    legs.Hit(load);
+                    dynamics.Land(load);
+                }
+                else if (!grounded && wasGrounded && motor.Jumped && sliding && !motor.Carried)
+                {
+                    legs.Pop();
                 }
                 bool onDrag = motor.Carried && LiftLayout.OnSnowAllTheWay(motor.CarriedBy);
                 legs.Step(!grounded || (motor.Carried && !onDrag) ? (motor.Carried ? 1f : 0f) : support, dt);
+                motor.LegCompression = legs.Compression;
                 var frame = motor.visual ? motor.visual.rotation : Quaternion.Euler(0f, motor.Heading, 0f);
                 dynamics.Step(velocity, frame, dt, onFoot ? 1f : 0f, default, Mathf.Max(0f, stepped));
                 if (stepped > 1e-5f)

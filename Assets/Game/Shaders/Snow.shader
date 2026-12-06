@@ -356,21 +356,32 @@ Shader "Mountain/Snow"
                 half rawNdotL = (half)dot(normal, sun.direction);
                 half sunVis = sun.shadowAttenuation * sun.distanceAttenuation * nightMask * terrain.x;
 
-                // Subtle subsurface wrap & forward-scatter glow in snow crystals.
+                // Subtle subsurface wrap & forward-scatter glow in snow crystals, with a softer
+                // glacial blue-cyan subsurface tint bleeding gently across shadowed snow.
                 half wrap = saturate((rawNdotL + 0.36h) / 1.36h) - saturate(rawNdotL);
                 half fresnel = pow(max(1.0h - (half)saturate(dot(normal, viewDir)), 1e-4h), 4.0h);
                 half backScatter = pow(max((half)saturate(dot(viewDir, -sun.direction + normal * 0.45)), 1e-4h), 3.0h);
-                surface.emission += albedo * sun.color
-                                    * ((wrap * (0.13h + 0.07h * offPiste) + backScatter * (0.05h + 0.14h * offPiste) * (0.45h + 0.55h * fresnel)) * sunVis);
+                half shadowBleed = lerp(0.28h, 1.0h, sun.shadowAttenuation) * sun.distanceAttenuation * nightMask * lerp(0.25h, 1.0h, terrain.x);
+                half3 wrapTint = lerp(half3(0.76h, 0.90h, 1.05h), half3(1.0h, 0.98h, 0.95h), saturate(sunVis * saturate(rawNdotL + 0.25h)));
+                surface.emission += albedo * sun.color * wrapTint * (wrap * (0.14h + 0.08h * offPiste) * shadowBleed);
+                surface.emission += albedo * sun.color * (backScatter * (0.05h + 0.14h * offPiste) * (0.45h + 0.55h * fresnel) * sunVis);
                 surface.emission += rawGI * shadowShift * (fresnel * (0.05h + 0.05h * offPiste) * nightMask);
 
-                // Anti-aliased view-dependent crystal sparkle close to the camera.
+                // Soft subsurface tint inside shadows so shaded snow reads as translucent ice rather than flat grey.
+                half inShadow = (1.0h - saturate(sun.shadowAttenuation * terrain.x * saturate(rawNdotL * 2.5h))) * nightMask;
+                half3 sssShadowTint = half3(0.70h, 0.85h, 1.04h);
+                half sssLift = (0.045h + 0.035h * offPiste) * inShadow * TerrainSkyShade(terrain.y) * lerp(0.62h, 1.0h, cavityAO);
+                surface.emission += albedo * (rawGI * sssShadowTint * (sssLift * 2.1h)
+                                              + sun.color * sssShadowTint * (sssLift * 0.20h * saturate((half)sun.direction.y * 3.0h)));
+
+                // Anti-aliased view-dependent crystal sparkle close to the camera, strongest looking toward the sun.
                 if (_Glitter > 0.001h && distanceToEye < sparkleDist && sunVis > 0.02h && rawNdotL > 0.02h)
                 {
                     float footprint = max(length(fwidth(wp)), 1e-4);
                     float3 halfVec = normalize(sun.direction + viewDir);
                     #if defined(SHADER_API_GLES3) || defined(SHADER_API_MOBILE)
-                        half glint = SparkleOctave(wp, 0.24, footprint, baseN, halfVec, 0.0);
+                        half glint = SparkleOctave(wp, 0.14, footprint, baseN, halfVec, 0.0) * 0.85h
+                                   + SparkleOctave(wp, 0.28, footprint, baseN, halfVec, 41.2) * 0.80h;
                     #else
                         // Single grains at your feet, crystals a stride away, and further out the
                         // big glints of wind crust: real snow glitters grain by grain at every range.
@@ -380,9 +391,13 @@ Shader "Mountain/Snow"
                                    + SparkleOctave(wp, 0.62, footprint, baseN, halfVec, 19.9) * 0.6h;
                     #endif
                     half distFade = sqrt(saturate((half)(1.0 - distanceToEye / sparkleDist)));
-                    half powderBoost = lerp(1.18h, 0.72h, groomed);
-                    surface.emission += sun.color * (glint * _Glitter * sunVis * saturate(rawNdotL * 3.5h)
-                                                     * distFade * powderBoost * 1.6h);
+                    half powderBoost = lerp(1.20h, 0.75h, groomed);
+                    // Glints flare brightest along the forward sun-path and stay quieter looking away.
+                    half towardSun = (half)saturate(dot(-viewDir, sun.direction));
+                    half sunPath = 0.62h + 1.28h * towardSun * towardSun;
+                    half3 glintTint = lerp(half3(0.95h, 0.98h, 1.06h), half3(1.08h, 1.03h, 0.93h), towardSun);
+                    surface.emission += sun.color * glintTint * (glint * _Glitter * sunVis * saturate(rawNdotL * 3.5h)
+                                                                 * distFade * powderBoost * sunPath * 1.65h);
                 }
 
                 half4 colour = UniversalFragmentPBR(data, surface);

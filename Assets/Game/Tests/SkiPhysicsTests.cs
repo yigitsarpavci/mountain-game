@@ -74,5 +74,75 @@ namespace Mountain.Tests
             Assert.IsFalse(SkiPhysics.IsCrashLanding(s, 10f, 20f, 6f));
             Assert.IsFalse(SkiPhysics.IsCrashLanding(s, 80f, 3f, 3f));
         }
+
+        [Test]
+        public void CarvingHoldsSpeedBetterThanSkidding()
+        {
+            var s = new SkiSettings();
+            float carve = SkiPhysics.SlipRetention(s, 0.5f, 0.9f, 18f);
+            float skid = SkiPhysics.SlipRetention(s, 4.5f, 0.3f, 18f);
+            Assert.Greater(carve, skid);
+            Assert.AreEqual(0f, SkiPhysics.SkidDeceleration(s, 0.5f, 0.9f, 18f));
+            Assert.Greater(SkiPhysics.SkidDeceleration(s, 4.5f, 0.3f, 18f), 0.5f);
+        }
+
+        [Test]
+        public void LandingScrubsMoreSpeedOnBadAngleAndCushionsInPowder()
+        {
+            var s = new SkiSettings();
+            float clean = SkiPhysics.LandingSpeedLoss(s, 1f, 5f, 18f);
+            float alignedHard = SkiPhysics.LandingSpeedLoss(s, 8f, 5f, 18f);
+            float crooked = SkiPhysics.LandingSpeedLoss(s, 8f, 45f, 18f);
+            float powderHard = SkiPhysics.LandingSpeedLoss(s, 8f, 5f, 18f, 1f);
+            Assert.AreEqual(0f, clean);
+            Assert.Greater(crooked, alignedHard);
+            Assert.Less(powderHard, alignedHard);
+            Assert.Greater(SkiPhysics.LandingImpactLoad(6f, 45f, 18f), SkiPhysics.LandingImpactLoad(6f, 5f, 18f));
+        }
+
+        [Test]
+        public void SpeedWobbleOnlyAppearsAtHighSpeedWhenFlat()
+        {
+            Assert.AreEqual(0f, SkiPhysics.SpeedWobble(15f, 0f, 0.1f));
+            Assert.AreEqual(0f, SkiPhysics.SpeedWobble(30f, 0.6f, 0.1f));
+            Assert.Greater(Mathf.Abs(SkiPhysics.SpeedWobble(30f, 0f, 0.1f)), 0.5f);
+        }
+
+        [Test]
+        public void PowderDragsWhenSlowAndFloatsAtSpeed()
+        {
+            float slowDrag = SkiPhysics.PowderDragScale(3f, 1f);
+            float fastDrag = SkiPhysics.PowderDragScale(18f, 1f);
+            Assert.Greater(slowDrag, fastDrag);
+            Assert.Greater(fastDrag, 1f);
+            Assert.AreEqual(1f, SkiPhysics.PowderDragScale(18f, 0f));
+            Assert.Less(SkiPhysics.PowderPloughScale(18f, 1f), SkiPhysics.PowderPloughScale(3f, 1f));
+        }
+
+        [Test]
+        public void JumpPopBoostsTimedLipAndPreloadTakeoffs()
+        {
+            var s = new SkiSettings();
+            float flat = SkiPhysics.JumpPopSpeed(s, 0f, 0f, 0f);
+            float lipPop = SkiPhysics.JumpPopSpeed(s, 4f, 0.12f, 0f);
+            Assert.AreEqual(s.jumpSpeed, flat, 1e-4f);
+            Assert.Greater(lipPop, flat * 1.15f);
+            Assert.LessOrEqual(lipPop, flat * 1.36f);
+            Assert.AreEqual(0f, SkiPhysics.JumpPopSpeed(SkiSettings.Sled(), 4f, 0.12f, 1f));
+        }
+
+        [Test]
+        public void LegSpringCompressesOnHitAndExtendsOnPop()
+        {
+            var hit = new LegSpring();
+            hit.Hit(8f);
+            hit.Step(1f, 0.08f);
+            Assert.Greater(hit.Compression, 0.04f);
+
+            var pop = new LegSpring();
+            pop.Pop();
+            pop.Step(0f, 0.05f);
+            Assert.Less(pop.Compression, -0.02f);
+        }
     }
 }

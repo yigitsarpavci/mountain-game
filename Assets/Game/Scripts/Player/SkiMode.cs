@@ -5,7 +5,7 @@ namespace Mountain
     public class SkiMode : ILocomotionMode
     {
         readonly SkiSettings s;
-        float backTime;
+        float backTime, wobbleClock, jumpBuffer;
 
         public MoveKind Kind { get; }
         public string DisplayName { get; }
@@ -81,11 +81,17 @@ namespace Mountain
             var snow = SnowConditions.At(groomed, powder, slope, motor.SnowHardness);
             motor.Snow = snow;
 
-            motor.Edge = SkiPhysics.UpdateEdge(motor.Edge, input.Steer, s.edgeEngageRate, s.edgeReleaseRate, dt);
+            wobbleClock += dt;
+            float engageRate = s.edgeEngageRate * Mathf.Lerp(1f, 0.78f, powder);
+            motor.Edge = SkiPhysics.UpdateEdge(motor.Edge, input.Steer, engageRate, s.edgeReleaseRate, dt);
+            float wobble = !motor.Braking && !herringbone && !motor.WingOpen
+                ? SkiPhysics.SpeedWobble(speed, motor.Edge, wobbleClock, snow.Ice) * (Kind == MoveKind.Ski ? 1f : 0.6f)
+                : 0f;
             motor.YawRate = motor.Edge * SkiPhysics.GroundTurnRate(s, speed, motor.Braking)
                             * (1f - s.tuckTurnPenalty * motor.Tuck)
                             // On ice the edges hold a wider arc at speed; in soft snow they wash out.
-                            * Mathf.Lerp(1f, snow.Grip, Mathf.InverseLerp(4f, 15f, speed));
+                            * Mathf.Lerp(1f, snow.Grip, Mathf.InverseLerp(4f, 15f, speed))
+                            + wobble;
             motor.Heading += motor.YawRate * dt;
 
             // On a board whichever way we slide is the front: sliding backwards for a moment
@@ -111,14 +117,19 @@ namespace Mountain
             // Flat skis can drift a little sideways; set on edge, they bite.
             float bite = (motor.Braking ? s.brakeGrip : s.edgeGrip * SkiPhysics.EdgeBite(motor.Edge)) * snow.Grip;
             local = SkiPhysics.ApplyEdgeGrip(local, bite,
-                                             motor.Braking ? 0f : SkiPhysics.SlipRetention(s, local.x), dt);
+                                             motor.Braking ? 0f : SkiPhysics.SlipRetention(s, local.x, motor.Edge, speed), dt);
 
-            float normalAccel = Mathf.Abs(Vector3.Dot(Physics.gravity, normal));
-            local.y = SkiPhysics.ApplyResistance(local.y, s.snowFriction * motor.SnowFrictionScale * snow.Friction * (1f + 0.45f * powder), normalAccel,
+            float powderFloat = SkiPhysics.PowderFloat(speed, powder);
+            float normalAccel = Mathf.Abs(Vector3.Dot(Physics.gravity, normal)) * (1f - 0.14f * powderFloat);
+            float extraDecel = SkiPhysics.BrakeDeceleration(s, motor.BrakeAmount, speed)
+                               + (motor.Braking ? 0f : SkiPhysics.SkidDeceleration(s, motor.SlipSpeed, motor.Edge, speed));
+            local.y = SkiPhysics.ApplyResistance(local.y,
+                                                 s.snowFriction * motor.SnowFrictionScale * snow.Friction * SkiPhysics.PowderDragScale(speed, powder),
+                                                 normalAccel,
                                                  Mathf.Lerp(s.dragUpright, s.dragTuck, motor.Tuck),
-                                                 SkiPhysics.BrakeDeceleration(s, motor.BrakeAmount, speed), dt);
+                                                 extraDecel, dt);
 
-            local.y = SnowConditions.Plough(local.y, snow.Plough, dt);
+            local.y = SnowConditions.Plough(local.y, snow.Plough * SkiPhysics.PowderPloughScale(speed, powder), dt);
 
             // The drag above is still air: into a headwind it is more, with the wind behind less.
             float airDrag = Mathf.Lerp(s.dragUpright, s.dragTuck, motor.Tuck);
@@ -143,11 +154,14 @@ namespace Mountain
             // A strong wind pushes the rider around a little from the side (along the skis the drag has it).
             body.AddForce(right * (Vector3.Dot(motor.Wind, right) * 0.035f), ForceMode.Acceleration);
 
-            if (input.JumpPressed)
+            if (herringbone || motor.WingOpen) jumpBuffer = 0f;
+            if (input.JumpPressed || jumpBuffer > 0f)
             {
+                jumpBuffer = 0f;
                 // With the wing open on a downhill pitch and enough speed, a hop lifts off into glide.
                 if (motor.WingOpen && speed > RiderMotor.TakeOffSpeed && forward.y < -0.12f) motor.Jump(Mathf.Max(s.jumpSpeed, 3.8f));
-                else if (s.jumpSpeed > 0f) motor.Jump(s.jumpSpeed);
+                else if (s.jumpSpeed > 0f)
+                    motor.Jump(SkiPhysics.JumpPopSpeed(s, Mathf.Max(velocity.y, alongGround.y), motor.LegCompression, motor.Tuck));
             }
         }
 
@@ -156,6 +170,7 @@ namespace Mountain
         {
             if (motor.Wingsuit)
             {
+                jumpBuffer = 0f;
                 // The suit: A and D bank it into a turn, W dives (faster, steeper), S flares
                 // (slower, flatter, for a moment even climbing on the speed it had).
                 motor.Herringbone = false;
@@ -193,6 +208,7 @@ namespace Mountain
 
             if (motor.WingOpen)
             {
+                jumpBuffer = 0f;
                 motor.Herringbone = false;
                 motor.FlipRate = 0f;
                 // Flying: lean into turns with A and D; W lets the wing dive, S flares it.
@@ -219,8 +235,25 @@ namespace Mountain
             }
 
             motor.Edge = Mathf.MoveTowards(motor.Edge, 0f, s.edgeReleaseRate * dt);
-            // Only just off a crest or lip: the jump still goes.
-            if (input.JumpPressed && motor.JustLeftSnow && s.jumpSpeed > 0f) motor.Jump(s.jumpSpeed * 0.85f);
+            // Only just off a crest or lip: the jump still goes, keeping full pop on a rising lip.
+            if (input.JumpPressed && s.jumpSpeed > 0f)
+            {
+                if (motor.JustLeftSnow)
+                {
+                    jumpBuffer = 0f;
+                    float vy = motor.Body.linearVelocity.y;
+                    float pop = SkiPhysics.JumpPopSpeed(s, Mathf.Max(0f, vy), motor.LegCompression, motor.Tuck);
+                    motor.Jump(pop * (vy > 0.4f ? 0.96f : 0.85f));
+                }
+                else if (!motor.Jumped && motor.Body.linearVelocity.y < 0f)
+                {
+                    jumpBuffer = 0.09f;
+                }
+            }
+            else if (jumpBuffer > 0f)
+            {
+                jumpBuffer = Mathf.Max(0f, jumpBuffer - dt);
+            }
 
             motor.Herringbone = false;
             bool flipping = input.Sprint && input.Throttle != 0f && motor.LaunchSpeed >= RiderMotor.TrickRunUp;

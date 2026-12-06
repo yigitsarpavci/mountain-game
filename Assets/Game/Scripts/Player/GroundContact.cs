@@ -82,5 +82,8 @@ namespace Mountain
 
         /// <summary>A landing drives the hips down, harder the faster you come down (m/s).</summary>
         public void Hit(float impact) => speed += Mathf.Clamp(impact, 0f, 12f) * 0.68f;
+
+        /// <summary>A jump takeoff extends the legs crisply off the lip.</summary>
+        public void Pop(float strength = 1f) => speed -= Mathf.Clamp(strength, 0f, 1.5f) * 1.4f;
     }
 }
