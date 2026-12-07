@@ -224,7 +224,8 @@ namespace Mountain
             {
                 Position = t.position, Velocity = last.Velocity, Forward = t.forward, Grounded = last.Grounded,
                 Crashed = last.Crashed, WingOpen = last.WingOpen, Throttle = last.Throttle, Edge = last.Edge,
-                YawRate = last.YawRate, Heading = last.Heading, FlightBank = last.FlightBank, FlightPitch = last.FlightPitch
+                YawRate = last.YawRate, Heading = last.Heading, FlightBank = last.FlightBank, FlightPitch = last.FlightPitch,
+                Wind = Breeze.Wind.magnitude, WindVector = Breeze.Wind
             };
             foreach (var vehicle in wheeled) if (vehicle) vehicle.feed = feed;
             if (horse) horse.feed = feed;
@@ -390,7 +391,7 @@ namespace Mountain
                 if (!heli || !heli.craft) return;
                 var copy = Object.Instantiate(heli.craft.gameObject, holder);
                 copy.name = "Their Helicopter";
-                foreach (var part in copy.GetComponentsInChildren<Collider>(true)) Object.Destroy(part);
+                MakeHarmless(copy);
                 // My helicopter's sounds come along in the copy, each on a part of its own: theirs gets its own.
                 foreach (var part in copy.GetComponentsInChildren<AudioSource>(true))
                     if (part && part.gameObject != copy) Object.Destroy(part.gameObject);
@@ -464,6 +465,38 @@ namespace Mountain
             return cachedFigures;
         }
 
+        /// <summary>
+        /// Strips every physics, collision and camera-blocking component from a remote figure (or
+        /// vehicle) immediately, so friends can never collide with or push the local player even
+        /// on the frame they appear.
+        /// </summary>
+        public static void MakeHarmless(GameObject root)
+        {
+            if (!root) return;
+            static void Remove(Object component)
+            {
+                if (!component) return;
+                if (Application.isPlaying) Object.Destroy(component);
+                else Object.DestroyImmediate(component);
+            }
+            foreach (var motor in root.GetComponentsInChildren<RiderMotor>(true)) Remove(motor);
+            foreach (var reader in root.GetComponentsInChildren<KeyboardInputReader>(true)) Remove(reader);
+            foreach (var obstacle in root.GetComponentsInChildren<Obstacle>(true)) Remove(obstacle);
+            foreach (var barrier in root.GetComponentsInChildren<Barrier>(true)) Remove(barrier);
+            foreach (var blocker in root.GetComponentsInChildren<CameraBlocker>(true)) Remove(blocker);
+            foreach (var col in root.GetComponentsInChildren<Collider>(true))
+            {
+                col.enabled = false;
+                Remove(col);
+            }
+            foreach (var body in root.GetComponentsInChildren<Rigidbody>(true))
+            {
+                body.isKinematic = true;
+                body.detectCollisions = false;
+                Remove(body);
+            }
+        }
+
         bool Build()
         {
             var figures = FindFigures();
@@ -471,6 +504,7 @@ namespace Mountain
             holder = new GameObject($"Player {Id}").transform;
             puppet = Object.Instantiate(figures.template, holder);
             puppet.name = "Figure";
+            MakeHarmless(puppet.gameObject);
             var animator = puppet.animator;
             animator.puppetCarryDecided = true;
             puppet.look.enabled = false;

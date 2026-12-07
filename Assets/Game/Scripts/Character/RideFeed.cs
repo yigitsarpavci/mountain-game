@@ -8,7 +8,7 @@ namespace Mountain
     /// </summary>
     public struct RideFeed
     {
-        public Vector3 Position, Velocity, Forward;
+        public Vector3 Position, Velocity, Forward, WindVector;
         public bool Grounded, Crashed, WingOpen;
         public float Throttle, Edge, YawRate, Heading, FlightBank, FlightPitch, Wind;
     }

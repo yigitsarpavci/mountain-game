@@ -139,7 +139,7 @@ namespace Mountain
         {
             var cord = GameObject.CreatePrimitive(PrimitiveType.Cube);
             cord.name = name;
-            Destroy(cord.GetComponent<Collider>());
+            if (cord.TryGetComponent<Collider>(out var col)) { col.enabled = false; Destroy(col); }
             cord.transform.SetParent(transform, false);
             cord.transform.localScale = new Vector3(thickness, thickness, 1f);
             cord.GetComponent<Renderer>().sharedMaterial = line;
@@ -189,14 +189,15 @@ namespace Mountain
                 {
                     Position = motor.transform.position, Velocity = motor.Body.linearVelocity, Grounded = motor.Grounded,
                     WingOpen = motor.WingOpen, YawRate = motor.YawRate, Heading = motor.Heading,
-                    FlightBank = motor.FlightBank, FlightPitch = motor.FlightPitch, Wind = motor.Wind.magnitude
+                    FlightBank = motor.FlightBank, FlightPitch = motor.FlightPitch,
+                    Wind = motor.Wind.magnitude, WindVector = motor.Wind
                 };
             open = Mathf.MoveTowards(open, feed.WingOpen ? 1f : 0f, Time.deltaTime * 2.2f);
             Show(open > 0.02f);
             if (open <= 0.02f) { filled = 0f; return; }
 
-            var velocity = feed.Velocity;
-            float speed = new Vector2(velocity.x, velocity.z).magnitude;
+            var air = feed.Velocity - feed.WindVector;
+            float speed = new Vector2(air.x, air.z).magnitude;
             float wanted = feed.Grounded ? Mathf.InverseLerp(LiftsOffFrom, OverheadAt, speed) : 1f;
             // It takes a moment to fill, and sags more slowly than it rises.
             filled = Mathf.MoveTowards(filled, wanted, Time.deltaTime * (wanted > filled ? 1.1f : 0.8f));

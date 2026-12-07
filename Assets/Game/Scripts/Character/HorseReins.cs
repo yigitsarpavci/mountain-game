@@ -30,7 +30,7 @@ namespace Mountain
             {
                 var piece = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 piece.name = "Rein";
-                Destroy(piece.GetComponent<Collider>());
+                if (piece.TryGetComponent<Collider>(out var col)) { col.enabled = false; Destroy(col); }
                 piece.transform.SetParent(transform, false);
                 piece.GetComponent<Renderer>().sharedMaterial = leather;
                 straps[i] = piece.transform;

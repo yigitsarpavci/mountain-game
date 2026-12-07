@@ -38,8 +38,7 @@ namespace Mountain.EditorTools
             void Strip(GameObject figure, RiderMotor held)
             {
                 Object.DestroyImmediate(held);
-                Object.DestroyImmediate(figure.GetComponent<CapsuleCollider>());
-                Object.DestroyImmediate(figure.GetComponent<Rigidbody>());
+                RemoteRider.MakeHarmless(figure);
             }
 
             var (frozen, frozenMotor, frozenBody) = Mannequin(rough, CharacterBuilder.Detail.Far);

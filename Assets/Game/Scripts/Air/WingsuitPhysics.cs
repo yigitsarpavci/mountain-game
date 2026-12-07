@@ -20,34 +20,39 @@ namespace Mountain
         public const float RocketPush = 11f;                        // m/s^2
         public const float RocketSeconds = 7f;                      // a full tank, refilled on the ground
 
-        /// <summary>The rocket's push for one step, along the flight path, while there is fuel.</summary>
-        public static Vector3 Rocket(Vector3 velocity, float dt) =>
-            velocity.sqrMagnitude > 0.25f ? velocity.normalized * (RocketPush * dt) : Vector3.zero;                       // m/s: faster than this on the snow is a fall
-
-        /// <summary>
-        /// Flaring hard (S) spreads the whole suit as an air brake: it bleeds speed along the
-        /// flight path, so a gentle landing on the snow is possible. Returns the new velocity.
-        /// </summary>
-        public static Vector3 Brake(Vector3 velocity, float flare, float dt)
+        /// <summary>The rocket's push for one step, along the air flow, while there is fuel.</summary>
+        public static Vector3 Rocket(Vector3 velocity, float dt, Vector3 wind = default)
         {
-            float speed = velocity.magnitude;
-            if (flare <= 0f || speed < 1f) return velocity;
-            float slow = Mathf.Min(speed - 1f, (4f + 0.35f * speed) * flare * dt);
-            return velocity - velocity / speed * slow;
+            var air = velocity - wind;
+            return air.sqrMagnitude > 0.25f ? air.normalized * (RocketPush * dt) : Vector3.zero;
         }
 
         /// <summary>
-        /// The turn a banked suit makes: lying over on a side swings the flight path round in the
+        /// Flaring hard (S) spreads the whole suit as an air brake: it bleeds airspeed along the
+        /// flow, so a gentle landing on the snow is possible. Returns the new ground velocity.
+        /// </summary>
+        public static Vector3 Brake(Vector3 velocity, float flare, float dt, Vector3 wind = default)
+        {
+            var air = velocity - wind;
+            float speed = air.magnitude;
+            if (flare <= 0f || speed < 1f) return velocity;
+            float slow = Mathf.Min(speed - 1f, (4f + 0.35f * speed) * flare * dt);
+            return wind + air - air / speed * slow;
+        }
+
+        /// <summary>
+        /// The turn a banked suit makes: lying over on a side swings the air velocity round in the
         /// level at up to this many degrees a second, a little speed lost in the turn.
         /// </summary>
         public const float TurnRate = 62f;
 
-        public static Vector3 Turn(Vector3 velocity, float bank, float dt)
+        public static Vector3 Turn(Vector3 velocity, float bank, float dt, Vector3 wind = default)
         {
             float lean = Mathf.Clamp(bank / (MostBank * 0.4f), -1f, 1f);   // full turn well before full bank
             if (Mathf.Abs(lean) < 0.01f) return velocity;
-            var turned = Quaternion.AngleAxis(lean * TurnRate * dt, Vector3.up) * velocity;
-            return turned * (1f - 0.05f * Mathf.Abs(lean) * dt);
+            var air = velocity - wind;
+            var turned = Quaternion.AngleAxis(lean * TurnRate * dt, Vector3.up) * air;
+            return wind + turned * (1f - 0.05f * Mathf.Abs(lean) * dt);
         }
 
         public static float Lift(float pitch) =>

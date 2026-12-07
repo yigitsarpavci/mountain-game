@@ -182,20 +182,23 @@ namespace Mountain
                 float bank = Mathf.MoveTowards(motor.FlightBank, motor.Edge * WingsuitPhysics.MostBank, 150f * dt);
                 motor.FlightBank = bank;
                 var before = motor.Body.linearVelocity;
-                var after = WingsuitPhysics.Step(before, motor.Wind, motor.Throttle, bank, dt);
-                after = WingsuitPhysics.Brake(after, Mathf.Max(0f, -motor.Throttle), dt);
-                after = WingsuitPhysics.Turn(after, bank, dt);
+                var wind = motor.Wind;
+                var after = WingsuitPhysics.Step(before, wind, motor.Throttle, bank, dt);
+                after = WingsuitPhysics.Brake(after, Mathf.Max(0f, -motor.Throttle), dt, wind);
+                after = WingsuitPhysics.Turn(after, bank, dt, wind);
                 // Rocket wing: Shift lights the motor on the back while it has fuel.
                 motor.Rocketing = input.Sprint && motor.RocketFuel > 0f;
                 if (motor.Rocketing)
                 {
-                    after += WingsuitPhysics.Rocket(after, dt);
+                    after += WingsuitPhysics.Rocket(after, dt, wind);
                     motor.RocketFuel = Mathf.Max(0f, motor.RocketFuel - dt);
                 }
                 motor.Body.linearVelocity = after;
                 // The suit flies itself (gravity is in the step above): cancel the engine's own.
                 motor.Body.AddForce(-Physics.gravity, ForceMode.Acceleration);
-                var flat = new Vector2(after.x, after.z);
+                var airAfter = after - wind;
+                var flat = new Vector2(airAfter.x, airAfter.z);
+                if (flat.sqrMagnitude <= 1f) flat = new Vector2(after.x, after.z);
                 if (flat.sqrMagnitude > 1f)
                 {
                     float heading = Mathf.Atan2(flat.x, flat.y) * Mathf.Rad2Deg;
@@ -216,16 +219,19 @@ namespace Mountain
                 motor.Edge = Mathf.MoveTowards(motor.Edge, input.Steer, 5f * dt);
                 motor.Throttle = Mathf.MoveTowards(motor.Throttle, input.Throttle, 4.5f * dt);
                 var before = motor.Body.linearVelocity;
-                float flatSpeed = new Vector2(before.x, before.z).magnitude;
+                var wind = motor.Wind;
+                var airBefore = before - wind;
+                float airSpeed = new Vector2(airBefore.x, airBefore.z).magnitude;
                 float bank = motor.FlightBank, bankRate = motor.FlightBankRate;
                 float pitch = motor.FlightPitch, pitchRate = motor.FlightPitchRate;
-                motor.YawRate = GlidePhysics.TurnRateFor(bank, flatSpeed);
+                motor.YawRate = GlidePhysics.TurnRateFor(bank, airSpeed);
                 motor.Heading += motor.YawRate * dt;
                 motor.Tuck = 0f;
                 motor.Tricks.Right(220f * dt);      // the wing pulls the rider upright under it
                 var heading = Quaternion.Euler(0f, motor.Heading, 0f) * Vector3.forward;
-                var after = GlidePhysics.Step(before - motor.Wind * 0.3f, heading, motor.Throttle, dt, bank) + motor.Wind * 0.3f;
-                float alongAcceleration = (new Vector2(after.x, after.z).magnitude - flatSpeed) / Mathf.Max(dt, 1e-4f);
+                var after = GlidePhysics.Step(before, wind, heading, motor.Throttle, dt, bank);
+                var airAfter = after - wind;
+                float alongAcceleration = (new Vector2(airAfter.x, airAfter.z).magnitude - airSpeed) / Mathf.Max(dt, 1e-4f);
                 GlidePhysics.Swing(ref bank, ref bankRate, motor.Edge * GlidePhysics.MostBank, ref pitch, ref pitchRate, alongAcceleration, dt);
                 motor.FlightBank = bank; motor.FlightBankRate = bankRate;
                 motor.FlightPitch = pitch; motor.FlightPitchRate = pitchRate;

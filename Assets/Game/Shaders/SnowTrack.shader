@@ -58,6 +58,11 @@ Shader "Mountain/SnowTrack"
             CBUFFER_END
 
             float _MountainNight;
+            // Soft warm pools from village street lamps, chalet windows and summit huts (WarmSnowLights).
+            TEXTURE2D(_VillageLight); SAMPLER(sampler_VillageLight);
+            float4 _VillageLightRect;
+            float4 _WarmLightPools[16];
+            float _WarmLightCount;
 
             struct Attributes
             {
@@ -184,10 +189,41 @@ Shader "Mountain/SnowTrack"
                 surface.occlusion = ao;
                 surface.alpha = alpha;
 
-                // Night floodlights light ski grooves just like the surrounding snow.
-                float2 mapUV = (i.positionWS.xz - _PisteLightRect.xy) * _PisteLightRect.zw;
+                // Night floodlights and warm village/hut pools light ski grooves just like the surrounding snow.
+                float2 wp = i.positionWS.xz;
+                float2 mapUV = (wp - _PisteLightRect.xy) * _PisteLightRect.zw;
                 half lamps = SAMPLE_TEXTURE2D(_PisteLight, sampler_PisteLight, mapUV).r;
-                surface.emission = albedo * _LampColor.rgb * (lamps * (half)_MountainNight * 0.95h);
+                half night = saturate((half)_MountainNight);
+                surface.emission = albedo * _LampColor.rgb * (lamps * night * 0.95h);
+
+                half dusk = saturate((half)_TerrainSunMix.z * 0.58h + (half)_TerrainSunMix.x * 0.24h);
+                half windowLit = max(night, dusk);
+                if (windowLit > 0.001h)
+                {
+                    if (_VillageLightRect.z > 0.0)
+                    {
+                        float2 vUV = (wp - _VillageLightRect.xy) * _VillageLightRect.zw;
+                        if (vUV.x > 0.0 && vUV.x < 1.0 && vUV.y > 0.0 && vUV.y < 1.0)
+                        {
+                            half2 warm = SAMPLE_TEXTURE2D_LOD(_VillageLight, sampler_VillageLight, vUV, 0).rg;
+                            surface.emission += albedo * half3(1.06h, 0.72h, 0.34h) * (warm.r * night * 0.34h);
+                            surface.emission += albedo * half3(1.12h, 0.66h, 0.28h) * (warm.g * windowLit * 0.28h);
+                        }
+                    }
+                    if (_WarmLightCount > 0.5)
+                    {
+                        half hutGlow = 0.0h;
+                        for (int k = 0; k < 16; k++)
+                        {
+                            if ((float)k >= _WarmLightCount) break;
+                            float4 pool = _WarmLightPools[k];
+                            float2 delta = wp - pool.xy;
+                            half t = saturate(1.0h - (half)(dot(delta, delta) * pool.z));
+                            hutGlow += t * t * (3.0h - 2.0h * t) * (half)pool.w;
+                        }
+                        surface.emission += albedo * half3(1.10h, 0.68h, 0.30h) * (min(1.0h, hutGlow) * windowLit * 0.34h);
+                    }
+                }
 
                 // Match the surrounding snow's soft glacial subsurface tint in shadows.
                 Light sun = GetMainLight(data.shadowCoord);

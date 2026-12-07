@@ -31,6 +31,7 @@ namespace Mountain.Tests
             switch (name)
             {
                 case "escape": return "Esc";
+                case "tab": return "Tab";
                 case "space": return "Boşluk";
                 case "shift": case "leftShift": case "rightShift": return "Shift";
                 case "leftArrow": return "A";

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
@@ -35,6 +36,8 @@ namespace Mountain
         // Cached dynamic strings so OnGUI allocates zero garbage.
         CachedText<int> scaleBarText;
         CachedText<int> zoomPercentText;
+        readonly List<PingEntry> pingBuffer = new(NetSession.MaxPlayers);
+        readonly Dictionary<ulong, (int version, GameSettings.Language lang, bool online, string label)> pingNameCache = new();
 
         // Cached measured label widths for the active catalog (computed once when styles are ready).
         float[] landmarkTextWidths, liftTextWidths, pisteTextWidths;
@@ -64,9 +67,9 @@ namespace Mountain
         static readonly Color ControlBg = new(0.055f, 0.088f, 0.14f, 0.90f);
         static readonly Color HoverCardBg = new(0.04f, 0.065f, 0.108f, 0.96f);
 
-        const string MouseHint = "Tıkla: ışınlan   |   Fare tekerleği: yakınlaştır   |   Sürükle: kaydır   |   M / Esc: kapat";
-        const string PadHint = "Sol çubuk: imleç   |   A: ışınlan   |   Sağ çubuk: kaydır   |   LT / RT: yakınlaştır   |   Y: dağ değiştir   |   B: kapat";
-        const string PadHintOneMap = "Sol çubuk: imleç   |   A: ışınlan   |   Sağ çubuk: kaydır   |   LT / RT: yakınlaştır   |   B: kapat";
+        const string MouseHint = "Tıkla: ışınlan / işaret   |   Sağ tık: işaret koy   |   Tekerlek: yakınlaştır   |   Sürükle: kaydır   |   M / Esc: kapat";
+        const string PadHint = "Sol çubuk: imleç   |   A: ışınlan / işaret   |   X: işaret   |   Sağ çubuk: kaydır   |   LT / RT: yakınlaştır   |   Y: dağ   |   B: kapat";
+        const string PadHintOneMap = "Sol çubuk: imleç   |   A: ışınlan / işaret   |   X: işaret   |   Sağ çubuk: kaydır   |   LT / RT: yakınlaştır   |   B: kapat";
 
         static readonly string[] LegendPisteNames =
         {
@@ -108,9 +111,9 @@ namespace Mountain
             mapOpen || (!menuOpen && !helpOpen && !closedOtherThisFrame);
 
         Vector2 padCursor = new(-1f, -1f);
-        bool padClick, padSwitch;
+        bool padClick, padSwitch, padPing;
 
-        /// <summary>Moves the pad cursor (design units) and notes A and Y for this frame's drawing.</summary>
+        /// <summary>Moves the pad cursor (design units) and notes A, X and Y for this frame's drawing.</summary>
         void StepPad(Gamepad pad)
         {
             if (padCursor.x < 0f) padCursor = new Vector2(ui.Width * 0.5f, ui.Height * 0.5f);
@@ -120,6 +123,7 @@ namespace Mountain
             padCursor = new Vector2(Mathf.Clamp(padCursor.x, 0f, ui.Width), Mathf.Clamp(padCursor.y, 0f, ui.Height));
             padClick = pad.buttonSouth.wasPressedThisFrame;
             padSwitch = pad.buttonNorth.wasPressedThisFrame;
+            padPing = pad.buttonWest.wasPressedThisFrame;
         }
 
         bool PadClicked(Rect rect)
@@ -379,6 +383,11 @@ namespace Mountain
                 float zoom = gamepad.rightTrigger.ReadValue() - gamepad.leftTrigger.ReadValue();
                 if (Mathf.Abs(zoom) > 0.1f)
                     viewport.ZoomAround(Mathf.Pow(2f, zoom * 1.6f * Time.unscaledDeltaTime), localView.center, localView, aspect);
+                if (padPing && mapRect.Contains(mouse) && !zoomGroupRect.Contains(mouse))
+                {
+                    padPing = false;
+                    PingAtLocal(mouse - mapRect.position, localView, aspect);
+                }
                 if (padClick && mapRect.Contains(mouse) && !zoomGroupRect.Contains(mouse))
                 {
                     padClick = false;
@@ -389,6 +398,7 @@ namespace Mountain
                         Show(false);
                         return;
                     }
+                    PingAtLocal(mouse - mapRect.position, localView, aspect);
                 }
             }
 
@@ -427,6 +437,7 @@ namespace Mountain
                 ui.Panel(new Rect(padCursor.x - 9f, padCursor.y - 9f, 18f, 18f), UiKit.Accent);
                 ui.Panel(new Rect(padCursor.x - 4f, padCursor.y - 4f, 8f, 8f), DarkInk);
                 padClick = false;       // a press that hit nothing is spent
+                padPing = false;
             }
 
             // 7. Floating hover card (drawn last so it stays cleanly above everything).
@@ -441,6 +452,13 @@ namespace Mountain
             if (type == EventType.ScrollWheel && mapRect.Contains(mouse))
             {
                 viewport.ApplyScroll(e.delta.y, mouse - mapRect.position, localView, aspect);
+                e.Use();
+                return false;
+            }
+
+            if (type == EventType.MouseDown && e.button == 1 && mapRect.Contains(mouse) && !zoomGroupRect.Contains(mouse))
+            {
+                PingAtLocal(mouse - mapRect.position, localView, aspect);
                 e.Use();
                 return false;
             }
@@ -481,6 +499,7 @@ namespace Mountain
                         e.Use();
                         return true;
                     }
+                    PingAtLocal(mouse - mapRect.position, localView, aspect);
                 }
                 e.Use();
             }
@@ -550,6 +569,7 @@ namespace Mountain
             DrawPisteLabelsOverlay(mapRect, baseMatrix);
             DrawLandmarksOverlay(mapRect, localView, aspect);
             DrawPlayerMarker(mapRect, localView, aspect, baseMatrix);
+            DrawPingsOverlay(mapRect, localView, aspect);
             DrawCompass(mapRect);
             DrawScaleBar(mapRect, localView, aspect);
 
@@ -700,6 +720,70 @@ namespace Mountain
             GUI.DrawTexture(new Rect(pos.x - arrowSize * 0.5f, pos.y - arrowSize * 0.5f, arrowSize, arrowSize),
                             MapIcons.PlayerArrow, ScaleMode.StretchToFill, true);
             GUI.matrix = baseMatrix;
+        }
+
+        void PingAtLocal(Vector2 localPos, Rect localView, float aspect)
+        {
+            var uv = viewport.LocalToUv(localPos, localView, aspect);
+            var xz = MapData.FromMap(new Vector2(Mathf.Clamp01(uv.x), Mathf.Clamp01(uv.y)));
+            PingSystem.PlaceAt(MountainShape.OnSnow(xz));
+        }
+
+        string PingLabel(ulong sender)
+        {
+            bool online = NetSession.Online;
+            int version = NetSession.NamesVersion;
+            var lang = GameSettings.Lang;
+            if (pingNameCache.TryGetValue(sender, out var cached)
+                && cached.version == version && cached.lang == lang && cached.online == online)
+                return cached.label;
+            string label = online || !string.IsNullOrEmpty(NetSession.OwnName)
+                ? NetSession.NameOf(sender)
+                : GameSettings.T("İşaret", "Ping");
+            pingNameCache[sender] = (version, lang, online, label);
+            return label;
+        }
+
+        void DrawPingsOverlay(Rect mapRect, Rect localView, float aspect)
+        {
+            int count = PingSystem.GetActiveForCurrentMap(pingBuffer);
+            if (count == 0) return;
+
+            float now = Time.unscaledTime;
+            for (int i = 0; i < count; i++)
+            {
+                var ping = pingBuffer[i];
+                var uv = MapData.ToMap(ping.Position);
+                var localPos = viewport.UvToLocal(uv, localView, aspect);
+                if (!IsInside(localPos, localView, 12f, 12f)) continue;
+
+                float remaining = PingBoard.Remaining(ping, now);
+                float fade = Mathf.Clamp01(remaining / 0.7f);
+                var colour = NameTag.ColourOf(ping.Sender);
+                var pos = mapRect.position + localPos;
+
+                float pulse = (now * 1.4f + ping.Sender * 0.37f) % 1f;
+                float ringSize = Mathf.Lerp(16f, 44f, pulse);
+                DrawTinted(new Rect(pos.x - ringSize * 0.5f, pos.y - ringSize * 0.5f, ringSize, ringSize),
+                           MapIcons.Ring, new Color(colour.r, colour.g, colour.b, (1f - pulse) * 0.9f * fade));
+                DrawTinted(new Rect(pos.x - 8f, pos.y - 8f, 16f, 16f), MapIcons.Circle, new Color(1f, 1f, 1f, fade));
+                DrawTinted(new Rect(pos.x - 6f, pos.y - 6f, 12f, 12f), MapIcons.Circle, new Color(colour.r, colour.g, colour.b, fade));
+
+                string label = PingLabel(ping.Sender);
+                float textW = MeasureStyle(pillStyle, label);
+                float pillW = textW + 14f;
+                float pillH = 20f;
+                var pill = new Rect(Mathf.Clamp(pos.x - pillW * 0.5f, mapRect.x + 6f, mapRect.xMax - pillW - 6f),
+                                    Mathf.Clamp(pos.y - 30f, mapRect.y + 6f, mapRect.yMax - pillH - 6f), pillW, pillH);
+                ui.Alpha = fade;
+                ui.Panel(new Rect(pill.x - 1f, pill.y - 1f, pill.width + 2f, pill.height + 2f), colour);
+                ui.Panel(pill, PillBg);
+                var prevCol = GUI.color;
+                GUI.color = new Color(1f, 1f, 1f, fade);
+                GUI.Label(new Rect(pill.x + 7f, pill.y, textW + 2f, pillH), label, pillStyle);
+                GUI.color = prevCol;
+                ui.Alpha = 1f;
+            }
         }
 
         void DrawCompass(Rect mapRect)

@@ -52,7 +52,15 @@ namespace Mountain
         }
 
         /// <param name="control">+1 dive .. -1 flare.</param>
-        public static Vector3 Step(Vector3 velocity, Vector3 heading, float control, float dt, float bankDegrees = 0f)
+        public static Vector3 Step(Vector3 velocity, Vector3 heading, float control, float dt, float bankDegrees = 0f) =>
+            Step(velocity, Vector3.zero, heading, control, dt, bankDegrees);
+
+        /// <summary>
+        /// One step in moving air: trim, turn rate, stall and sink act on the air velocity
+        /// (velocity - wind) and the wind is added back, consistent with the wingsuit.
+        /// </summary>
+        /// <param name="control">+1 dive .. -1 flare.</param>
+        public static Vector3 Step(Vector3 velocity, Vector3 wind, Vector3 heading, float control, float dt, float bankDegrees = 0f)
         {
             control = Mathf.Clamp(control, -1f, 1f);
             var (forward, sink) = Trim(control);
@@ -60,7 +68,8 @@ namespace Mountain
             float load = 1f / Mathf.Max(0.4f, Mathf.Cos(Mathf.Clamp(bankDegrees, -70f, 70f) * Mathf.Deg2Rad));
             sink *= load;
             forward *= Mathf.Sqrt(load);
-            var flat = new Vector3(velocity.x, 0f, velocity.z);
+            var air = velocity - wind;
+            var flat = new Vector3(air.x, 0f, air.z);
             var nose = new Vector3(heading.x, 0f, heading.z).normalized;
             // In a turn the wing swings the flight round, bleeding a little speed.
             float along = flat.magnitude;
@@ -75,9 +84,9 @@ namespace Mountain
             float targetSink = speed < StallSpeed ? Mathf.Lerp(8.8f, sink, Mathf.InverseLerp(4f, StallSpeed, speed)) : sink;
             // Always toward that sink: gravity takes it there when stalled, and a fall faster
             // than it is checked too, if only gently with little air over the wing.
-            float response = Mathf.Lerp(velocity.y > -targetSink ? 9.81f : 5f, 11f, lift);
-            float vertical = Mathf.MoveTowards(velocity.y, -targetSink, response * dt);
-            return new Vector3(flat.x, vertical, flat.z);
+            float response = Mathf.Lerp(air.y > -targetSink ? 9.81f : 5f, 11f, lift);
+            float vertical = Mathf.MoveTowards(air.y, -targetSink, response * dt);
+            return new Vector3(flat.x, vertical, flat.z) + wind;
         }
     }
 }

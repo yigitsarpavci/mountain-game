@@ -1,4 +1,6 @@
+using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace Mountain
 {
@@ -8,6 +10,35 @@ namespace Mountain
     /// </summary>
     public class RaceCourses : MonoBehaviour
     {
+        public const int MaxStandingRows = 6;
+
+        /// <summary>Pre-formatted row read by PrototypeHud without per-frame allocations.</summary>
+        public struct StandingView
+        {
+            public ulong Id;
+            public bool IsLocal;
+            public RacerStatus Status;
+            public int Rank;
+            public string RankText;
+            public string NameText;
+            public string TimeText;
+        }
+
+        struct StandingCache
+        {
+            public ulong Id;
+            public int NamesVersion;
+            public GameSettings.Language Lang;
+            public string Name;
+            public RacerStatus TimeStatus;
+            public CachedText<int> TimeKey;
+        }
+
+        static readonly string[] RankLabels = { "", "1.", "2.", "3.", "4.", "5.", "6." };
+        static readonly List<RaceStandingRow> standingBuffer = new(NetSession.MaxPlayers);
+        static readonly StandingView[] standingViews = new StandingView[MaxStandingRows];
+        static readonly StandingCache[] standingCaches = new StandingCache[MaxStandingRows];
+
         public RiderMotor rider;
 
         Gate[][] gates;
@@ -16,18 +47,37 @@ namespace Mountain
         Vector2 last;
         bool known;
         int shown = -1;
+        int lastStandingsStamp = -1;
+        string sceneName;
 
         /// <summary>What the HUD shows: the course under way or just finished, else null.</summary>
         public static string Title { get; private set; }
         public static string Line { get; private set; }
         public static float ShownUntil { get; private set; }
         public static bool Live { get; private set; }
+        /// <summary>Rows in the active multiplayer heat (0 when racing alone).</summary>
+        public static int StandingCount { get; private set; }
+
+        public static StandingView StandingAt(int index) => standingViews[index];
 
         public static string BestKey(string course) => $"mountain.race.{MountainShape.Map.Id}.{course}";
         public static float Best(string course) => PlayerPrefs.GetFloat(BestKey(course), 0f);
 
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics()
+        {
+            Title = null;
+            Line = null;
+            ShownUntil = 0f;
+            Live = false;
+            StandingCount = 0;
+            standingBuffer.Clear();
+            System.Array.Clear(standingCaches, 0, standingCaches.Length);
+        }
+
         void Start()
         {
+            sceneName = SceneManager.GetActiveScene().name;
             var courses = MountainShape.Map.Courses;
             gates = new Gate[courses.Length][];
             runs = new CourseRun[courses.Length];
@@ -39,7 +89,12 @@ namespace Mountain
             if (!rider) rider = FindAnyObjectByType<RiderMotor>();
         }
 
-        void OnDisable() { Live = false; Title = null; }
+        void OnDisable()
+        {
+            Live = false;
+            Title = null;
+            StandingCount = 0;
+        }
 
         void Update()
         {
@@ -53,25 +108,35 @@ namespace Mountain
                 if (active >= 0 && known) Stop("Yarış bırakıldı");
                 last = at;
                 known = racing;
+                RefreshFriendRace();
                 return;
             }
 
             if (active < 0)
             {
                 for (int i = 0; i < runs.Length; i++)
-                    if (runs[i].Step(last, at, dt) == CourseRun.Outcome.Started) { active = i; break; }
+                    if (runs[i].Step(last, at, dt) == CourseRun.Outcome.Started)
+                    {
+                        active = i;
+                        FriendRace.LocalStarted(sceneName, i);
+                        break;
+                    }
             }
             else
             {
                 var run = runs[active];
                 switch (run.Step(last, at, dt))
                 {
+                    case CourseRun.Outcome.GateMissed:
+                        FriendRace.LocalMissed(run.Missed);
+                        break;
                     case CourseRun.Outcome.Finished: Finish(); break;
                     case CourseRun.Outcome.Abandoned: Stop("Parkurdan çıkıldı"); break;
                 }
             }
             last = at;
             Show();
+            RefreshFriendRace();
         }
 
         void Show()
@@ -101,19 +166,118 @@ namespace Mountain
             Line = record ? $"Bitiş {Clock(total)}  •  YENİ REKOR" + (best > 0f ? $" ({Clock(best - total)} daha hızlı)" : "")
                           : $"Bitiş {Clock(total)}  •  En iyi {Clock(best)}";
             if (run.Missed > 0) Line += $"  •  {run.Missed} kapı cezası";
-            ShownUntil = Time.time + 6f;
+            FriendRace.LocalFinished(run.Missed, total);
+            ShownUntil = Time.time + (FriendRace.HasRunningFriends() ? FriendRace.ResultLinger : 6f);
             Live = false;
             active = -1;
+            lastStandingsStamp = -1;
         }
 
         void Stop(string why)
         {
             if (active >= 0) runs[active].Cancel();
+            FriendRace.LocalAbandoned();
             Title = active >= 0 ? MountainShape.Map.Courses[active].Name : Title;
             Line = why;
             ShownUntil = Time.time + 3f;
             Live = false;
             active = -1;
+            StandingCount = 0;
+            lastStandingsStamp = -1;
+        }
+
+        void RefreshFriendRace()
+        {
+            if (!NetSession.Online || Title == null)
+            {
+                StandingCount = 0;
+                return;
+            }
+            bool friendRacing = FriendRace.HasRunningFriends();
+            if (active < 0 && ShownUntil <= Time.time && !friendRacing)
+            {
+                StandingCount = 0;
+                return;
+            }
+            if (friendRacing && ShownUntil < Time.time + FriendRace.ResultLinger)
+                ShownUntil = Time.time + FriendRace.ResultLinger;
+
+            long tenth = (long)System.Math.Floor(FriendRace.ClockNow * 10.0);
+            int stamp = unchecked((int)(tenth * 397L) ^ FriendRace.Version * 31 ^ NetSession.NamesVersion * 7 ^ (int)GameSettings.Lang);
+            if (stamp == lastStandingsStamp) return;
+            lastStandingsStamp = stamp;
+
+            FriendRace.Prune();
+            float localLive = active >= 0 ? runs[active].Total : -1f;
+            int total = FriendRace.FillStandings(localLive, standingBuffer);
+            int count = Mathf.Min(total, MaxStandingRows);
+            StandingCount = count;
+
+            int namesVersion = NetSession.NamesVersion;
+            var lang = GameSettings.Lang;
+            for (int i = 0; i < count; i++)
+            {
+                var row = standingBuffer[i];
+                ref var cache = ref standingCaches[i];
+                if (cache.Name == null || cache.Id != row.Id || cache.NamesVersion != namesVersion || cache.Lang != lang)
+                {
+                    cache.Id = row.Id;
+                    cache.NamesVersion = namesVersion;
+                    cache.Lang = lang;
+                    cache.Name = NetSession.NameOf(row.Id);
+                    cache.TimeKey.Text = null;
+                }
+
+                string timeText;
+                if (row.Status == RacerStatus.Abandoned)
+                {
+                    if (cache.TimeStatus != RacerStatus.Abandoned || cache.TimeKey.Stale((int)lang))
+                    {
+                        cache.TimeStatus = RacerStatus.Abandoned;
+                        cache.TimeKey.Text = GameSettings.T("Bıraktı", "DNF");
+                    }
+                    timeText = cache.TimeKey.Text;
+                }
+                else if (row.Status == RacerStatus.Finished)
+                {
+                    int hundredths = Mathf.RoundToInt(Mathf.Max(0f, row.TimeSeconds) * 100f);
+                    if (cache.TimeStatus != RacerStatus.Finished || cache.TimeKey.Stale(hundredths))
+                    {
+                        cache.TimeStatus = RacerStatus.Finished;
+                        cache.TimeKey.Text = Clock(row.TimeSeconds);
+                    }
+                    timeText = cache.TimeKey.Text;
+                }
+                else
+                {
+                    int tenths = Mathf.FloorToInt(Mathf.Max(0f, row.TimeSeconds) * 10f);
+                    if (cache.TimeStatus != RacerStatus.Racing || cache.TimeKey.Stale(tenths))
+                    {
+                        cache.TimeStatus = RacerStatus.Racing;
+                        timeText = ClockTenth(tenths);
+                        cache.TimeKey.Text = timeText;
+                    }
+                    else timeText = cache.TimeKey.Text;
+                }
+
+                standingViews[i] = new StandingView
+                {
+                    Id = row.Id,
+                    IsLocal = row.IsLocal,
+                    Status = row.Status,
+                    Rank = row.Rank,
+                    RankText = row.Rank > 0 && row.Rank < RankLabels.Length ? RankLabels[row.Rank] : "",
+                    NameText = cache.Name,
+                    TimeText = timeText
+                };
+            }
+        }
+
+        static string ClockTenth(int tenths)
+        {
+            int minutes = tenths / 600;
+            float rest = (tenths - minutes * 600) * 0.1f;
+            return minutes > 0 ? $"{minutes}:{rest:00.0}" : $"{rest:0.0} sn";
         }
 
         public static string Clock(float seconds)

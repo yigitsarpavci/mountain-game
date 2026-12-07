@@ -1151,7 +1151,7 @@ namespace Mountain
             {
                 // In the air the body keeps some of the line of its flight instead of
                 // snapping level the instant the skis leave the lip.
-                var flight = Body.linearVelocity;
+                var flight = Wingsuit ? Body.linearVelocity - Wind : Body.linearVelocity;
                 float pitch = Mathf.Atan2(flight.y, Mathf.Max(3f, new Vector2(flight.x, flight.z).magnitude)) * Mathf.Rad2Deg;
                 target = Quaternion.Euler(Mathf.Clamp(-pitch * 0.55f, -25f, 30f), Heading, 0f);
                 // In the suit the body lies out along its flight, belly to the air, banked into the turn.

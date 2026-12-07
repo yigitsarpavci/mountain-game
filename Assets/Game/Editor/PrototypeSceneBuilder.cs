@@ -727,6 +727,7 @@ namespace Mountain.EditorTools
             theirs.second = wing.second;
             theirs.line = wing.line;
             copy.gameObject.AddComponent<WingsuitVisual>().cloth = suitCloth;
+            RemoteRider.MakeHarmless(copy.gameObject);
             copy.gameObject.SetActive(false);
             new GameObject("Online Figures").AddComponent<OnlineFigures>().template = copy;
         }

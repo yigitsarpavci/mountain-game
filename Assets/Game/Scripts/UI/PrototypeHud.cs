@@ -470,19 +470,62 @@ namespace Mountain
             RaceCard();
         }
 
+        static readonly Color GoldRank = new(1f, 0.82f, 0.28f), SilverRank = new(0.84f, 0.89f, 0.96f),
+            BronzeRank = new(0.86f, 0.56f, 0.34f);
+
         /// <summary>The race clock, below the announcements so a trick or a fall never hides it.</summary>
         void RaceCard()
         {
             float left = RaceCourses.ShownUntil - Time.time;
             if (RaceCourses.Title == null || left <= 0f) return;
             string top = RaceCourses.Title, bottom = RaceCourses.Line ?? "";
-            float width = Mathf.Max(360f, Mathf.Max(ui.Measure(top, 24, true), ui.Measure(bottom, 22)) + 80f);
-            var card = new Rect(ui.Width * 0.5f - width * 0.5f, 324f, width, 78f);
-            ui.Alpha = RaceCourses.Live ? 1f : Mathf.Clamp01(left / 0.6f);
+            int rowsCount = RaceCourses.StandingCount;
+            float width = Mathf.Max(rowsCount > 0 ? 400f : 360f, Mathf.Max(ui.Measure(top, 24, true), ui.Measure(bottom, 22)) + 80f);
+            for (int i = 0; i < rowsCount; i++)
+            {
+                var row = RaceCourses.StandingAt(i);
+                float rowW = 72f + ui.Measure(row.NameText, 19, row.IsLocal) + 28f + ui.Measure(row.TimeText, 19, row.Status == RacerStatus.Finished) + 28f;
+                if (rowW > width) width = rowW;
+            }
+            float height = rowsCount > 0 ? 92f + rowsCount * 28f : 78f;
+            var card = new Rect(ui.Width * 0.5f - width * 0.5f, 324f, width, height);
+            ui.Alpha = RaceCourses.Live || rowsCount > 0 && left > 0.6f ? 1f : Mathf.Clamp01(left / 0.6f);
             ui.Sheet(card, UiKit.Card);
             ui.Panel(new Rect(card.center.x - 28f, card.y - 2f, 56f, 5f), new Color(0.86f, 0.22f, 0.2f));
             ui.Label(new Rect(card.x, card.y + 8, width, 32), top, 24, Color.white, TextAnchor.MiddleCenter, true);
             ui.Label(new Rect(card.x, card.y + 40, width, 30), bottom, 22, Color.white, TextAnchor.MiddleCenter);
+
+            if (rowsCount > 0)
+            {
+                ui.Flat(new Rect(card.x + 22f, card.y + 76f, width - 44f, 1f), new Color(1f, 1f, 1f, 0.16f));
+                float y = card.y + 84f;
+                for (int i = 0; i < rowsCount; i++)
+                {
+                    var row = RaceCourses.StandingAt(i);
+                    var colour = NameTag.ColourOf(row.Id);
+                    if (row.IsLocal)
+                        ui.Panel(new Rect(card.x + 14f, y, width - 28f, 26f), new Color(1f, 1f, 1f, 0.08f));
+                    if (row.Status == RacerStatus.Finished)
+                    {
+                        var rankCol = row.Rank == 1 ? GoldRank : row.Rank == 2 ? SilverRank : row.Rank == 3 ? BronzeRank : Color.white;
+                        ui.Label(new Rect(card.x + 22f, y, 34f, 26f), row.RankText, 19, rankCol, TextAnchor.MiddleLeft, true);
+                    }
+                    else if (row.Status == RacerStatus.Racing)
+                    {
+                        ui.Dot(new Rect(card.x + 28f, y + 8f, 10f, 10f), colour);
+                    }
+                    else
+                    {
+                        ui.Label(new Rect(card.x + 22f, y, 34f, 26f), "-", 19, UiKit.Soft, TextAnchor.MiddleLeft);
+                    }
+
+                    var nameCol = row.IsLocal ? UiKit.Accent : row.Status == RacerStatus.Abandoned ? UiKit.Soft : Color.white;
+                    ui.Label(new Rect(card.x + 56f, y, width - 178f, 26f), row.NameText, 19, nameCol, TextAnchor.MiddleLeft, row.IsLocal);
+                    var timeCol = row.Status == RacerStatus.Finished ? Color.white : UiKit.Soft;
+                    ui.Label(new Rect(card.xMax - 134f, y, 112f, 26f), row.TimeText, 19, timeCol, TextAnchor.MiddleRight, row.Status == RacerStatus.Finished);
+                    y += 28f;
+                }
+            }
             ui.Alpha = 1f;
         }
 

@@ -78,7 +78,7 @@ namespace Mountain
             (2, "ÇARŞI VE LİFT", new[] { ("F", "Kullan, otur, lifte bin"), ("Z · P", "Liftte: ışınlan · görünüm"), ("Shift", "Lift ve heliyi hızlandır"),
                                          ("J · U", "İçki · sigara (her yerde)") }),
             (2, "KAMERA VE DÜNYA", new[] { ("Fare", "Sürükle: etrafa bak"), ("Tekerlek", "Yaklaş / uzaklaş"), ("C · F5", "Ortala · birinci şahıs"),
-                                           ("T · G", "Günün saati · hava durumu"), ("K", "Karakter değiştir") })
+                                           ("T · G", "Günün saati · hava durumu"), ("K · Tab", "Karakter · işaret koy") })
         };
 
         /// <summary>The pad's controls: a fourth column, shown only while a pad is plugged in.</summary>
@@ -87,7 +87,8 @@ namespace Mountain
             (3, "OYUN KOLU", new[] { ("Sol çubuk · Sağ çubuk", "Hareket · bakış"), ("A · B", "Zıpla · kullan / geri"),
                                      ("X · Y", "Kayak · snowboard"), ("LB · RB", "Koş, hızlandır · tutuş"),
                                      ("Yön tuşları", "ATV, kar motoru, araba, taşıma şekli"),
-                                     ("RB + yön tuşları", "Kızak · at · kanat · wingsuit"), ("Start · Select", "Duraklat · istasyona dön") })
+                                     ("RB + yön tuşları", "Kızak · at · kanat · wingsuit"), ("Sağ çubuk tık", "İşaret koy (haritada: X)"),
+                                     ("Start · Select", "Duraklat · istasyona dön") })
         };
     }
 }

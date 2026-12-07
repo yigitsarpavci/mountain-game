@@ -73,6 +73,7 @@ namespace Mountain
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
             gameObject.AddComponent<FlagFlutter>();
             FireFlicker.LightAll();
+            WarmSnowLights.ApplyForCurrentMap();
             Apply();
         }
 

@@ -26,7 +26,7 @@ namespace Mountain
         public const int MaxPlayers = 16;
         public const int MaxNameLength = 12;
         const string StateMessage = "mtn.state", LeftMessage = "mtn.left", PokerMessage = "mtn.poker",
-                     SkyMessage = "mtn.sky", NameMessage = "mtn.name";
+                     SkyMessage = "mtn.sky", NameMessage = "mtn.name", PingMessage = "mtn.ping", RaceMessage = "mtn.race";
         const string NamePrefKey = "online.playerName";
         const float SendEvery = 0.033f;
 
@@ -314,6 +314,8 @@ namespace Mountain
             leftAt.Clear();
             namesVersion++;
             PokerNet.Forget();
+            PingSystem.Forget();
+            FriendRace.Forget();
         }
 
         void UnregisterHandlers()
@@ -325,6 +327,8 @@ namespace Mountain
                 manager.CustomMessagingManager.UnregisterNamedMessageHandler(PokerMessage);
                 manager.CustomMessagingManager.UnregisterNamedMessageHandler(SkyMessage);
                 manager.CustomMessagingManager.UnregisterNamedMessageHandler(NameMessage);
+                manager.CustomMessagingManager.UnregisterNamedMessageHandler(PingMessage);
+                manager.CustomMessagingManager.UnregisterNamedMessageHandler(RaceMessage);
             }
             handlersOn = false;
         }
@@ -456,6 +460,8 @@ namespace Mountain
                 manager.CustomMessagingManager.RegisterNamedMessageHandler(PokerMessage, OnPoker);
                 manager.CustomMessagingManager.RegisterNamedMessageHandler(SkyMessage, OnSky);
                 manager.CustomMessagingManager.RegisterNamedMessageHandler(NameMessage, OnName);
+                manager.CustomMessagingManager.RegisterNamedMessageHandler(PingMessage, OnPing);
+                manager.CustomMessagingManager.RegisterNamedMessageHandler(RaceMessage, OnRace);
                 handlersOn = true;
             }
             if (!handlersOn) return;
@@ -530,7 +536,10 @@ namespace Mountain
             var own = FindRider();
             if (!own || Slot <= 0) return;
             steppedAside = true;
-            if (own.Carried || own.Crashed || own.Sitting || !SomeoneAt(own.transform.position, 1.2f)) return;
+            // Only nudge a standing newcomer at spawn: never stop or push a moving player.
+            if (own.Carried || own.Crashed || own.Sitting || !own.Grounded || own.IsDriving) return;
+            if (own.Body && own.Body.linearVelocity.sqrMagnitude > 0.25f) return;
+            if (!SomeoneAt(own.transform.position, 1.2f)) return;
             var at = own.transform.position + own.transform.right * Party.Beside();
             at.y = Mathf.Max(MountainShape.Height(at.x, at.z), own.transform.position.y) + 0.1f;
             own.PlaceAt(at, own.Heading);
@@ -666,8 +675,8 @@ namespace Mountain
         }
 
         float skyDue, lostFor;
-        // Raised when the poker words or name words change shape: an older build's words are then ignored.
-        const byte PokerFormat = 2, NameFormat = 1;
+        // Raised when the poker, name, ping or race words change shape: an older build's words are then ignored.
+        const byte PokerFormat = 2, NameFormat = 1, PingFormat = 1, RaceFormat = 1;
         const byte NameModeHello = 0, NameModeRoster = 1, NameModeAnnounce = 2, NameModeRename = 3;
 
         void SendOwnName(byte mode)
@@ -799,6 +808,110 @@ namespace Mountain
             PokerNet.Receive(msg);
         }
 
+        /// <summary>Sends a placed ping to every friend on the session.</summary>
+        public void SendPing(string map, Vector3 position)
+        {
+            if (!manager || !manager.IsListening || manager.CustomMessagingManager == null) return;
+            using var writer = new FastBufferWriter(128, Allocator.Temp);
+            writer.WriteValueSafe(PingFormat);
+            writer.WriteValueSafe(manager.LocalClientId);
+            writer.WriteValueSafe(new FixedString64Bytes(map ?? ""));
+            writer.WriteValueSafe(position);
+            if (manager.IsServer)
+                manager.CustomMessagingManager.SendNamedMessageToAll(PingMessage, writer, NetworkDelivery.Reliable);
+            else
+                manager.CustomMessagingManager.SendNamedMessage(PingMessage, NetworkManager.ServerClientId, writer, NetworkDelivery.Reliable);
+        }
+
+        void OnPing(ulong sender, FastBufferReader reader)
+        {
+            if (!handlersOn || !manager || !manager.IsListening || !reader.TryBeginRead(1 + sizeof(ulong) + 2)) return;
+            reader.ReadValueSafe(out byte format);
+            if (format != PingFormat) { WarnVersionMismatch(sender); return; }
+            reader.ReadValueSafe(out ulong who);
+            reader.ReadValueSafe(out FixedString64Bytes map);
+            if (!reader.TryBeginRead(sizeof(float) * 3)) return;
+            reader.ReadValueSafe(out Vector3 position);
+            if (manager.IsServer)
+            {
+                if (sender == manager.LocalClientId) return;
+                who = sender;      // the host trusts the connection, not what the packet says
+                using var writer = new FastBufferWriter(128, Allocator.Temp);
+                writer.WriteValueSafe(PingFormat);
+                writer.WriteValueSafe(who);
+                writer.WriteValueSafe(map);
+                writer.WriteValueSafe(position);
+                var clients = manager.ConnectedClientsIds;
+                for (int i = 0; i < clients.Count; i++)
+                    if (clients[i] != sender && clients[i] != manager.LocalClientId)
+                        manager.CustomMessagingManager.SendNamedMessage(PingMessage, clients[i], writer, NetworkDelivery.Reliable);
+            }
+            else if (who == manager.LocalClientId) return;
+            PingSystem.ReceiveRemote(who, map.ToString(), position);
+        }
+
+        static void WriteRace(FastBufferWriter writer, in RacePacket packet)
+        {
+            writer.WriteValueSafe(RaceFormat);
+            writer.WriteValueSafe((byte)packet.Kind);
+            writer.WriteValueSafe(packet.Sender);
+            writer.WriteValueSafe(packet.Map);
+            writer.WriteValueSafe((byte)Mathf.Clamp(packet.CourseIndex, 0, byte.MaxValue));
+            writer.WriteValueSafe(packet.StartTime);
+            writer.WriteValueSafe((ushort)Mathf.Clamp(packet.Missed, 0, ushort.MaxValue));
+            writer.WriteValueSafe(packet.FinalTotal);
+        }
+
+        /// <summary>Sends a race start, gate miss, finish or abandon event to friends.</summary>
+        public void SendRace(in RacePacket packet)
+        {
+            if (!manager || !manager.IsListening || manager.CustomMessagingManager == null) return;
+            using var writer = new FastBufferWriter(128, Allocator.Temp);
+            WriteRace(writer, packet);
+            if (manager.IsServer)
+                manager.CustomMessagingManager.SendNamedMessageToAll(RaceMessage, writer, NetworkDelivery.ReliableSequenced);
+            else
+                manager.CustomMessagingManager.SendNamedMessage(RaceMessage, NetworkManager.ServerClientId, writer, NetworkDelivery.ReliableSequenced);
+        }
+
+        void OnRace(ulong sender, FastBufferReader reader)
+        {
+            if (!handlersOn || !manager || !manager.IsListening || !reader.TryBeginRead(2 + sizeof(ulong) + 2)) return;
+            reader.ReadValueSafe(out byte format);
+            if (format != RaceFormat) { WarnVersionMismatch(sender); return; }
+            reader.ReadValueSafe(out byte kind);
+            reader.ReadValueSafe(out ulong who);
+            reader.ReadValueSafe(out FixedString64Bytes map);
+            if (!reader.TryBeginRead(1 + sizeof(double) + sizeof(ushort) + sizeof(float))) return;
+            reader.ReadValueSafe(out byte courseIndex);
+            reader.ReadValueSafe(out double startTime);
+            reader.ReadValueSafe(out ushort missed);
+            reader.ReadValueSafe(out float finalTotal);
+            var packet = new RacePacket
+            {
+                Kind = (RaceEventKind)kind,
+                Sender = who,
+                Map = map,
+                CourseIndex = courseIndex,
+                StartTime = startTime,
+                Missed = missed,
+                FinalTotal = finalTotal
+            };
+            if (manager.IsServer)
+            {
+                if (sender == manager.LocalClientId) return;
+                packet.Sender = sender;      // the host trusts the connection, not what the packet says
+                using var writer = new FastBufferWriter(128, Allocator.Temp);
+                WriteRace(writer, packet);
+                var clients = manager.ConnectedClientsIds;
+                for (int i = 0; i < clients.Count; i++)
+                    if (clients[i] != sender && clients[i] != manager.LocalClientId)
+                        manager.CustomMessagingManager.SendNamedMessage(RaceMessage, clients[i], writer, NetworkDelivery.ReliableSequenced);
+            }
+            else if (packet.Sender == manager.LocalClientId) return;
+            FriendRace.Receive(packet);
+        }
+
         void OnLeft(ulong sender, FastBufferReader reader)
         {
             if (!handlersOn || !manager || !manager.IsListening || !reader.TryBeginRead(sizeof(ulong))) return;
@@ -855,6 +968,8 @@ namespace Mountain
             namesVersion++;
             leftAt[who] = Time.unscaledTime;
             PokerNet.Gone(who);
+            PingSystem.Gone(who);
+            FriendRace.Gone(who);
             if (Online && (had || wasGreeted))
                 Announce(GameSettings.T($"{leftName} oyundan ayrıldı", $"{leftName} left the game"));
         }
