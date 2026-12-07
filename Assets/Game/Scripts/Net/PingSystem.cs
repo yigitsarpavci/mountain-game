@@ -154,10 +154,21 @@ namespace Mountain
             board.Place(sender, map, position, Time.unscaledTime);
 
         /// <summary>Removes a disconnected player's ping.</summary>
-        public static void Gone(ulong who) => board.Remove(who);
+        public static void Gone(ulong who)
+        {
+            board.Remove(who);
+            if (!instance) return;
+            for (int i = 0; i < instance.slots.Length; i++)
+                if (instance.slots[i].Used && instance.slots[i].Sender == who)
+                    instance.slots[i] = default;
+        }
 
         /// <summary>Clears all pings when leaving an online session.</summary>
-        public static void Forget() => board.Clear();
+        public static void Forget()
+        {
+            board.Clear();
+            if (instance) Array.Clear(instance.slots, 0, instance.slots.Length);
+        }
 
         /// <summary>Fills <paramref name="into"/> with active pings on the current map.</summary>
         public static int GetActiveForCurrentMap(List<PingEntry> into) =>

@@ -82,6 +82,8 @@ namespace Mountain
                 if (newMap) lastMap = state.Map.ToString();
                 snapshots.Clear();
                 clock.Reset();
+                easing = 0f;
+                extrapolating = false;
                 BreakTracks();
             }
             // A repeated or overtaken packet adds nothing.
@@ -148,7 +150,7 @@ namespace Mountain
             extrapolating = guessed;
             last = shown;
             if (!holder && !Build()) return;
-            if (!holder.gameObject.activeSelf) { holder.gameObject.SetActive(true); puppet.Snap(); worn = false; BreakTracks(); }
+            if (!holder.gameObject.activeSelf) { holder.gameObject.SetActive(true); easing = 0f; extrapolating = false; puppet.Snap(); worn = false; BreakTracks(); }
 
             if (!worn || outfit != last.Outfit || palette != last.Palette || skis != last.SkiDesign || board != last.BoardDesign)
             {
@@ -251,12 +253,15 @@ namespace Mountain
                 b.ChestFacing = Quaternion.Slerp(a.ChestFacing, b.ChestFacing, k);
                 fall.World = b;
             }
+            int prevPresent = fall.Present;
             fall.Present = last.Fall.Present;
             if (last.Fall.At != null && last.Fall.Turn != null)
                 for (int i = 0; i < RiderFall.GearCount; i++)
                 {
-                    fall.At[i] = Vector3.Lerp(fall.At[i], last.Fall.At[i], k);
-                    fall.Turn[i] = k >= 1f ? last.Fall.Turn[i] : Quaternion.Slerp(fall.Turn[i], last.Fall.Turn[i], k);
+                    if ((fall.Present & (1 << i)) == 0) continue;
+                    bool snap = k >= 1f || (prevPresent & (1 << i)) == 0;
+                    fall.At[i] = snap ? last.Fall.At[i] : Vector3.Lerp(fall.At[i], last.Fall.At[i], k);
+                    fall.Turn[i] = snap ? last.Fall.Turn[i] : Quaternion.Slerp(fall.Turn[i], last.Fall.Turn[i], k);
                 }
         }
 

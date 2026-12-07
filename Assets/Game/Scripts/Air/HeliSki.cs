@@ -191,6 +191,23 @@ namespace Mountain
             return best;
         }
 
+        /// <summary>When two friends board on the same frame with different seeds, adopt the lower-id friend's flight.</summary>
+        void SyncPadSeed(double now)
+        {
+            var friend = FindPadFriend();
+            if (friend == null || friend.Id >= NetSession.LocalId) return;
+            var s = friend.Newest;
+            if (s.HeliSeed == 0 || s.HeliSeed == Seed) return;
+            path = AnotherWay(s.HeliSeed);
+            if (s.HeliSeat == seatSide)
+            {
+                seatSide = ChooseSeat(Seed);
+                cabinIn = parkedAt + Vector3.up * 0.05f + Seat(parkedFacing);
+            }
+            if (now >= 0d && s.HeliDepart > 0d && (departTime <= 0d || s.HeliDepart > departTime))
+                departTime = ownDepartTime > 0d ? System.Math.Min(s.HeliDepart, ownDepartTime + 8d) : s.HeliDepart;
+        }
+
         /// <summary>Keeps our pad departure time in step with friends boarding or waiting on the same flight.</summary>
         void SyncPadDeparture(double now)
         {
@@ -407,6 +424,7 @@ namespace Mountain
 
             if (state == State.Boarding)
             {
+                SyncPadSeed(LiftLine.SharedTime);
                 if (LiftLine.SharedTime >= 0d && departTime > 0d) SyncPadDeparture(LiftLine.SharedTime);
                 TickBoarding(dt);
                 return;
@@ -416,6 +434,7 @@ namespace Mountain
                 timer += dt;
                 rider.CarryTo(path.PointAt(0f) + Vector3.up * 0.05f + Seat(Quaternion.Euler(0f, yaw, 0f)), yaw, Vector3.zero);
                 double now = LiftLine.SharedTime;
+                SyncPadSeed(now);
                 if (now >= 0d && departTime > 0d)
                 {
                     SyncPadDeparture(now);

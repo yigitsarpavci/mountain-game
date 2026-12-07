@@ -91,6 +91,22 @@ namespace Mountain
             floor.Sound(CasinoSounds.Kind.Chip, to, 0.7f, 0.25f);
         }
 
+        /// <summary>Removes any leftover cards on a hand at or past <paramref name="keepCount"/> (e.g. after a spectator resync).</summary>
+        public void Trim(int hand, int keepCount)
+        {
+            List<(int, int)> extra = null;
+            foreach (var pair in laid)
+                if (pair.Key.hand == hand && pair.Key.place >= keepCount)
+                    (extra ??= new()).Add(pair.Key);
+            if (extra == null) return;
+            for (int i = 0; i < extra.Count; i++)
+            {
+                var key = extra[i];
+                if (laid[key].card) Destroy(laid[key].card.gameObject);
+                laid.Remove(key);
+            }
+        }
+
         public void Clear()
         {
             foreach (var item in laid.Values)

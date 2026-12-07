@@ -155,6 +155,20 @@ namespace Mountain
             Version++;
         }
 
+        public bool TryGetRunning(ulong id, out int courseIndex, out int missed)
+        {
+            int idx = FindIndex(id);
+            if (idx >= 0 && entries[idx].Status == RacerStatus.Racing)
+            {
+                courseIndex = entries[idx].CourseIndex;
+                missed = entries[idx].Missed;
+                return true;
+            }
+            courseIndex = -1;
+            missed = 0;
+            return false;
+        }
+
         public void Prune(double now)
         {
             bool changed = false;
@@ -347,6 +361,16 @@ namespace Mountain
             double now = ClockNow;
             board.Finish(NetSession.LocalId, localMap, localCourse, localStartTime, missed, finalTotal, now);
             Send(RaceEventKind.Finished, missed, finalTotal);
+            localCourse = -1;
+        }
+
+        /// <summary>Re-sends an in-progress run so a friend joining or arriving on the map sees the active heat.</summary>
+        public static void ResendActive()
+        {
+            if (!NetSession.Online || localCourse < 0) return;
+            if (!board.TryGetRunning(NetSession.LocalId, out int course, out int missed) || course != localCourse) return;
+            Send(RaceEventKind.Started, 0, 0f);
+            if (missed > 0) Send(RaceEventKind.Progress, missed, 0f);
         }
 
         public static void LocalAbandoned()

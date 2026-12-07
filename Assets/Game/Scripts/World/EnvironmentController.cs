@@ -232,19 +232,21 @@ namespace Mountain
         void Sparkle()
         {
             float clear = Mathf.InverseLerp(0.5f, 1f, Current.ShadowStrength) * (1f - Current.Night);
-            if (clear <= 0f) return;
+            if (clear <= 0f || !sun || !sparkles) return;
             var eye = view.transform;
+            var riderVel = rider && rider.Body ? rider.Body.linearVelocity : Vector3.zero;
+            var wind = rider ? rider.Wind : Breeze.Wind;
             float towardSun = Mathf.Clamp01(Vector3.Dot(eye.forward, -sun.transform.forward) * 0.5f + 0.5f);
             int count = SnowSprayPhysics.ConsumePending(ref sparklePending, (14f + 70f * towardSun * towardSun) * clear, Time.deltaTime, 24);
             for (int i = 0; i < count; i++)
             {
                 var at = eye.position + eye.forward * Random.Range(3f, 15f)
                          + eye.right * Random.Range(-7f, 7f) + Vector3.up * Random.Range(-2f, 4f)
-                         + rider.Body.linearVelocity * 0.35f;
+                         + riderVel * 0.35f;
                 sparkles.Emit(new ParticleSystem.EmitParams
                 {
                     position = at,
-                    velocity = rider.Wind * 0.15f + Random.insideUnitSphere * 0.12f,
+                    velocity = wind * 0.15f + Random.insideUnitSphere * 0.12f,
                     startSize = Random.Range(0.008f, 0.028f),
                     startLifetime = Random.Range(0.18f, 0.55f),
                     startColor = Color.Lerp(Color.white, Current.Sun, 0.5f)
@@ -254,14 +256,17 @@ namespace Mountain
 
         bool wasIndoors;
 
+        Color SnowParticleTint() =>
+            Color.Lerp(Color.Lerp(Color.white, Current.Sky, 0.24f), new Color(0.45f, 0.52f, 0.7f), Current.Night);
+
         void LateUpdate()
         {
+            var riderVel = rider && rider.Body ? rider.Body.linearVelocity : Vector3.zero;
             // The lamp looks the way the rider is going, not the way the body faces: on a board the
             // body stands sideways and riding switch it faces backwards, and the light went with it.
             if (headlamp && rider)
             {
-                var v = rider.Body ? rider.Body.linearVelocity : Vector3.zero;
-                var flat = new Vector3(v.x, 0f, v.z);
+                var flat = new Vector3(riderVel.x, 0f, riderVel.z);
                 float yaw = flat.sqrMagnitude > 2f ? Mathf.Atan2(flat.x, flat.z) * Mathf.Rad2Deg : rider.Heading;
                 headlamp.transform.rotation = Quaternion.Euler(17f, yaw, 0f);
             }
@@ -273,16 +278,16 @@ namespace Mountain
                 if (sparkles) sparkles.Clear();
             }
             wasIndoors = indoors;
-            if (indoors) return;
+            if (indoors || !view) return;
             Sparkle();
             // Snow comes in waves: thick for a while, then thinning out.
             float squall = 0.55f + 0.9f * Mathf.PerlinNoise(Time.time * 0.11f, 21.3f);
             int count = SnowSprayPhysics.ConsumePending(ref pending, Current.SnowPerSecond * squall, Time.deltaTime, 180);
             var eye = view.transform;
             // Spawn ahead of where the camera is heading, so fast riding stays inside the snowfall.
-            var centre = eye.position + eye.forward * 11f + rider.Body.linearVelocity * 0.8f;
+            var centre = eye.position + eye.forward * 11f + riderVel * 0.8f;
 
-            var night = Color.Lerp(Color.white, new Color(0.45f, 0.52f, 0.7f), Current.Night);
+            var flakeTint = SnowParticleTint();
             for (int i = 0; i < count; i++)
             {
                 // Three depths, as the eye sees a real snowfall: a few big soft flakes drifting
@@ -294,7 +299,7 @@ namespace Mountain
                 if (layer < 0.05f)
                 {
                     at = eye.position + eye.forward * Random.Range(0.7f, 2.6f) + eye.right * Random.Range(-1.8f, 1.8f)
-                         + Vector3.up * Random.Range(-0.6f, 2.2f) + rider.Body.linearVelocity * 0.25f;
+                         + Vector3.up * Random.Range(-0.6f, 2.2f) + riderVel * 0.25f;
                     size = Random.Range(0.025f, 0.05f);
                     life = Random.Range(1.2f, 2f);
                 }
@@ -308,21 +313,22 @@ namespace Mountain
                 else
                 {
                     var ring = Random.insideUnitCircle.normalized * Random.Range(18f, 46f);
-                    at = eye.position + eye.forward * 18f + rider.Body.linearVelocity * 0.8f
+                    at = eye.position + eye.forward * 18f + riderVel * 0.8f
                          + new Vector3(ring.x, Random.Range(-6f, 16f), ring.y);
                     size = Random.Range(0.06f, 0.11f);
                     life = Random.Range(2.8f, 4f);
                 }
+                var wind = rider ? rider.Wind : Breeze.Wind;
                 snowfall.Emit(new ParticleSystem.EmitParams
                 {
                     position = at,
                     // Grains drop a little faster than the light crystals, and every flake wavers.
-                    velocity = rider.Wind * Random.Range(0.7f, 1.2f)
+                    velocity = wind * Random.Range(0.7f, 1.2f)
                                + new Vector3(Random.Range(-0.5f, 0.5f), Random.Range(-2.6f, -1.0f), Random.Range(-0.5f, 0.5f)),
                     startSize = size,
                     rotation = Random.Range(0f, 360f),
                     startLifetime = life,
-                    startColor = night
+                    startColor = flakeTint
                 }, 1);
             }
             Spindrift(eye);
@@ -336,12 +342,12 @@ namespace Mountain
         /// </summary>
         void Spindrift(Transform eye)
         {
-            var wind = rider.Wind;
+            var wind = rider ? rider.Wind : Breeze.Wind;
             float strength = Mathf.InverseLerp(4f, 13f, new Vector2(wind.x, wind.z).magnitude);
             if (strength <= 0f) return;
             int count = SnowSprayPhysics.ConsumePending(ref driftPending, 260f * strength * strength, Time.deltaTime, 40);
             var flatForward = new Vector3(eye.forward.x, 0f, eye.forward.z).normalized;
-            var night = Color.Lerp(Color.white, new Color(0.45f, 0.52f, 0.7f), Current.Night);
+            var driftTint = SnowParticleTint();
             for (int i = 0; i < count; i++)
             {
                 var at = eye.position + flatForward * Random.Range(2f, 22f) + new Vector3(Random.Range(-16f, 16f), 0f, Random.Range(-16f, 16f));
@@ -356,7 +362,7 @@ namespace Mountain
                     startSize = Random.Range(0.012f, 0.03f),
                     rotation = Random.Range(0f, 360f),
                     startLifetime = Random.Range(0.6f, 1.4f),
-                    startColor = night
+                    startColor = driftTint
                 }, 1);
             }
         }

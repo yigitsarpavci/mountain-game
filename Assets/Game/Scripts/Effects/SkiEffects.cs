@@ -20,8 +20,10 @@ namespace Mountain
         static readonly float[] SledRunners = { -0.26f, 0.26f };
         static readonly int BaseMapId = Shader.PropertyToID("_BaseMap");
         static readonly int NightId = Shader.PropertyToID("_MountainNight");
+        static readonly int SunMixId = Shader.PropertyToID("_TerrainSunMix");
         // Same night shade as the snowfall and the speed flecks (EnvironmentController, SpeedStreaks).
         static readonly Color NightTint = new(0.45f, 0.52f, 0.7f);
+        static readonly Color DawnDuskTint = new(1f, 0.87f, 0.78f);
         Color lightTint = Color.white;
 
         // Per-frame emit caps prevent hitch spikes from saturating CPU particle buffers.
@@ -463,7 +465,9 @@ namespace Mountain
         void UpdateWindAndSurface()
         {
             var wind = motor.Wind;
-            lightTint = Color.Lerp(Color.white, NightTint, Mathf.Clamp01(Shader.GetGlobalFloat(NightId)));
+            var hour = Shader.GetGlobalVector(SunMixId);
+            var dayTint = Color.Lerp(Color.white, DawnDuskTint, Mathf.Clamp01(hour.x * 0.45f + hour.z * 0.75f));
+            lightTint = Color.Lerp(dayTint, NightTint, Mathf.Clamp01(Shader.GetGlobalFloat(NightId)));
             // Light clouds drift strongly in wind; crisp spray drifts moderately; dense chunks barely.
             sprayForce.x = wind.x * 0.28f; sprayForce.y = wind.y * 0.28f; sprayForce.z = wind.z * 0.28f;
             cloudForce.x = wind.x * 0.52f; cloudForce.y = wind.y * 0.52f; cloudForce.z = wind.z * 0.52f;

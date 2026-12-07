@@ -108,25 +108,40 @@ Shader "Mountain/Sky"
                 colour = lerp(colour, colour * 0.84h + venusTint * 0.18h,
                               (half)(antiSun * antiSun * horizonBand * sunLow * 0.45 * (float)clearness));
 
-                // Subtle high-altitude alpine cirrus wisps (smoothly faded near the horizon).
-                if (d.y > 0.025 && clearness > 0.12h)
+                // High-altitude alpine cirrus wisps on clear skies, plus subtle drifting overcast cloud deck
+                // in cloudy/snowing/blizzard weather (both fade cleanly to zero before the horizon fog line).
+                if (d.y > 0.025)
                 {
                     float2 cloudUV = d.xz / (d.y + 0.19);
-                    float2 windDrift = float2(0.0032, 0.0014) * _Time.y;
-                    float2 p = float2(cloudUV.x * 0.72 + cloudUV.y * 0.22,
-                                      -cloudUV.x * 0.22 + cloudUV.y * 1.45) * 0.75 + windDrift;
-                    #if defined(SHADER_API_GLES3) || defined(SHADER_API_MOBILE)
-                        float n = Noise2(p) * 0.65 + Noise2(p * 2.3 + 4.7) * 0.35;
-                    #else
-                        float n = Noise2(p) * 0.56 + Noise2(p * 2.25 + 4.7) * 0.29 + Noise2(p * 5.1 + 11.3) * 0.15;
-                    #endif
-                    half wisp = (half)smoothstep(0.56, 0.86, n);
-                    half cloudFade = (half)(smoothstep(0.025, 0.20, d.y) * (1.0 - smoothstep(0.65, 0.98, d.y) * 0.35));
-                    half cloudVis = wisp * cloudFade * lerp(0.18h, 0.06h, night) * clearness;
-                    half3 cloudLight = lerp(lerp(_Horizon.rgb * 1.15h, half3(0.98h, 0.99h, 1.0h), 0.55h),
-                                            _SunColor.rgb * 1.15h, (half)(0.25 + 0.55 * pow(sunSafe, 2.0) * (0.4 + 0.6 * sunLow)));
-                    cloudLight = lerp(cloudLight, _Horizon.rgb * 1.35h, night);
-                    colour = lerp(colour, cloudLight, cloudVis);
+                    if (clearness > 0.12h)
+                    {
+                        float2 windDrift = float2(0.0032, 0.0014) * _Time.y;
+                        float2 p = float2(cloudUV.x * 0.72 + cloudUV.y * 0.22,
+                                          -cloudUV.x * 0.22 + cloudUV.y * 1.45) * 0.75 + windDrift;
+                        #if defined(SHADER_API_GLES3) || defined(SHADER_API_MOBILE)
+                            float n = Noise2(p) * 0.65 + Noise2(p * 2.3 + 4.7) * 0.35;
+                        #else
+                            float n = Noise2(p) * 0.56 + Noise2(p * 2.25 + 4.7) * 0.29 + Noise2(p * 5.1 + 11.3) * 0.15;
+                        #endif
+                        half wisp = (half)smoothstep(0.56, 0.86, n);
+                        half cloudFade = (half)(smoothstep(0.025, 0.20, d.y) * (1.0 - smoothstep(0.65, 0.98, d.y) * 0.35));
+                        half cloudVis = wisp * cloudFade * lerp(0.20h, 0.06h, night) * clearness;
+                        half3 baseCloud = lerp(_Horizon.rgb * 1.15h, half3(0.98h, 0.99h, 1.0h), 0.55h);
+                        half sunRim = (half)(0.25 + 0.60 * pow(sunSafe, 2.0) * (0.4 + 0.6 * sunLow));
+                        half3 cloudLight = lerp(baseCloud, _SunColor.rgb * (1.15h + (half)(0.12 * sunLow)), sunRim);
+                        cloudLight = lerp(cloudLight, _Horizon.rgb * 1.35h, night);
+                        colour = lerp(colour, cloudLight, cloudVis);
+                    }
+
+                    half overcast = saturate((0.88h - clearness) * 1.35h) * (half)smoothstep(0.03, 0.26, d.y);
+                    if (overcast > 0.01h)
+                    {
+                        float2 deckUV = cloudUV * 0.42 + float2(0.0055, 0.0022) * _Time.y;
+                        float deck = Noise2(deckUV) * 0.64 + Noise2(deckUV * 2.1 + 7.3) * 0.36;
+                        half deckTone = lerp(0.93h, 1.06h, (half)smoothstep(0.28, 0.78, deck));
+                        half sunBreak = (half)(pow(sunSafe, 5.0) * (0.06 + 0.08 * deck)) * dayMask;
+                        colour = colour * lerp(1.0h, deckTone, overcast) + _SunColor.rgb * (sunBreak * overcast);
+                    }
                 }
 
                 // Sun disc + Mie aureole + subtle 22-degree high-altitude ice-crystal halo on clear days.
@@ -150,8 +165,9 @@ Shader "Mountain/Sky"
                     float star = step(0.9972, starRoll);
                     float roundDot = saturate(1.0 - length(frac(d * 270.0) - 0.5) * 2.1);
                     float tintPick = Hash3(cell + 7.1);
+                    float twinkle = 0.86 + 0.14 * sin(_Time.y * (1.6 + 2.8 * tintPick) + starRoll * 62.83);
                     half3 starTint = lerp(half3(0.82h, 0.90h, 1.0h), half3(1.0h, 0.93h, 0.82h), (half)tintPick);
-                    colour += starTint * (half)(star * roundDot * (0.55 + 1.55 * Hash3(cell + 3.0)) * _Stars * skyFade);
+                    colour += starTint * (half)(star * roundDot * twinkle * (0.55 + 1.55 * Hash3(cell + 3.0)) * _Stars * skyFade);
                 }
 
                 // The desktop draws into an 11/11/10-bit HDR buffer (5-bit mantissa in blue) and the

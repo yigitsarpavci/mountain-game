@@ -73,6 +73,7 @@ namespace Mountain
         NetworkManager manager;
         bool handlersOn, warnedVersion, nameSent;
         float sendDue;
+        int sessionGen;
         readonly Dictionary<ulong, RemoteRider> remotes = new();
         readonly Dictionary<ulong, string> names = new();
         readonly HashSet<ulong> greeted = new();
@@ -142,9 +143,10 @@ namespace Mountain
         /// <summary>The custom name chosen by a player, or empty if they kept the default.</summary>
         public static string CustomNameOf(ulong id)
         {
-            if (instance && instance.manager && instance.manager.IsListening && id == instance.manager.LocalClientId)
+            if (!Online) return id == 0 ? OwnName : "";
+            if (instance.manager && instance.manager.IsListening && id == instance.manager.LocalClientId)
                 return OwnName;
-            return instance && instance.names.TryGetValue(id, out var name) ? name : "";
+            return instance.names.TryGetValue(id, out var name) ? name : "";
         }
 
         /// <summary>What a player is called: their chosen name, or "Oyuncu N" / "Player N".</summary>
@@ -223,14 +225,11 @@ namespace Mountain
         public async void Host()
         {
             if (phase == Phase.Starting) return;
-            await Begin(GameSettings.T("Oyun kuruluyor…", "Setting up the game…"), async () =>
-            {
-                var options = new SessionOptions { MaxPlayers = MaxPlayers, IsPrivate = true }.WithRelayNetwork();
-                session = await MultiplayerService.Instance.CreateSessionAsync(options);
-                Code = session.Code;
-                phase = Phase.Hosting;
-                Status = GameSettings.T("Davet kodunu arkadaşlarınızla paylaşın", "Give your friends this code");
-            });
+            await Begin(GameSettings.T("Oyun kuruluyor…", "Setting up the game…"),
+                        Phase.Hosting,
+                        GameSettings.T("Davet kodunu arkadaşlarınızla paylaşın", "Give your friends this code"),
+                        async () => await MultiplayerService.Instance.CreateSessionAsync(
+                            new SessionOptions { MaxPlayers = MaxPlayers, IsPrivate = true }.WithRelayNetwork()));
         }
 
         public async void Join(string code)
@@ -238,33 +237,50 @@ namespace Mountain
             if (phase == Phase.Starting) return;
             code = (code ?? "").Trim().ToUpperInvariant();
             if (code.Length < 4) { Status = GameSettings.T("Davet kodunu girin", "Type the code"); return; }
-            await Begin(GameSettings.T("Bağlanılıyor…", "Connecting…"), async () =>
-            {
-                session = await MultiplayerService.Instance.JoinSessionByCodeAsync(code);
-                Code = session.Code;
-                phase = Phase.Joined;
-                Status = GameSettings.T("Bağlantı kuruldu", "Connected");
-            });
+            await Begin(GameSettings.T("Bağlanılıyor…", "Connecting…"),
+                        Phase.Joined,
+                        GameSettings.T("Bağlantı kuruldu", "Connected"),
+                        () => MultiplayerService.Instance.JoinSessionByCodeAsync(code));
         }
 
-        async Task Begin(string status, Func<Task> start)
+        async Task Begin(string status, Phase connectedPhase, string connectedStatus, Func<Task<ISession>> start)
         {
+            int gen = ++sessionGen;
             phase = Phase.Starting;
             warnedVersion = false;
             nameSent = false;
+            steppedAside = false;
             lostFor = 0f;
+            skyDue = 0f;
+            sendDue = 0f;
             Status = status;
             Application.runInBackground = true;     // others must keep seeing you when you switch windows
             try
             {
                 if (stopTask != null) await stopTask;
-                if (session != null || (manager && manager.IsListening)) await StopSession();
+                if (!this || gen != sessionGen) return;
+                if (session != null || (manager && (manager.IsListening || manager.ShutdownInProgress))) await StopSession();
+                if (!this || gen != sessionGen) return;
+                ClearPeers();
                 EnsureManager();
                 await SignIn();
-                await start();
+                if (!this || gen != sessionGen) return;
+                var created = await start();
+                if (!this || gen != sessionGen)
+                {
+                    try { if (created != null) await created.LeaveAsync(); }
+                    catch (Exception e) { Debug.LogWarning("Online leave: " + e.Message); }
+                    if (manager && (!this || phase == Phase.Offline) && manager.IsListening) manager.Shutdown();
+                    return;
+                }
+                session = created;
+                Code = session.Code;
+                phase = connectedPhase;
+                Status = connectedStatus;
             }
             catch (Exception e)
             {
+                if (!this || gen != sessionGen) return;
                 phase = Phase.Failed;
                 Status = Explain(e);
                 Debug.LogWarning("Online: " + e);
@@ -277,11 +293,12 @@ namespace Mountain
         /// <summary>Leaves immediately on our side so no stale packets or UI linger while Relay closes.</summary>
         async void LeaveSaying(string status)
         {
+            sessionGen++;
             phase = Phase.Offline;
             Code = "";
             Status = status;
             await StopSession();
-            if (phase == Phase.Offline) Status = status;
+            if (this && phase == Phase.Offline) Status = status;
         }
 
         Task StopSession()
@@ -297,11 +314,14 @@ namespace Mountain
             nameSent = false;
             steppedAside = false;
             lostFor = 0f;
+            skyDue = 0f;
+            sendDue = 0f;
             ClearPeers();
             var active = session;
             session = null;
             try { if (active != null) await active.LeaveAsync(); } catch (Exception e) { Debug.LogWarning("Online leave: " + e.Message); }
             if (manager && manager.IsListening) manager.Shutdown();
+            while (manager && manager.ShutdownInProgress) await Task.Yield();
             ClearPeers();
         }
 
@@ -336,6 +356,7 @@ namespace Mountain
         void OnDestroy()
         {
             if (instance != this) return;
+            sessionGen++;
             UnregisterHandlers();
             if (manager)
             {
@@ -413,15 +434,26 @@ namespace Mountain
 
         void OnDisconnected(ulong client)
         {
-            // While shutting down (leaving, or quitting) the messaging system is already gone.
-            if (!Online || !manager || manager.ShutdownInProgress || manager.CustomMessagingManager == null) return;
+            if (!Online || !manager) return;
             if (manager.IsServer)
             {
+                if (manager.ShutdownInProgress) return;
+                if (client == manager.LocalClientId)
+                {
+                    LeaveSaying(GameSettings.T("Oyun kapandı ya da bağlantı koptu", "The game closed or the connection dropped"));
+                    return;
+                }
                 Drop(client);
                 // Tell everyone else this one has gone.
-                using var writer = new FastBufferWriter(16, Allocator.Temp);
-                writer.WriteValueSafe(client);
-                manager.CustomMessagingManager.SendNamedMessageToAll(LeftMessage, writer, NetworkDelivery.Reliable);
+                if (manager.CustomMessagingManager != null)
+                {
+                    using var writer = new FastBufferWriter(16, Allocator.Temp);
+                    writer.WriteValueSafe(client);
+                    var clients = manager.ConnectedClientsIds;
+                    for (int i = 0; i < clients.Count; i++)
+                        if (clients[i] != manager.LocalClientId && clients[i] != client)
+                            manager.CustomMessagingManager.SendNamedMessage(LeftMessage, clients[i], writer, NetworkDelivery.Reliable);
+                }
             }
             else if (phase == Phase.Joined && (client == manager.LocalClientId || client == NetworkManager.ServerClientId))
             {
@@ -440,7 +472,8 @@ namespace Mountain
 
         void Update()
         {
-            LiftLine.SharedTime = manager && manager.IsListening && Online ? manager.ServerTime.Time : -1d;
+            bool synced = manager && manager.IsListening && Online && (manager.IsServer || manager.IsConnectedClient);
+            LiftLine.SharedTime = synced ? manager.ServerTime.Time : -1d;
             // A host or transport that vanishes without a goodbye is noticed too, a moment later.
             bool lost = (phase == Phase.Joined && (!manager || !manager.IsListening || !manager.IsConnectedClient))
                         || (phase == Phase.Hosting && (!manager || !manager.IsListening));
@@ -545,8 +578,13 @@ namespace Mountain
             own.PlaceAt(at, own.Heading);
         }
 
+        bool CanSend => manager && manager.IsListening && manager.CustomMessagingManager != null
+                        && (manager.IsServer || manager.IsConnectedClient);
+
         void SendOwn()
         {
+            if (!CanSend) return;
+            if (manager.IsServer && manager.ConnectedClientsIds.Count <= 1) return;
             var rider = FindRider();
             if (!rider) return;
             var state = RiderState.From(rider, ActiveMap());
@@ -667,7 +705,7 @@ namespace Mountain
         /// <summary>Tells every friend (through the host) something about the poker table.</summary>
         public void SendPoker(PokerMsg msg)
         {
-            if (!manager || !manager.IsListening || manager.CustomMessagingManager == null) return;
+            if (!CanSend) return;
             using var writer = new FastBufferWriter(160, Allocator.Temp);
             WriteMsg(writer, msg);
             if (manager.IsServer) manager.CustomMessagingManager.SendNamedMessageToAll(PokerMessage, writer, NetworkDelivery.ReliableSequenced);
@@ -681,7 +719,7 @@ namespace Mountain
 
         void SendOwnName(byte mode)
         {
-            if (!manager || !manager.IsListening || manager.CustomMessagingManager == null) return;
+            if (!CanSend) return;
             using var writer = new FastBufferWriter(96, Allocator.Temp);
             writer.WriteValueSafe(NameFormat);
             writer.WriteValueSafe(mode);
@@ -811,7 +849,7 @@ namespace Mountain
         /// <summary>Sends a placed ping to every friend on the session.</summary>
         public void SendPing(string map, Vector3 position)
         {
-            if (!manager || !manager.IsListening || manager.CustomMessagingManager == null) return;
+            if (!CanSend) return;
             using var writer = new FastBufferWriter(128, Allocator.Temp);
             writer.WriteValueSafe(PingFormat);
             writer.WriteValueSafe(manager.LocalClientId);
@@ -865,7 +903,7 @@ namespace Mountain
         /// <summary>Sends a race start, gate miss, finish or abandon event to friends.</summary>
         public void SendRace(in RacePacket packet)
         {
-            if (!manager || !manager.IsListening || manager.CustomMessagingManager == null) return;
+            if (!CanSend) return;
             using var writer = new FastBufferWriter(128, Allocator.Temp);
             WriteRace(writer, packet);
             if (manager.IsServer)
@@ -916,6 +954,7 @@ namespace Mountain
         {
             if (!handlersOn || !manager || !manager.IsListening || !reader.TryBeginRead(sizeof(ulong))) return;
             reader.ReadValueSafe(out ulong who);
+            if (who == manager.LocalClientId) return;
             Drop(who);
         }
 
@@ -957,15 +996,14 @@ namespace Mountain
             bool had = remotes.TryGetValue(who, out var remote);
             bool named = names.ContainsKey(who);
             bool wasGreeted = greeted.Remove(who);
-            if (!had && !named && !wasGreeted) return;
-            string leftName = NameOf(who);
+            string leftName = had || named || wasGreeted ? NameOf(who) : null;
             if (had)
             {
                 remote.Destroy();
                 remotes.Remove(who);
             }
-            names.Remove(who);
-            namesVersion++;
+            if (named) names.Remove(who);
+            if (had || named || wasGreeted) namesVersion++;
             leftAt[who] = Time.unscaledTime;
             PokerNet.Gone(who);
             PingSystem.Gone(who);

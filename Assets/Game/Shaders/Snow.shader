@@ -392,26 +392,31 @@ Shader "Mountain/Snow"
                 half rawNdotL = (half)dot(normal, sun.direction);
                 half sunVis = sun.shadowAttenuation * sun.distanceAttenuation * nightMask * terrain.x;
 
-                // Subtle subsurface wrap & forward-scatter glow in snow crystals, with a softer
-                // glacial blue-cyan subsurface tint bleeding gently across shadowed snow.
+                // Subtle subsurface wrap & forward-scatter glow in snow crystals, with dawn/dusk
+                // alpenglow warmth on sunlit crests and glacial blue subsurface bounce in shadows.
+                half alpenglow = saturate((half)_TerrainSunMix.x * 0.65h + (half)_TerrainSunMix.z) * nightMask;
                 half wrap = saturate((rawNdotL + 0.36h) / 1.36h) - saturate(rawNdotL);
                 half fresnel = pow(max(1.0h - (half)saturate(dot(normal, viewDir)), 1e-4h), 4.0h);
                 half backScatter = pow(max((half)saturate(dot(viewDir, -sun.direction + normal * 0.45)), 1e-4h), 3.0h);
                 half shadowBleed = lerp(0.28h, 1.0h, sun.shadowAttenuation) * sun.distanceAttenuation * nightMask * lerp(0.25h, 1.0h, terrain.x);
-                half3 wrapTint = lerp(half3(0.76h, 0.90h, 1.05h), half3(1.0h, 0.98h, 0.95h), saturate(sunVis * saturate(rawNdotL + 0.25h)));
+                half3 litWrap = lerp(half3(1.0h, 0.98h, 0.95h), half3(1.06h, 0.90h, 0.80h), alpenglow * 0.65h);
+                half3 wrapTint = lerp(half3(0.76h, 0.90h, 1.05h), litWrap, saturate(sunVis * saturate(rawNdotL + 0.25h)));
                 surface.emission += albedo * sun.color * wrapTint * (wrap * (0.14h + 0.08h * offPiste) * shadowBleed);
                 surface.emission += albedo * sun.color * (backScatter * (0.05h + 0.14h * offPiste) * (0.45h + 0.55h * fresnel) * sunVis);
                 surface.emission += rawGI * shadowShift * (fresnel * (0.05h + 0.05h * offPiste) * nightMask);
 
                 // Soft subsurface tint inside shadows so shaded snow reads as translucent ice rather than flat grey.
                 half inShadow = (1.0h - saturate(sun.shadowAttenuation * terrain.x * saturate(rawNdotL * 2.5h))) * nightMask;
-                half3 sssShadowTint = half3(0.70h, 0.85h, 1.04h);
+                half3 sssShadowTint = lerp(half3(0.70h, 0.85h, 1.04h), half3(0.66h, 0.78h, 1.08h), alpenglow * 0.55h);
                 half sssLift = (0.045h + 0.035h * offPiste) * inShadow * TerrainSkyShade(terrain.y) * lerp(0.62h, 1.0h, cavityAO);
                 surface.emission += albedo * (rawGI * sssShadowTint * (sssLift * 2.1h)
                                               + sun.color * sssShadowTint * (sssLift * 0.20h * saturate((half)sun.direction.y * 3.0h)));
 
-                // Anti-aliased view-dependent crystal sparkle close to the camera, strongest looking toward the sun.
-                if (_Glitter > 0.001h && distanceToEye < sparkleDist && sunVis > 0.02h && rawNdotL > 0.02h)
+                // Anti-aliased view-dependent crystal sparkle close to the camera: crisp by day, faint silver-blue under clear moonlight.
+                half moonVis = sun.shadowAttenuation * sun.distanceAttenuation * night * terrain.x
+                             * saturate((half)_TerrainShadowStrength * 5.5h) * 0.28h;
+                half sparkleVis = sunVis + moonVis;
+                if (_Glitter > 0.001h && distanceToEye < sparkleDist && sparkleVis > 0.02h && rawNdotL > 0.02h)
                 {
                     float footprint = max(length(fwidth(wp)), 1e-4);
                     float3 halfVec = normalize(sun.direction + viewDir);
@@ -431,8 +436,9 @@ Shader "Mountain/Snow"
                     // Glints flare brightest along the forward sun-path and stay quieter looking away.
                     half towardSun = (half)saturate(dot(-viewDir, sun.direction));
                     half sunPath = 0.62h + 1.28h * towardSun * towardSun;
-                    half3 glintTint = lerp(half3(0.95h, 0.98h, 1.06h), half3(1.08h, 1.03h, 0.93h), towardSun);
-                    surface.emission += sun.color * glintTint * (glint * _Glitter * sunVis * saturate(rawNdotL * 3.5h)
+                    half3 glintTint = lerp(lerp(half3(0.95h, 0.98h, 1.06h), half3(1.08h, 1.03h, 0.93h), towardSun),
+                                           half3(0.82h, 0.92h, 1.08h), night);
+                    surface.emission += sun.color * glintTint * (glint * _Glitter * sparkleVis * saturate(rawNdotL * 3.5h)
                                                                  * distFade * powderBoost * sunPath * 1.65h);
                 }
 

@@ -18,9 +18,11 @@ namespace Mountain
         public static int Side(int slot) => slot < 0 ? 0 : (slot % 3) switch { 0 => -1, 1 => 1, _ => 0 };
 
         /// <summary>How far to one side this player sits on a lift, from the carrier's middle (rope: behind).</summary>
-        public static Vector3 LiftSeat(LiftKind kind, Vector3 heading)
+        public static Vector3 LiftSeat(LiftKind kind, Vector3 heading) => LiftSeat(kind, heading, Slot);
+
+        /// <summary>Lift seat offset for an explicit locked slot (prevents mid-ride seat jumps on join/leave).</summary>
+        public static Vector3 LiftSeat(LiftKind kind, Vector3 heading, int slot)
         {
-            int slot = Slot;
             if (slot < 0) return Vector3.zero;
             var right = Vector3.Cross(Vector3.up, heading).normalized;
             return kind switch

@@ -428,6 +428,12 @@ namespace Mountain
                     var hand0 = PokerNet.UnpackCards(m.Ids[0]);
                     var hand1 = split ? PokerNet.UnpackCards(m.Ids[1]) : null;
                     var dealer = PokerNet.UnpackCards(m.Ids[2]);
+                    if (sync && !fresh)
+                    {
+                        table.Trim(0, hand0.Count);
+                        table.Trim(1, dealer.Count);
+                        table.Trim(2, split && hand1 != null ? hand1.Count : 0);
+                    }
                     LayBlackjack(table, hand0, hand1, dealer, split, over, Mathf.Max(0, m.Chips[0]), Mathf.Max(0, m.Chips[1]), Mathf.Max(0, m.Chips[2]), !sync);
                     if (over) watchedCollect[table] = ((flags & 64L) != 0, (flags & 8L) != 0, (flags & 16L) != 0, (flags & 32L) != 0);
                 }
@@ -500,7 +506,7 @@ namespace Mountain
                         int before = poker.PlayerPaid;
                         bool leaving = m.Kind == PokerMsg.Kinds.Leave;
                         poker.Apply(seat, leaving ? PokerTable.Act.Fold : (PokerTable.Act)m.A, m.B);
-                        if (played is CardStation station) ShowPoker(station, before);
+                        if (played is CardStation { game: CasinoGame.Poker } station) ShowPoker(station, before);
                         break;
                     }
             }
@@ -521,7 +527,7 @@ namespace Mountain
             if (seat < 0) return;
             int before = poker.PlayerPaid;
             poker.Apply(seat, PokerTable.Act.Fold, 0);
-            if (played is CardStation station) ShowPoker(station, before);
+            if (played is CardStation { game: CasinoGame.Poker } station) ShowPoker(station, before);
         }
 
         /// <summary>When the online session ends, fold every remote human seat so a shared poker hand never hangs.</summary>
@@ -531,10 +537,9 @@ namespace Mountain
             if (waitingDealer || outcome == WaitingDealer) { waitingDealer = false; waitingForDealer = 0; outcome = ""; }
             if (handIds == null || poker == null || poker.Over) { handIds = null; return; }
             int before = poker.PlayerPaid;
-            for (int i = 0; i < handIds.Length && i < PokerTable.Seats && !poker.Over; i++)
-                if (handIds[i] >= 0 && i != poker.MySeat) poker.Apply(i, PokerTable.Act.Fold, 0);
+            poker.DropRemotes();
             handIds = null;
-            if (played is CardStation station) ShowPoker(station, before);
+            if (played is CardStation { game: CasinoGame.Poker } station) ShowPoker(station, before);
         }
 
         public enum PokerAction { Fold, Check, Bet, Call, Raise }
@@ -587,6 +592,7 @@ namespace Mountain
             }
             // A poker hand walked away from is folded, as getting up from the table does: what was bet is lost.
             if (poker != null && !poker.Over) { poker.Fold(); TellMove(PokerTable.Act.Fold, 0); poker.Abandon(); }
+            handIds = null;
             if (sitAt) { PokerNet.Send(new PokerMsg { Kind = PokerMsg.Kinds.Leave, Table = sitId }); sitAt = null; }
             Wallet.WinChips(owed);
             owed = 0;
@@ -655,6 +661,7 @@ namespace Mountain
                     poker.Abandon();
                     ShowPoker((CardStation)played, already);
                 }
+                handIds = null;
                 played = null;
                 waitingDealer = false;
                 waitingForDealer = 0;

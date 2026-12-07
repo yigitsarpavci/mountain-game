@@ -19,6 +19,7 @@ namespace Mountain
         LiftLine waiting, riding;
         bool downward;
         int carrier;
+        int rideSlot = -1;
         Vector3 stepOn;     // from where the rider stood to the carrier, eased away
 
         /// <summary>How long before a chair arrives you set off from the gate to your place.</summary>
@@ -171,6 +172,7 @@ namespace Mountain
         {
             if (waiting) waiting.Held = false;
             waiting = null;
+            rideSlot = -1;
             if (!walkingToChair) return;
             walkingToChair = false;
             rider.EndCarry();
@@ -183,6 +185,7 @@ namespace Mountain
         {
             walkingToChair = true;
             waiting.Held = true;
+            rideSlot = Party.Slot;
             walkTimer = 0f;
             walkLength = Mathf.Max(0.6f, seconds);
             walkFrom = rider.Body.position;
@@ -197,12 +200,13 @@ namespace Mountain
             if (!rider.Carried)         // left with R or a station key
             {
                 walkingToChair = false;
+                rideSlot = -1;
                 if (waiting) waiting.Held = false;
                 waiting = null;
                 return;
             }
             walkTimer += dt;
-            var spot = waiting.SeatAt(BoardPoint) + Party.LiftSeat(waiting.Kind, waiting.Loop.HeadingAt(BoardPoint));
+            var spot = waiting.SeatAt(BoardPoint) + Party.LiftSeat(waiting.Kind, waiting.Loop.HeadingAt(BoardPoint), rideSlot);
             var forward = waiting.Loop.HeadingAt(BoardPoint);
             // Most of the time to walk there; the rest to stand ready, looking ahead.
             float there = Mathf.SmoothStep(0f, 1f, walkTimer / (walkLength * 0.72f));
@@ -291,6 +295,7 @@ namespace Mountain
         {
             rider.LiftSeat = Vector3.zero;
             rider.DragSide = 0f;
+            rideSlot = -1;
             boardingCabin = false;
             if (riding)
             {
@@ -361,10 +366,11 @@ namespace Mountain
             riding.Held = true;
             carrier = index;
             Progress = 0f;
-            var onCarrier = RiderPoint(riding.DistanceOf(carrier, riding.Clock));
-            stepOn = rider.Body.position - onCarrier;
             bool walked = walkingToChair;
             walkingToChair = false;
+            if (!walked) rideSlot = Party.Slot;
+            var onCarrier = RiderPoint(riding.DistanceOf(carrier, riding.Clock));
+            stepOn = rider.Body.position - onCarrier;
             if (!walked) rider.BeginCarry(riding.Kind);
             rider.SetBoarding(false, false);
             if (riding.Kind == LiftKind.Gondola)
@@ -420,10 +426,10 @@ namespace Mountain
                     + LiftLayout.BesideRope(riding.Kind, heading)
                     - heading * LiftLayout.DragTrail(riding.Kind);
             // A place of one's own on a carrier shared with friends.
-            var seat = Party.LiftSeat(riding.Kind, heading);
+            var seat = Party.LiftSeat(riding.Kind, heading, rideSlot);
             p += seat;
             rider.LiftSeat = seat;
-            rider.DragSide = riding.Kind == LiftKind.TBar ? Party.Side(Party.Slot) : 0f;
+            rider.DragSide = riding.Kind == LiftKind.TBar ? Party.Side(rideSlot) : 0f;
             riding.PassengerSeat = seat;
             if (LiftLayout.OnSnowAllTheWay(riding.Kind)) p.y = MountainShape.Height(p.x, p.z);
             return p;

@@ -89,8 +89,17 @@ namespace Mountain
             if (!rider) rider = FindAnyObjectByType<RiderMotor>();
         }
 
+        void OnEnable() => NetSession.PeerHere += FriendRace.ResendActive;
+
         void OnDisable()
         {
+            NetSession.PeerHere -= FriendRace.ResendActive;
+            if (active >= 0)
+            {
+                if (runs != null && active < runs.Length) runs[active].Cancel();
+                FriendRace.LocalAbandoned();
+                active = -1;
+            }
             Live = false;
             Title = null;
             StandingCount = 0;

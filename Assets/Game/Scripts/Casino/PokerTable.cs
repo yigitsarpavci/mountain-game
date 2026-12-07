@@ -423,6 +423,29 @@ namespace Mountain
             Result = "";
         }
 
+        /// <summary>The online session ended: immediately folds every remote human seat so the hand finishes cleanly offline.</summary>
+        public void DropRemotes()
+        {
+            if (Over) return;
+            bool changed = false;
+            for (int s = 0; s < Seats; s++)
+            {
+                if (s == me || !human[s]) continue;
+                pending[s] = false;
+                if (!inHand[s]) continue;
+                inHand[s] = false;
+                acted[s] = true;
+                said[s] = "Pas";
+                changed = true;
+            }
+            Shared = false;
+            if (!changed) return;
+            FinishIfNoFriends();
+            if (!Over) Advance();
+            TurnStep++;
+            Mirror();
+        }
+
         void FinishIfNoFriends()
         {
             for (int s = 0; s < Seats; s++)
