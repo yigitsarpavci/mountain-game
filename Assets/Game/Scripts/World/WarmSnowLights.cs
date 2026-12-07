@@ -66,13 +66,16 @@ namespace Mountain
 
         static readonly int VillageMapId = Shader.PropertyToID("_VillageLight");
         static readonly int VillageRectId = Shader.PropertyToID("_VillageLightRect");
+        static readonly int VillageGroundYId = Shader.PropertyToID("_VillageGroundY");
         static readonly int WarmPoolsId = Shader.PropertyToID("_WarmLightPools");
+        static readonly int WarmPlanesId = Shader.PropertyToID("_WarmLightPlanes");
         static readonly int WarmCountId = Shader.PropertyToID("_WarmLightCount");
 
         static Texture2D villageTexture;
         static MapId bakedMap = (MapId)(-1);
         static bool hooked;
         static readonly Vector4[] poolBuffer = new Vector4[MaxSummitPools];
+        static readonly Vector4[] planeBuffer = new Vector4[MaxSummitPools];
         static readonly List<Pool> lampScratch = new(128);
         static readonly List<Pool> windowScratch = new(160);
         static readonly List<Pool> summitScratch = new(MaxSummitPools);
@@ -89,6 +92,7 @@ namespace Mountain
                 hooked = false;
             }
             Shader.SetGlobalVector(VillageRectId, Vector4.zero);
+            Shader.SetGlobalFloat(VillageGroundYId, 0f);
             Shader.SetGlobalFloat(WarmCountId, 0f);
         }
 
@@ -123,6 +127,7 @@ namespace Mountain
                 Shader.SetGlobalTexture(VillageMapId, villageTexture);
                 Shader.SetGlobalVector(VillageRectId, rect);
             }
+            Shader.SetGlobalFloat(VillageGroundYId, MountainShape.VillageHeight);
 
             summitScratch.Clear();
             CollectSummitPools(map, summitScratch, includeSceneHuts: true);
@@ -132,9 +137,18 @@ namespace Mountain
                 var p = summitScratch[i];
                 float invR2 = 1f / Mathf.Max(p.Radius * p.Radius, 1e-4f);
                 poolBuffer[i] = new Vector4(p.Centre.x, p.Centre.y, invR2, p.Strength);
+                float gy = MountainShape.Height(p.Centre.x, p.Centre.y);
+                var gn = MountainShape.Normal(p.Centre.x, p.Centre.y);
+                float invNy = 1f / Mathf.Max(gn.y, 0.2f);
+                planeBuffer[i] = new Vector4(gy, -gn.x * invNy, -gn.z * invNy, 0f);
             }
-            for (int i = count; i < MaxSummitPools; i++) poolBuffer[i] = Vector4.zero;
+            for (int i = count; i < MaxSummitPools; i++)
+            {
+                poolBuffer[i] = Vector4.zero;
+                planeBuffer[i] = Vector4.zero;
+            }
             Shader.SetGlobalVectorArray(WarmPoolsId, poolBuffer);
+            Shader.SetGlobalVectorArray(WarmPlanesId, planeBuffer);
             Shader.SetGlobalFloat(WarmCountId, count);
         }
 

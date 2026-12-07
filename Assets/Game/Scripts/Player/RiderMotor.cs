@@ -111,6 +111,7 @@ namespace Mountain
         public string ModeName => mode.DisplayName;
         public float SpeedKmh => Body.linearVelocity.magnitude * 3.6f;
         public float LastAirTime { get; private set; }
+        internal float LastLandingImpact { get; set; }
         public float LaunchSpeed => takeOffSpeed;
         /// <summary>Raised when the rider comes down from the air, with the speed into the snow.</summary>
         public event System.Action<float> Landed;
@@ -838,7 +839,7 @@ namespace Mountain
 
         void ResetMotionState()
         {
-            Edge = YawRate = Tuck = SlipSpeed = LegCompression = Throttle = BrakeAmount = 0f;
+            Edge = YawRate = Tuck = SlipSpeed = LegCompression = Throttle = BrakeAmount = LastLandingImpact = 0f;
             Climbing = false;
             WingOpen = false;
             Wingsuit = false;
@@ -975,7 +976,17 @@ namespace Mountain
         /// </summary>
         void AbsorbLanding(float impact, float misalignment)
         {
+            LastLandingImpact = impact;
             var velocity = Body.linearVelocity;
+            // Legs and snow absorb residual contact rebound so landings stick instead of skipping.
+            float rebound = Vector3.Dot(velocity, GroundNormal);
+            if (rebound > 0f && impact > 1.2f)
+            {
+                float damp = Mathf.InverseLerp(1.2f, 5f, impact) * 0.85f;
+                velocity -= GroundNormal * (rebound * damp);
+                Body.linearVelocity = velocity;
+            }
+
             var along = Vector3.ProjectOnPlane(velocity, GroundNormal);
             float speed = along.magnitude;
             if (speed < 1e-3f) return;

@@ -6,6 +6,10 @@ namespace Mountain
     {
         readonly SkiSettings s;
         float backTime, wobbleClock, jumpBuffer;
+        float landingSettle, carveLoad, reboundWindow, supportLoad = 1f;
+        float lastSnowTime = -10f, lastAirTime = -10f;
+        Vector3 prevSnowVelocity, prevSnowPosition;
+        bool wasOnSnow;
 
         public MoveKind Kind { get; }
         public string DisplayName { get; }
@@ -44,6 +48,32 @@ namespace Mountain
             var velocity = body.linearVelocity;
             var alongGround = Vector3.ProjectOnPlane(velocity, normal);
             float speed = alongGround.magnitude;
+            var pos = motor.transform.position;
+
+            float now = Time.fixedTime;
+            bool gap = !wasOnSnow || (now - lastSnowTime) > dt * 2.5f || (pos - prevSnowPosition).sqrMagnitude > 16f;
+            if (gap)
+            {
+                bool freshLanding = !wasOnSnow && motor.LastLandingImpact > 2.2f && (now - lastAirTime) <= dt * 2.5f;
+                landingSettle = freshLanding ? Mathf.InverseLerp(2.2f, 9f, motor.LastLandingImpact) : 0f;
+                motor.LastLandingImpact = 0f;
+                supportLoad = 1f;
+                carveLoad = 0f;
+                reboundWindow = 0f;
+                prevSnowVelocity = velocity;
+                prevSnowPosition = pos;
+            }
+            else if (dt > 1e-4f)
+            {
+                // Smoothed terrain curvature load: firmer bite in troughs/halfpipe walls, lighter over crests.
+                float staticNormal = Mathf.Max(2f, Mathf.Abs(Vector3.Dot(Physics.gravity, normal)));
+                float feltNormal = Vector3.Dot((velocity - prevSnowVelocity) / dt - Physics.gravity, normal);
+                float rawLoad = Mathf.Clamp(feltNormal / staticNormal, 0.55f, 1.55f);
+                supportLoad = Mathf.Lerp(supportLoad, rawLoad, 1f - Mathf.Exp(-10f * dt));
+            }
+            wasOnSnow = true;
+            lastSnowTime = now;
+            if (landingSettle > 0f) landingSettle = Mathf.MoveTowards(landingSettle, 0f, dt / 0.24f);
 
             motor.Braking = input.Throttle < 0f;
             // What W can do depends on the slope the skis point up.
@@ -74,7 +104,6 @@ namespace Mountain
             motor.Tuck = Mathf.MoveTowards(motor.Tuck, wantsTuck ? 1f : 0f, s.tuckRate * dt);
 
             // What the snow is like here: corduroy, ice, untracked or heavy afternoon slush.
-            var pos = motor.transform.position;
             float powder = MountainShape.Powder(pos.x, pos.z);
             float groomed = MountainShape.Grooming(pos.x, pos.z).y;
             float slope = Mathf.Acos(Mathf.Clamp01(normal.y)) * Mathf.Rad2Deg;
@@ -82,12 +111,28 @@ namespace Mountain
             motor.Snow = snow;
 
             wobbleClock += dt;
+            // Linked S-turn rebound: flex stored in a clean carve briskly unweights the edge switch.
+            bool carving = Kind != MoveKind.Sled && !motor.Braking && !herringbone && !motor.WingOpen;
+            float cleanCarve = carving
+                ? Mathf.InverseLerp(0.32f, 0.75f, Mathf.Abs(motor.Edge))
+                  * Mathf.InverseLerp(7f, 16f, speed)
+                  * (1f - Mathf.InverseLerp(s.carveSlip, s.skidSlip, motor.SlipSpeed))
+                : 0f;
+            carveLoad = Mathf.MoveTowards(carveLoad, cleanCarve, (cleanCarve > carveLoad ? 2.6f : 3.4f) * dt);
+            bool switchingEdge = carving && input.Steer * motor.Edge < -0.05f;
+            if (switchingEdge && carveLoad > 0.2f) reboundWindow = Mathf.Max(reboundWindow, 0.18f * carveLoad);
+            else reboundWindow = Mathf.Max(0f, reboundWindow - dt);
+
             // Crisper edge initiation at low/slalom speeds while staying weighted and smooth at high speed.
             float engageRate = s.edgeEngageRate * Mathf.Lerp(1.22f, 1f, Mathf.InverseLerp(4f, 16f, speed))
-                               * Mathf.Lerp(1f, 0.78f, powder);
-            motor.Edge = SkiPhysics.UpdateEdge(motor.Edge, input.Steer, engageRate, s.edgeReleaseRate, dt);
+                               * Mathf.Lerp(1f, 0.78f, powder)
+                               * Mathf.Lerp(1f, 0.72f, landingSettle)
+                               * (reboundWindow > 0f ? 1.18f : 1f);
+            float releaseRate = s.edgeReleaseRate * (switchingEdge ? 1f + 0.38f * carveLoad : 1f);
+            motor.Edge = SkiPhysics.UpdateEdge(motor.Edge, input.Steer, engageRate, releaseRate, dt);
             float wobble = !motor.Braking && !herringbone && !motor.WingOpen
-                ? SkiPhysics.SpeedWobble(speed, motor.Edge, wobbleClock, snow.Ice) * (Kind == MoveKind.Ski ? 1f : 0.6f)
+                ? SkiPhysics.SpeedWobble(speed, motor.Edge, wobbleClock, snow.Ice)
+                  * (Kind == MoveKind.Ski ? 1f : 0.6f) * (1f - landingSettle)
                 : 0f;
             motor.YawRate = motor.Edge * SkiPhysics.GroundTurnRate(s, speed, motor.Braking)
                             * (1f - s.tuckTurnPenalty * motor.Tuck)
@@ -117,15 +162,18 @@ namespace Mountain
             motor.SlipSpeed = Mathf.Abs(local.x);
 
             // Flat skis can drift a little sideways; set on edge, they bite (skis lock slightly harder onto groomed snow).
+            float loadScale = Kind != MoveKind.Sled
+                ? Mathf.Lerp(0.86f, 1.14f, Mathf.InverseLerp(0.65f, 1.35f, supportLoad))
+                : 1f;
             float hardpackLock = Kind == MoveKind.Ski && !motor.Braking ? Mathf.Lerp(1f, 1.08f, groomed * Mathf.Abs(motor.Edge)) : 1f;
-            float bite = (motor.Braking ? s.brakeGrip : s.edgeGrip * SkiPhysics.EdgeBite(motor.Edge) * hardpackLock) * snow.Grip;
+            float bite = (motor.Braking ? s.brakeGrip : s.edgeGrip * SkiPhysics.EdgeBite(motor.Edge) * hardpackLock * loadScale) * snow.Grip;
             local = SkiPhysics.ApplyEdgeGrip(local, bite,
                                              motor.Braking ? 0f : SkiPhysics.SlipRetention(s, local.x, motor.Edge, speed), dt);
 
             // A wide snowboard planes earlier and floats more cleanly in deep powder than narrow skis.
             float floatSpeed = Kind == MoveKind.Snowboard ? speed * 1.18f : speed;
             float powderFloat = SkiPhysics.PowderFloat(floatSpeed, powder);
-            float normalAccel = Mathf.Abs(Vector3.Dot(Physics.gravity, normal)) * (1f - 0.14f * powderFloat);
+            float normalAccel = Mathf.Abs(Vector3.Dot(Physics.gravity, normal)) * loadScale * (1f - 0.14f * powderFloat);
             float extraDecel = SkiPhysics.BrakeDeceleration(s, motor.BrakeAmount, speed)
                                + (motor.Braking ? 0f : SkiPhysics.SkidDeceleration(s, motor.SlipSpeed, motor.Edge, speed));
             local.y = SkiPhysics.ApplyResistance(local.y,
@@ -154,7 +202,10 @@ namespace Mountain
                 body.AddForce(-Vector3.ProjectOnPlane(Physics.gravity, normal), ForceMode.Acceleration);
             }
 
-            body.linearVelocity = right * local.x + forward * local.y + Vector3.Project(velocity, normal);
+            var finalVelocity = right * local.x + forward * local.y + Vector3.Project(velocity, normal);
+            body.linearVelocity = finalVelocity;
+            prevSnowVelocity = finalVelocity;
+            prevSnowPosition = pos;
 
             // A strong wind pushes the rider around a little from the side (along the skis the drag has it).
             body.AddForce(right * (Vector3.Dot(motor.Wind, right) * 0.035f), ForceMode.Acceleration);
@@ -173,6 +224,13 @@ namespace Mountain
         /// <summary>In the air: spin with steer, flip with Shift + W/S, grab with Q.</summary>
         void TickAir(RiderMotor motor, RiderInput input, float dt)
         {
+            wasOnSnow = false;
+            lastAirTime = Time.fixedTime;
+            supportLoad = 1f;
+            carveLoad = 0f;
+            reboundWindow = 0f;
+            landingSettle = 0f;
+
             if (motor.Wingsuit)
             {
                 jumpBuffer = 0f;

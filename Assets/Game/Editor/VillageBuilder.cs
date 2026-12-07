@@ -34,6 +34,7 @@ namespace Mountain.EditorTools
             }
             material.SetColor("_DayColor", day);
             material.SetColor("_NightColor", night);
+            EditorUtility.SetDirty(material);
             return material;
         }
 
@@ -54,7 +55,7 @@ namespace Mountain.EditorTools
             post = material("LampSteel", new Color(0.3f, 0.33f, 0.38f), 0.5f);
             MakeLook();
             window = Glow(folder, "WindowGlow", new Color(0.22f, 0.3f, 0.38f), new Color(1.45f, 0.58f, 0.17f));
-            lampGlow = Glow(folder, "StreetGlow", new Color(0.8f, 0.76f, 0.6f), new Color(5f, 3.4f, 1.6f));
+            lampGlow = Glow(folder, "StreetGlow", new Color(0.8f, 0.76f, 0.6f), new Color(2.6f, 0.74f, 0.1f));
             Material Plaster(string name, Color c) => material(name, c, 0.05f);
 
             // The street runs along z: +z leads to the lift. Buildings stand on both sides, facing it.

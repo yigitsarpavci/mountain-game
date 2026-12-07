@@ -449,6 +449,7 @@ namespace Mountain.EditorTools
         public static void DressMaterials(string folder)
         {
             var surface = Shader.Find("Mountain/Surface");
+            var snowCap = Shader.Find("Mountain/SnowCap");
             if (!surface)
             {
                 Debug.LogError("Mountain/Surface shader is missing: materials keep URP Lit.");
@@ -464,6 +465,24 @@ namespace Mountain.EditorTools
                 {
                     material.SetFloat("_Glass", material.name == "WindowGlow" ? 1f : 0f);
                     EditorUtility.SetDirty(material);
+                    continue;
+                }
+                bool isSnowCap = material.name == "SnowCap" && snowCap;
+                if (isSnowCap && (shader == "Universal Render Pipeline/Lit" || material.shader == surface || material.shader == snowCap))
+                {
+                    if (shader == "Universal Render Pipeline/Lit" && !Plain(material)) continue;
+                    var lookCap = LookFor(material.name);
+                    material.shader = snowCap;
+                    material.SetFloat("_DetailSize", lookCap.size);
+                    material.SetFloat("_DetailRelief", lookCap.relief);
+                    material.SetFloat("_Variation", lookCap.variation);
+                    material.SetFloat("_RoughVariation", lookCap.gloss);
+                    material.SetFloat("_Scatter", lookCap.scatter);
+                    material.SetColor("_ScatterColor", lookCap.scatterColour);
+                    material.SetFloat("_WarmHeightMin", 0.75f);
+                    material.SetFloat("_WarmHeightMax", 1.45f);
+                    EditorUtility.SetDirty(material);
+                    dressed++;
                     continue;
                 }
                 if (shader == "Universal Render Pipeline/Lit")
