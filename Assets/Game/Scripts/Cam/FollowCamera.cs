@@ -267,7 +267,9 @@ namespace Mountain
 
             // Smooth the offset, not the world position: smoothing the position would make the
             // camera fall further behind the faster you go, which hides the speed.
-            smoothOffset = (smoothOffset - offset).sqrMagnitude > 900f
+            // Paused (the start menu) or not yet placed: there is no time to ease in, so go straight
+            // there, or the view would stay inside the rider's back.
+            smoothOffset = (smoothOffset - offset).sqrMagnitude > 900f || smoothOffset == Vector3.zero || Time.deltaTime <= 0f
                 ? offset
                 : Vector3.SmoothDamp(smoothOffset, offset, ref smoothVelocity, 0.1f);
 
