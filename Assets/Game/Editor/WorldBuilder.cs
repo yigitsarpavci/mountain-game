@@ -439,6 +439,115 @@ namespace Mountain.EditorTools
                 Plant(Range(minX, maxX), Range(minZ, maxZ), random.NextDouble() < 0.4 ? Range(0.28f, 0.55f) : Range(0.7f, 1.25f), random.Next(3));
         }
 
+        /// <summary>
+        /// Felled spruce stumps with bark ridges, flared roots, growth-ring cut tops and drifted
+        /// snow caps, scattered along wooded piste margins, the village woodline and forest glades.
+        /// Placed under "Trees" after BuildRocks so existing tree and rock placements never shift,
+        /// and culled past TreeDetail via PlainPine so distant frames pay zero triangles or draws.
+        /// </summary>
+        public static void BuildStumps(string folder, Material bark, Material snowCap,
+                                       System.Func<string, Color, float, Material> makeMaterial)
+        {
+            var stumpCut = makeMaterial("StumpCut", Color.white, 0.08f);
+            stumpCut.SetTexture("_BaseMap", MakeStumpRingTexture(folder));
+            EditorUtility.SetDirty(stumpCut);
+
+            (Mesh body, Mesh cut) Stump(string name, float radius, float height, int seed, float snow)
+            {
+                var (body, cut) = MakeStumpMesh(radius, height, seed, snow);
+                var savedBody = SaveMesh(folder, name, body);
+                var savedCut = SaveMesh(folder, name + "Cut", cut);
+                // Stumps are low ground detail: drop them beyond TreeDetail so far forests stay lean.
+                plainPines[savedBody] = null;
+                plainPines[savedCut] = null;
+                return (savedBody, savedCut);
+            }
+            var variants = new[]
+            {
+                Stump("TreeStumpA", 0.36f, 0.62f, 1, 0.62f),
+                Stump("TreeStumpB", 0.30f, 0.72f, 2, 0.46f)
+            };
+
+            var existing = GameObject.Find("Trees");
+            var parent = existing ? existing.transform : new GameObject("Trees").transform;
+            var random = new System.Random(43);
+            float Range(float a, float b) => a + (float)random.NextDouble() * (b - a);
+
+            int placed = 0;
+            bool Place(float x, float z, float scale)
+            {
+                var at = new Vector2(x, z);
+                if (!MountainShape.Map.Treeline(x, z) || Occupied(x, z)) return false;
+                if (!Occupancy.Free(at, 0.95f * scale)) return false;
+                var slope = MountainShape.Normal(x, z);
+                if (slope.y < 0.78f) return false;
+                Occupancy.Claim(at, 0.95f * scale);
+
+                var go = new GameObject("Tree Stump");
+                go.transform.SetParent(parent);
+                // Seated on the lowest snow around the root flare so downhill roots stay buried.
+                float footRadius = 0.48f * scale, ground = MountainShape.Height(x, z);
+                for (int k = 0; k < 6; k++)
+                {
+                    float a = k * Mathf.PI / 3f;
+                    ground = Mathf.Min(ground, MountainShape.Height(x + Mathf.Cos(a) * footRadius, z + Mathf.Sin(a) * footRadius));
+                }
+                go.transform.position = new Vector3(x, ground - 0.04f, z);
+                go.transform.rotation = Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(Vector3.up, slope), 0.25f)
+                                        * Quaternion.Euler(Range(-3f, 3f), Range(0f, 360f), Range(-3f, 3f));
+                go.transform.localScale = new Vector3(scale * Range(0.92f, 1.12f), scale * Range(0.85f, 1.18f), scale * Range(0.92f, 1.12f));
+                var variant = variants[random.Next(variants.Length)];
+                go.AddComponent<MeshFilter>().sharedMesh = variant.body;
+                go.AddComponent<MeshRenderer>().sharedMaterials = new[] { bark, snowCap };
+                var top = new GameObject("Cut Top");
+                top.transform.SetParent(go.transform, false);
+                top.AddComponent<MeshFilter>().sharedMesh = variant.cut;
+                top.AddComponent<MeshRenderer>().sharedMaterial = stumpCut;
+                go.AddComponent<Obstacle>();
+                var collider = go.AddComponent<CapsuleCollider>();
+                collider.radius = 0.36f;
+                collider.height = 0.85f;
+                collider.center = new Vector3(0f, 0.35f, 0f);
+                placed++;
+                return true;
+            }
+
+            // 1. Cleared run margins where trees were felled along wooded pistes.
+            foreach (var piste in MountainShape.Pistes)
+            {
+                for (float s = 60f; s < piste.Length - 40f; s += 135f)
+                {
+                    var centre = piste.PointAt(s);
+                    var dir = piste.DirectionAt(s);
+                    var side = new Vector2(dir.y, -dir.x);
+                    foreach (float sign in new[] { -1f, 1f })
+                    {
+                        if (random.NextDouble() > 0.45) continue;
+                        var spot = centre + side * (sign * (piste.HalfWidth + Range(8f, 20f)));
+                        Place(spot.x, spot.y, Range(0.85f, 1.3f));
+                    }
+                }
+            }
+
+            // 2. A few felled firewood stumps along the treeline edge outside the village.
+            var map = MountainShape.Map;
+            for (int i = 0; i < 48; i++)
+            {
+                float a = Range(0f, Mathf.PI * 2f);
+                float r = map.VillageRadius + Range(26f, 52f);
+                Place(map.Village.x + Mathf.Cos(a) * r, map.Village.y + Mathf.Sin(a) * r, Range(0.9f, 1.35f));
+            }
+
+            // 3. Natural scatter in forest glades across the playable area.
+            float reach = MountainShape.PlayEdge + 15f;
+            float minX = -reach - map.WestExtra, maxX = reach + map.EastExtra;
+            float minZ = -reach - map.SouthExtra, maxZ = reach + map.NorthExtra;
+            float wider = (maxX - minX) * (maxZ - minZ) / ((maxX + reach) * 2f * reach);
+            int target = Mathf.RoundToInt(220f * wider);
+            for (int attempt = 0; attempt < 2400 * wider && placed < target; attempt++)
+                Place(Range(minX, maxX), Range(minZ, maxZ), Range(0.8f, 1.35f));
+        }
+
         public static void BuildRocks(string folder, Material stone)
         {
             var fallback = SaveMesh(folder, "Rock", MakeRockMesh());
@@ -720,15 +829,30 @@ namespace Mountain.EditorTools
             }
             else
             {
-                // The trunk, thinning upward.
-                for (int i = 0; i < 6; i++)
+                // The trunk: root-flared where it meets the snow, smooth-shaded and thinning upward.
+                const int trunkSides = 7;
+                int trunkStart = corners[0].Count;
+                float flareTop = Mathf.Min(0.95f * tallness, foot);
+                for (int i = 0; i < trunkSides; i++)
                 {
-                    float a1 = i * Mathf.PI / 3f, a2 = (i + 1) * Mathf.PI / 3f;
-                    Vector3 low1 = Ring(a1, 0.24f * girth, 0f), low2 = Ring(a2, 0.24f * girth, 0f);
-                    Vector3 high1 = Ring(a1, 0.07f * girth, crown), high2 = Ring(a2, 0.07f * girth, crown);
-                    int v = corners[0].Count;
-                    corners[0].Add(low1); corners[0].Add(low2); corners[0].Add(high2); corners[0].Add(high1);
-                    parts[0].AddRange(new[] { v, v + 3, v + 1, v + 1, v + 3, v + 2 });
+                    float a = i * Mathf.PI * 2f / trunkSides;
+                    float rootLobe = 1f + 0.14f * Mathf.Cos(a * 3f + seed * 1.1f);
+                    corners[0].Add(Ring(a, 0.34f * girth * rootLobe, 0f));
+                }
+                for (int i = 0; i < trunkSides; i++)
+                    corners[0].Add(Ring(i * Mathf.PI * 2f / trunkSides, 0.22f * girth, flareTop));
+                for (int i = 0; i < trunkSides; i++)
+                    corners[0].Add(Ring(i * Mathf.PI * 2f / trunkSides, 0.07f * girth, crown));
+                for (int band = 0; band < 2; band++)
+                {
+                    int lowRow = trunkStart + band * trunkSides;
+                    int highRow = lowRow + trunkSides;
+                    for (int i = 0; i < trunkSides; i++)
+                    {
+                        int next = (i + 1) % trunkSides;
+                        int b0 = lowRow + i, b1 = lowRow + next, t0 = highRow + i, t1 = highRow + next;
+                        parts[0].AddRange(new[] { b0, t0, b1, b1, t0, t1 });
+                    }
                 }
                 // A thin dark heart, so the sky does not show through the middle of the crown.
                 Skirt(1, foot + 0.1f, crown * 0.74f, 0.92f * girth, 9, 0.28f, 0.2f);
@@ -786,6 +910,319 @@ namespace Mountain.EditorTools
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
             return mesh;
+        }
+
+        /// <summary>
+        /// Procedural concentric growth-ring texture for sawn stump tops: warm heartwood fading
+        /// to pale sapwood, wobbled annual latewood rings, radial drying checks and a dark bark rim.
+        /// </summary>
+        static Texture2D MakeStumpRingTexture(string folder)
+        {
+            const int size = 256;
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, true)
+            {
+                name = "StumpRings",
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Trilinear,
+                anisoLevel = 4
+            };
+            var pixels = new Color[size * size];
+            var heart = new Color(0.58f, 0.39f, 0.21f);
+            var sap = new Color(0.77f, 0.62f, 0.42f);
+            var late = new Color(0.35f, 0.21f, 0.10f);
+            var rim = new Color(0.22f, 0.14f, 0.09f);
+            var crack = new Color(0.14f, 0.08f, 0.05f);
+            float[] checkAngles = { 0.42f, 2.38f, 4.12f, 5.52f };
+
+            for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                float u = (x + 0.5f) / size, v = (y + 0.5f) / size;
+                float dx = (u - 0.52f) * 2f, dy = (v - 0.48f) * 2f;
+                float r = Mathf.Sqrt(dx * dx + dy * dy);
+                float ang = Mathf.Atan2(dy, dx);
+                float warp = 0.042f * Mathf.Sin(ang * 3f + 0.7f)
+                           + 0.026f * Mathf.Sin(ang * 5f - 1.2f)
+                           + 0.015f * Mathf.Sin(ang * 8f + 2.1f)
+                           + (Mathf.PerlinNoise(u * 5.5f + 3.1f, v * 5.5f + 7.4f) - 0.5f) * 0.06f;
+                float rr = Mathf.Max(0f, r + warp);
+
+                // Annual growth rings: wider near the pith, tighter toward the sapwood.
+                float ringPos = rr * 13f + rr * rr * 4.5f;
+                int ringIdx = Mathf.FloorToInt(ringPos);
+                float frac = ringPos - ringIdx;
+                float band = Mathf.SmoothStep(0.66f, 0.89f, frac) * (1f - Mathf.SmoothStep(0.90f, 1.0f, frac));
+                float ringVar = 0.72f + 0.28f * Mathf.Abs(Mathf.Sin(ringIdx * 12.9898f));
+
+                Color c = Color.Lerp(heart, sap, Mathf.SmoothStep(0.28f, 0.78f, rr));
+                c = Color.Lerp(c, late, band * ringVar * 0.78f);
+                // Dark pith spot at the very centre.
+                c = Color.Lerp(c, late, (1f - Mathf.SmoothStep(0f, 0.065f, rr)) * 0.7f);
+
+                // Subtle medullary rays and fine saw-kerf texture across the cut face.
+                float rays = (Mathf.PerlinNoise(Mathf.Cos(ang) * 9f + 11f, Mathf.Sin(ang) * 9f + 17f) - 0.5f) * 0.09f;
+                float saw = Mathf.Sin((u * 0.85f + v * 0.52f) * 190f) * 0.022f;
+                float grain = (Mathf.PerlinNoise(u * 38f + 2f, v * 38f + 5f) - 0.5f) * 0.06f;
+                c *= 1f + rays + saw + grain;
+
+                // Radial heartwood drying checks radiating part-way from centre.
+                for (int k = 0; k < checkAngles.Length; k++)
+                {
+                    float delta = Mathf.Abs(Mathf.DeltaAngle(ang * Mathf.Rad2Deg, checkAngles[k] * Mathf.Rad2Deg)) * Mathf.Deg2Rad;
+                    float arc = delta * Mathf.Max(rr, 0.06f);
+                    float reach = k % 2 == 0 ? 0.76f : 0.54f;
+                    float width = Mathf.Lerp(0.015f, 0.002f, Mathf.Clamp01(rr / reach));
+                    if (rr < reach && arc < width)
+                    {
+                        float strength = (1f - arc / width) * (1f - Mathf.SmoothStep(reach * 0.7f, reach, rr));
+                        c = Color.Lerp(c, crack, strength * 0.85f);
+                    }
+                }
+
+                // Cambium and inner bark transition around the outer edge.
+                c = Color.Lerp(c, rim, Mathf.SmoothStep(0.87f, 0.96f, rr));
+                pixels[y * size + x] = new Color(Mathf.Clamp01(c.r), Mathf.Clamp01(c.g), Mathf.Clamp01(c.b), 1f);
+            }
+            texture.SetPixels(pixels);
+            texture.Apply(true);
+            string path = $"{folder}/StumpRings.asset";
+            AssetDatabase.DeleteAsset(path);
+            AssetDatabase.CreateAsset(texture, path);
+            return texture;
+        }
+
+        /// <summary>
+        /// A felled spruce stump split into two lean shared meshes: a UV-free body (bark ridges,
+        /// buried buttress root flare, bark rim bevel and wind-drifted snow pillow) that matches
+        /// pine vertex layout when merged, and a UV-mapped sawn cut top for the growth-ring texture.
+        /// </summary>
+        static (Mesh body, Mesh cut) MakeStumpMesh(float radius, float height, int seed, float snowCoverage)
+        {
+            var rng = new System.Random(seed * 97 + 13);
+            float Range(float low, float high) => low + (float)rng.NextDouble() * (high - low);
+
+            int rootCount = 5 + (seed & 1);
+            var rootAngles = new float[rootCount];
+            var rootStrength = new float[rootCount];
+            for (int k = 0; k < rootCount; k++)
+            {
+                rootAngles[k] = (k + Range(-0.22f, 0.22f)) * (Mathf.PI * 2f / rootCount);
+                rootStrength[k] = Range(0.75f, 1.25f);
+            }
+            float phaseA = Range(0f, Mathf.PI * 2f);
+            float phaseB = Range(0f, Mathf.PI * 2f);
+            float phaseC = Range(0f, Mathf.PI * 2f);
+            float cutAngle = Range(0f, Mathf.PI * 2f);
+            float cosCut = Mathf.Cos(cutAngle), sinCut = Mathf.Sin(cutAngle);
+            const float tilt = 0.085f;
+            const float yBase = -0.24f;
+
+            float BarkRadius(float angle, float t)
+            {
+                float flare = Mathf.Pow(1f - Mathf.Clamp01(t / 0.78f), 2f);
+                float roots = 0f;
+                for (int k = 0; k < rootCount; k++)
+                {
+                    float d = Mathf.DeltaAngle(angle * Mathf.Rad2Deg, rootAngles[k] * Mathf.Rad2Deg) * Mathf.Deg2Rad;
+                    roots += Mathf.Exp(-(d * d) / 0.14f) * rootStrength[k];
+                }
+                roots = Mathf.Min(1.35f, roots);
+                float ridges = 0.068f * Mathf.Sin(angle * 8f + phaseA + t * 0.45f)
+                             + 0.045f * Mathf.Sin(angle * 5f + phaseB - t * 0.3f)
+                             + 0.025f * Mathf.Cos(angle * 11f + phaseC);
+                float taper = Mathf.Lerp(1.05f, 0.93f, t);
+                return radius * (taper + flare * (0.14f + 0.56f * roots) + ridges);
+            }
+
+            float CutY(float x, float z) => height + (x * cosCut + z * sinCut) * tilt;
+            var cutNormal = new Vector3(-cosCut * tilt, 1f, -sinCut * tilt).normalized;
+
+            var barkVerts = new List<Vector3>();
+            var barkNorms = new List<Vector3>();
+            var barkTris = new List<int>();
+            var snowVerts = new List<Vector3>();
+            var snowNorms = new List<Vector3>();
+            var snowTris = new List<int>();
+            var cutVerts = new List<Vector3>();
+            var cutNorms = new List<Vector3>();
+            var cutUvs = new List<Vector2>();
+            var cutTris = new List<int>();
+
+            static void ComputeSmoothNormals(List<Vector3> v, List<int> t, int startVert, int countVert, int startTri, List<Vector3> n)
+            {
+                var acc = new Vector3[countVert];
+                for (int i = startTri; i < t.Count; i += 3)
+                {
+                    int a = t[i] - startVert, b = t[i + 1] - startVert, c = t[i + 2] - startVert;
+                    if (a < 0 || b < 0 || c < 0 || a >= countVert || b >= countVert || c >= countVert) continue;
+                    var fn = Vector3.Cross(v[t[i + 1]] - v[t[i]], v[t[i + 2]] - v[t[i]]);
+                    acc[a] += fn; acc[b] += fn; acc[c] += fn;
+                }
+                for (int i = 0; i < countVert; i++)
+                    n[startVert + i] = acc[i].sqrMagnitude > 1e-10f ? acc[i].normalized : Vector3.up;
+            }
+
+            // ----- Body submesh 0: ridged bark wall with buttress root flare + cut-edge bark bevel -----
+            const int sides = 16;
+            int stride = sides + 1;
+            float[] tRings = { 0f, 0.24f, 0.48f, 0.75f, 1f };
+            for (int r = 0; r < tRings.Length; r++)
+            for (int i = 0; i <= sides; i++)
+            {
+                float a = i * Mathf.PI * 2f / sides;
+                float rad = BarkRadius(a, tRings[r]);
+                float px = Mathf.Cos(a) * rad, pz = Mathf.Sin(a) * rad;
+                float py = Mathf.Lerp(yBase, CutY(px, pz), tRings[r]);
+                barkVerts.Add(new Vector3(px, py, pz));
+                barkNorms.Add(Vector3.up);
+            }
+            for (int r = 0; r + 1 < tRings.Length; r++)
+            for (int i = 0; i < sides; i++)
+            {
+                int b0 = r * stride + i, b1 = b0 + 1, t0 = b0 + stride, t1 = t0 + 1;
+                barkTris.Add(b0); barkTris.Add(t0); barkTris.Add(b1);
+                barkTris.Add(b1); barkTris.Add(t0); barkTris.Add(t1);
+            }
+            int wallVerts = barkVerts.Count;
+            ComputeSmoothNormals(barkVerts, barkTris, 0, wallVerts, 0, barkNorms);
+            for (int r = 0; r < tRings.Length; r++)
+            {
+                int first = r * stride, last = first + sides;
+                barkNorms[first] = barkNorms[last] = (barkNorms[first] + barkNorms[last]).normalized;
+            }
+
+            // Crisp bark bevel framing the sawn wood top so the bark shows real thickness.
+            int bevelStart = barkVerts.Count;
+            for (int i = 0; i <= sides; i++)
+            {
+                float a = i * Mathf.PI * 2f / sides;
+                float ca = Mathf.Cos(a), sa = Mathf.Sin(a);
+                float rOut = BarkRadius(a, 1f), rIn = rOut * 0.915f;
+                var bn = Vector3.Lerp(new Vector3(ca, 0f, sa), cutNormal, 0.65f).normalized;
+                float ox = ca * rOut, oz = sa * rOut, ix = ca * rIn, iz = sa * rIn;
+                barkVerts.Add(new Vector3(ox, CutY(ox, oz), oz));
+                barkNorms.Add(bn);
+                barkVerts.Add(new Vector3(ix, CutY(ix, iz) + 0.009f, iz));
+                barkNorms.Add(bn);
+            }
+            for (int i = 0; i < sides; i++)
+            {
+                int b0 = bevelStart + i * 2, t0 = b0 + 1, b1 = b0 + 2, t1 = b0 + 3;
+                barkTris.Add(b0); barkTris.Add(t0); barkTris.Add(b1);
+                barkTris.Add(b1); barkTris.Add(t0); barkTris.Add(t1);
+            }
+
+            // ----- Cut mesh: ring-textured sawn top -----
+            float maxCutR = 0.01f;
+            for (int i = 0; i < sides; i++)
+                maxCutR = Mathf.Max(maxCutR, BarkRadius(i * Mathf.PI * 2f / sides, 1f) * 0.92f);
+            cutVerts.Add(new Vector3(0f, CutY(0f, 0f) + 0.013f, 0f));
+            cutNorms.Add(cutNormal);
+            cutUvs.Add(new Vector2(0.5f, 0.5f));
+            for (int ring = 0; ring < 2; ring++)
+            {
+                float frac = ring == 0 ? 0.52f : 1f;
+                float lift = ring == 0 ? 0.011f : 0.009f;
+                for (int i = 0; i < sides; i++)
+                {
+                    float a = i * Mathf.PI * 2f / sides;
+                    float rad = BarkRadius(a, 1f) * 0.92f * frac;
+                    float px = Mathf.Cos(a) * rad, pz = Mathf.Sin(a) * rad;
+                    cutVerts.Add(new Vector3(px, CutY(px, pz) + lift, pz));
+                    cutNorms.Add(cutNormal);
+                    cutUvs.Add(new Vector2(0.5f + px / maxCutR * 0.46f, 0.5f + pz / maxCutR * 0.46f));
+                }
+            }
+            for (int i = 0; i < sides; i++)
+            {
+                int next = (i + 1) % sides;
+                int in0 = 1 + i, in1 = 1 + next;
+                int out0 = 1 + sides + i, out1 = 1 + sides + next;
+                cutTris.Add(0); cutTris.Add(in1); cutTris.Add(in0);
+                cutTris.Add(in0); cutTris.Add(in1); cutTris.Add(out1);
+                cutTris.Add(in0); cutTris.Add(out1); cutTris.Add(out0);
+            }
+
+            // ----- Body submesh 1: wind-drifted sculpted snow cap resting on part of the cut top -----
+            const int snowSides = 12;
+            float snowAng = cutAngle + Range(-0.35f, 0.35f);
+            var dir = new Vector2(Mathf.Cos(snowAng), Mathf.Sin(snowAng));
+            var perp = new Vector2(-dir.y, dir.x);
+            float shift = radius * Mathf.Lerp(0.42f, 0.24f, snowCoverage);
+            float aLen = radius * Mathf.Lerp(0.62f, 0.80f, snowCoverage);
+            float bWid = radius * Mathf.Lerp(0.84f, 0.98f, snowCoverage);
+            float peak = Mathf.Lerp(0.11f, 0.16f, snowCoverage);
+
+            Vector3 SnowPoint(float phi, float rho, bool tuckUnder)
+            {
+                float wobble = 1f + 0.09f * Mathf.Sin(phi * 3f + seed * 1.7f) + 0.05f * Mathf.Cos(phi * 5f - seed);
+                var pt = dir * shift + dir * (Mathf.Cos(phi) * aLen * rho * wobble) + perp * (Mathf.Sin(phi) * bWid * rho * wobble);
+                float dist = pt.magnitude;
+                float sa = Mathf.Atan2(pt.y, pt.x);
+                float rRim = BarkRadius(sa, 1f);
+                float rimBlend = Mathf.SmoothStep(rRim * 0.82f, rRim * 0.98f, dist);
+                float limit = rRim + (tuckUnder ? -0.01f : Mathf.Lerp(-0.02f, 0.036f, rho));
+                if (dist > limit && dist > 1e-4f) pt *= limit / dist;
+                float baseY = CutY(pt.x, pt.y) + 0.009f;
+                float offsetY;
+                if (tuckUnder) offsetY = Mathf.Lerp(-0.004f, -0.055f, rimBlend);
+                else if (rho >= 0.999f) offsetY = Mathf.Lerp(-0.002f, -0.038f, rimBlend);
+                else offsetY = peak * Mathf.Sqrt(Mathf.Max(0f, 1f - rho * rho));
+                return new Vector3(pt.x, baseY + offsetY, pt.y);
+            }
+
+            snowVerts.Add(SnowPoint(0f, 0f, false));
+            snowNorms.Add(Vector3.up);
+            (float rho, bool tuck)[] snowRings = { (0.48f, false), (0.84f, false), (1f, false), (0.94f, true) };
+            for (int r = 0; r < snowRings.Length; r++)
+            for (int i = 0; i < snowSides; i++)
+            {
+                float phi = i * Mathf.PI * 2f / snowSides;
+                snowVerts.Add(SnowPoint(phi, snowRings[r].rho, snowRings[r].tuck));
+                snowNorms.Add(Vector3.up);
+            }
+            for (int i = 0; i < snowSides; i++)
+            {
+                int next = (i + 1) % snowSides;
+                snowTris.Add(0); snowTris.Add(1 + next); snowTris.Add(1 + i);
+            }
+            for (int r = 0; r + 1 < snowRings.Length; r++)
+            {
+                int row0 = 1 + r * snowSides, row1 = row0 + snowSides;
+                for (int i = 0; i < snowSides; i++)
+                {
+                    int next = (i + 1) % snowSides;
+                    int in0 = row0 + i, in1 = row0 + next, out0 = row1 + i, out1 = row1 + next;
+                    snowTris.Add(in0); snowTris.Add(in1); snowTris.Add(out1);
+                    snowTris.Add(in0); snowTris.Add(out1); snowTris.Add(out0);
+                }
+            }
+            ComputeSmoothNormals(snowVerts, snowTris, 0, snowVerts.Count, 0, snowNorms);
+
+            // Body mesh (bark + snow): positions & normals only so merged pine cells add zero UV/tangent overhead.
+            int snowOffset = barkVerts.Count;
+            for (int k = 0; k < snowTris.Count; k++) snowTris[k] += snowOffset;
+            var bodyVerts = new List<Vector3>(barkVerts.Count + snowVerts.Count);
+            bodyVerts.AddRange(barkVerts);
+            bodyVerts.AddRange(snowVerts);
+            var bodyNorms = new List<Vector3>(bodyVerts.Count);
+            bodyNorms.AddRange(barkNorms);
+            bodyNorms.AddRange(snowNorms);
+            var body = new Mesh();
+            body.SetVertices(bodyVerts);
+            body.SetNormals(bodyNorms);
+            body.subMeshCount = 2;
+            body.SetTriangles(barkTris, 0);
+            body.SetTriangles(snowTris, 1);
+            body.RecalculateBounds();
+
+            var cut = new Mesh();
+            cut.SetVertices(cutVerts);
+            cut.SetNormals(cutNorms);
+            cut.SetUVs(0, cutUvs);
+            cut.SetTriangles(cutTris, 0);
+            cut.RecalculateBounds();
+            return (body, cut);
         }
 
         /// <summary>A jagged boulder: a squashed octahedron with each corner pushed around.</summary>

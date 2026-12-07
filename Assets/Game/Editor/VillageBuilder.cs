@@ -22,6 +22,7 @@ namespace Mountain.EditorTools
         static int houses;
         static readonly Dictionary<Vector3, Mesh> boxMeshes = new();
         static Mesh cone, pyramid, dome, gem, benchModel, barrelModel;
+        static Mesh lampPlinth, lampBase, lampShaft, lampCollar, lanternFrame, lanternGlass, lanternSnow;
 
         static Material Glow(string folder, string name, Color day, Color night)
         {
@@ -501,10 +502,9 @@ namespace Mountain.EditorTools
                 Box(house, red, new Vector3(turn * 0.002f, 1.32f, front + 0.22f), new Vector3(0.07f, 0.24f, 0.02f))
                     .localRotation = Quaternion.Euler(0f, 0f, turn);
             // A lantern by the door and a little fir in a tub at each side.
-            Box(house, iron, new Vector3(1.18f, 2.2f, front + 0.17f), new Vector3(0.05f, 0.05f, 0.3f));
-            Box(house, lampGlow, new Vector3(1.18f, 2f, front + 0.28f), new Vector3(0.15f, 0.24f, 0.15f));
-            Shape(house, iron, pyramid, new Vector3(1.18f, 2.12f, front + 0.28f), Quaternion.Euler(0f, 45f, 0f), new Vector3(0.17f, 0.13f, 0.17f));
-            Box(house, iron, new Vector3(1.18f, 1.86f, front + 0.28f), new Vector3(0.18f, 0.04f, 0.18f));
+            Box(house, iron, new Vector3(1.18f, 2.25f, front + 0.15f), new Vector3(0.042f, 0.042f, 0.28f));
+            Rail(house, iron, new Vector3(1.18f, 2.42f, front + 0.03f), new Vector3(1.18f, 2.25f, front + 0.24f), 0.028f);
+            Lantern(house, new Vector3(1.18f, 1.85f, front + 0.28f), 0.72f, false);
             foreach (float x in new[] { -1.38f, 1.38f })
             {
                 Tiled(house, deck, new Vector3(x, 0.22f, front + 0.42f), new Vector3(0.48f, 0.44f, 0.48f));
@@ -753,8 +753,7 @@ namespace Mountain.EditorTools
             foreach (float x in new[] { -1.75f, 1.75f })
             {
                 Box(stall, beam, new Vector3(x, 1.9f, 0.45f), new Vector3(0.09f, 1.6f, 0.09f));
-                Box(stall, lampGlow, new Vector3(x * 0.9f, 2.36f, 0.5f), new Vector3(0.16f, 0.24f, 0.16f));
-                Box(stall, iron, new Vector3(x * 0.9f, 2.5f, 0.5f), new Vector3(0.2f, 0.05f, 0.2f));
+                Lantern(stall, new Vector3(x * 0.9f, 2.21f, 0.5f), 0.75f, false);
             }
             LightString(stall, new Vector3(-1.85f, 2.55f, 1f), new Vector3(1.85f, 2.55f, 1f), 0.18f, 12);
             Mug(stall, new Vector3(1.35f, 1.17f, 0.25f));
@@ -852,19 +851,26 @@ namespace Mountain.EditorTools
             light.intensity = 3f;
         }
 
-        /// <summary>An iron lamp post with a four-sided lantern and a cap of snow.</summary>
+        /// <summary>A tapered wrought-iron lamp post on a chamfered stone base, with collar, framed lantern and snow cap.</summary>
         static void Lamp(Transform parent, Vector3 foot, float tall)
         {
-            Tiled(parent, ledge, foot + Vector3.up * 0.12f, new Vector3(0.34f, 0.24f, 0.34f));
-            Box(parent, post, foot + Vector3.up * (tall * 0.5f), new Vector3(0.11f, tall, 0.11f));
             Solid(parent, "Lamp Post", foot + Vector3.up * (tall * 0.5f), new Vector3(0.34f, tall, 0.34f));
-            Box(parent, iron, foot + Vector3.up * (tall + 0.02f), new Vector3(0.3f, 0.05f, 0.3f));
-            Box(parent, lampGlow, foot + Vector3.up * (tall + 0.2f), new Vector3(0.23f, 0.3f, 0.23f));
-            foreach (float x in new[] { -0.125f, 0.125f })
-            foreach (float z in new[] { -0.125f, 0.125f })
-                Box(parent, iron, foot + new Vector3(x, tall + 0.2f, z), new Vector3(0.03f, 0.34f, 0.03f));
-            Shape(parent, iron, pyramid, foot + Vector3.up * (tall + 0.36f), Quaternion.Euler(0f, 45f, 0f), new Vector3(0.3f, 0.19f, 0.3f));
-            Shape(parent, snow, pyramid, foot + Vector3.up * (tall + 0.47f), Quaternion.Euler(0f, 45f, 0f), new Vector3(0.14f, 0.1f, 0.14f));
+            Shape(parent, ledge, lampPlinth, foot, Quaternion.identity, Vector3.one);
+            Shape(parent, iron, lampBase, foot, Quaternion.identity, Vector3.one);
+            float shaftHeight = Mathf.Max(0.4f, tall - 0.88f);
+            Shape(parent, iron, lampShaft, foot + Vector3.up * 0.76f, Quaternion.identity, new Vector3(1f, shaftHeight, 1f));
+            var head = foot + Vector3.up * tall;
+            Shape(parent, iron, lampCollar, head, Quaternion.identity, Vector3.one);
+            Lantern(parent, head, 1f, true);
+        }
+
+        /// <summary>A flared four-sided iron lantern with corner bars, overhanging bell cap, glowing glass and optional snow.</summary>
+        static void Lantern(Transform parent, Vector3 baseAt, float scale, bool snowy)
+        {
+            var s = Vector3.one * scale;
+            Shape(parent, iron, lanternFrame, baseAt, Quaternion.identity, s);
+            Shape(parent, lampGlow, lanternGlass, baseAt, Quaternion.identity, s);
+            if (snowy) Shape(parent, snow, lanternSnow, baseAt, Quaternion.identity, s);
         }
 
         /// <summary>A wire of little bulbs sagging between two points, mostly warm white.</summary>
@@ -928,9 +934,8 @@ namespace Mountain.EditorTools
                 Solid(arch, "Arch Foot", new Vector3(x, 1.2f, 0f), new Vector3(0.75f, 2.4f, 0.75f));
                 Box(arch, snow, new Vector3(x, 0.85f, 0f), new Vector3(0.7f, 0.1f, 0.7f));
                 Rail(arch, beam, new Vector3(x, 3.5f, 0f), new Vector3(x + inward * 1.45f, 4.9f, 0f), 0.2f);
-                Box(arch, iron, new Vector3(x + inward * 1.9f, 4.7f, 0f), new Vector3(0.025f, 0.35f, 0.025f));
-                Box(arch, lampGlow, new Vector3(x + inward * 1.9f, 4.36f, 0f), new Vector3(0.22f, 0.32f, 0.22f));
-                Box(arch, iron, new Vector3(x + inward * 1.9f, 4.55f, 0f), new Vector3(0.32f, 0.07f, 0.32f));
+                Box(arch, iron, new Vector3(x + inward * 1.9f, 4.74f, 0f), new Vector3(0.028f, 0.16f, 0.028f));
+                Lantern(arch, new Vector3(x + inward * 1.9f, 4.16f, 0f), 0.95f, false);
                 // A flag on top of each post: the colours of Bulgaria, or red and white.
                 Box(arch, post, new Vector3(x, 7.3f, 0f), new Vector3(0.08f, 2f, 0.08f));
                 var bands = bansko ? new[] { snow, shutters[1], red } : new[] { red, snow, red };
@@ -1016,6 +1021,13 @@ namespace Mountain.EditorTools
             pyramid = Cone(4);
             dome = Dome();
             gem = Gem();
+            lampPlinth = LampPlinthMesh();
+            lampBase = LampBaseMesh();
+            lampShaft = LampShaftMesh();
+            lampCollar = LampCollarMesh();
+            lanternFrame = LanternFrameMesh();
+            lanternGlass = LanternGlassMesh();
+            lanternSnow = LanternSnowMesh();
             benchModel = PropModels.LoadBench();
             barrelModel = PropModels.LoadBarrel();
             plankMap = Draw("ChaletPlanks", PlankPixel);
@@ -1264,6 +1276,289 @@ namespace Mountain.EditorTools
             foreach (float z in new[] { -0.5f, 0.5f })
                 faces.Add(new[] { new Vector3(x, 0f, 0f), new Vector3(0f, y, 0f), new Vector3(0f, 0f, z) });
             return Faceted(faces);
+        }
+
+        // ----- procedural meshes for alpine street lamps and lanterns (shared across every lamp) -----
+
+        static Mesh FinishMesh(string name, List<Vector3> verts, List<Vector3> norms, List<Vector2> uvs, List<int> tris)
+        {
+            var mesh = new Mesh { name = name };
+            mesh.SetVertices(verts);
+            mesh.SetNormals(norms);
+            mesh.SetUVs(0, uvs);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateTangents();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        /// <summary>
+        /// Appends a lathed solid of revolution along +Y from (y, radius) rings, with sharp horizontal
+        /// creases between bands so architectural bevels and collars catch light cleanly.
+        /// </summary>
+        static void AddLathe(List<Vector3> verts, List<Vector3> norms, List<Vector2> uvs, List<int> tris,
+                             int sides, (float y, float r)[] rings, float angleOffset,
+                             bool smoothAround, bool capBottom, bool capTop)
+        {
+            float step = Mathf.PI * 2f / sides;
+            float flatFactor = smoothAround ? 1f : Mathf.Cos(Mathf.PI / sides);
+
+            for (int k = 0; k + 1 < rings.Length; k++)
+            {
+                var r0 = rings[k];
+                var r1 = rings[k + 1];
+                float dy = r1.y - r0.y, dr = (r1.r - r0.r) * flatFactor;
+                float len = Mathf.Sqrt(dy * dy + dr * dr);
+                if (len < 1e-5f) continue;
+                float nr = dy / len, ny = -dr / len;
+                float perim = (r0.r + r1.r) * Mathf.PI;
+
+                if (smoothAround)
+                {
+                    int start = verts.Count;
+                    for (int i = 0; i <= sides; i++)
+                    {
+                        float a = angleOffset + i * step;
+                        float ca = Mathf.Cos(a), sa = Mathf.Sin(a);
+                        var n = new Vector3(ca * nr, ny, sa * nr).normalized;
+                        float u = i / (float)sides * perim;
+                        verts.Add(new Vector3(ca * r0.r, r0.y, sa * r0.r));
+                        norms.Add(n);
+                        uvs.Add(new Vector2(u, r0.y));
+                        verts.Add(new Vector3(ca * r1.r, r1.y, sa * r1.r));
+                        norms.Add(n);
+                        uvs.Add(new Vector2(u, r1.y));
+                    }
+                    for (int i = 0; i < sides; i++)
+                    {
+                        int b0 = start + i * 2, t0 = b0 + 1, b1 = b0 + 2, t1 = b0 + 3;
+                        tris.Add(b0); tris.Add(t0); tris.Add(b1);
+                        tris.Add(b1); tris.Add(t0); tris.Add(t1);
+                    }
+                }
+                else
+                {
+                    for (int i = 0; i < sides; i++)
+                    {
+                        float a0 = angleOffset + i * step, a1 = a0 + step, am = a0 + step * 0.5f;
+                        float c0 = Mathf.Cos(a0), s0 = Mathf.Sin(a0), c1 = Mathf.Cos(a1), s1 = Mathf.Sin(a1);
+                        var n = new Vector3(Mathf.Cos(am) * nr, ny, Mathf.Sin(am) * nr).normalized;
+                        float u0 = i / (float)sides * perim, u1 = (i + 1) / (float)sides * perim;
+                        int v = verts.Count;
+                        verts.Add(new Vector3(c0 * r0.r, r0.y, s0 * r0.r)); norms.Add(n); uvs.Add(new Vector2(u0, r0.y));
+                        verts.Add(new Vector3(c0 * r1.r, r1.y, s0 * r1.r)); norms.Add(n); uvs.Add(new Vector2(u0, r1.y));
+                        verts.Add(new Vector3(c1 * r0.r, r0.y, s1 * r0.r)); norms.Add(n); uvs.Add(new Vector2(u1, r0.y));
+                        verts.Add(new Vector3(c1 * r1.r, r1.y, s1 * r1.r)); norms.Add(n); uvs.Add(new Vector2(u1, r1.y));
+                        tris.Add(v); tris.Add(v + 1); tris.Add(v + 2);
+                        tris.Add(v + 2); tris.Add(v + 1); tris.Add(v + 3);
+                    }
+                }
+            }
+
+            void AddCap(float y, float r, bool top)
+            {
+                if (r < 1e-4f) return;
+                int center = verts.Count;
+                var n = top ? Vector3.up : Vector3.down;
+                verts.Add(new Vector3(0f, y, 0f));
+                norms.Add(n);
+                uvs.Add(Vector2.zero);
+                for (int i = 0; i <= sides; i++)
+                {
+                    float a = angleOffset + i * step;
+                    float px = Mathf.Cos(a) * r, pz = Mathf.Sin(a) * r;
+                    verts.Add(new Vector3(px, y, pz));
+                    norms.Add(n);
+                    uvs.Add(new Vector2(px, pz));
+                }
+                for (int i = 0; i < sides; i++)
+                {
+                    int c0 = center + 1 + i, c1 = c0 + 1;
+                    if (top) { tris.Add(center); tris.Add(c1); tris.Add(c0); }
+                    else { tris.Add(center); tris.Add(c0); tris.Add(c1); }
+                }
+            }
+            if (capBottom) AddCap(rings[0].y, rings[0].r, false);
+            if (capTop) AddCap(rings[rings.Length - 1].y, rings[rings.Length - 1].r, true);
+        }
+
+        /// <summary>Appends a four-sided tapered iron bar between two points, oriented radially.</summary>
+        static void AddStrut(List<Vector3> verts, List<Vector3> norms, List<Vector2> uvs, List<int> tris,
+                             Vector3 a, Vector3 b, float widthA, float widthB, Vector3 radialHint)
+        {
+            var delta = b - a;
+            float len = delta.magnitude;
+            if (len < 1e-5f) return;
+            var axis = delta / len;
+            var right = Vector3.Cross(axis, radialHint);
+            if (right.sqrMagnitude < 1e-6f) right = Vector3.Cross(axis, Vector3.right);
+            right.Normalize();
+            var fwd = Vector3.Cross(right, axis).normalized;
+
+            float ha = widthA * 0.5f, hb = widthB * 0.5f;
+            var offsets = new[] { right + fwd, -right + fwd, -right - fwd, right - fwd };
+            for (int f = 0; f < 4; f++)
+            {
+                var o0 = offsets[f];
+                var o1 = offsets[(f + 1) & 3];
+                Vector3 p00 = a + o0 * ha, p01 = b + o0 * hb, p10 = a + o1 * ha, p11 = b + o1 * hb;
+                var n = Vector3.Cross(p01 - p00, p10 - p00).normalized;
+                int v = verts.Count;
+                verts.Add(p00); norms.Add(n); uvs.Add(new Vector2(0f, 0f));
+                verts.Add(p01); norms.Add(n); uvs.Add(new Vector2(0f, len));
+                verts.Add(p10); norms.Add(n); uvs.Add(new Vector2(widthA, 0f));
+                verts.Add(p11); norms.Add(n); uvs.Add(new Vector2(widthB, len));
+                tris.Add(v); tris.Add(v + 1); tris.Add(v + 2);
+                tris.Add(v + 2); tris.Add(v + 1); tris.Add(v + 3);
+            }
+        }
+
+        /// <summary>Chamfered octagonal stone plinth sitting at the foot of each street lamp.</summary>
+        static Mesh LampPlinthMesh()
+        {
+            var v = new List<Vector3>(); var n = new List<Vector3>(); var uv = new List<Vector2>(); var t = new List<int>();
+            AddLathe(v, n, uv, t, 8, new[]
+            {
+                (-0.05f, 0.195f), (0.13f, 0.19f), (0.18f, 0.155f)
+            }, Mathf.PI / 8f, smoothAround: false, capBottom: false, capTop: true);
+            return FinishMesh("LampPlinth", v, n, uv, t);
+        }
+
+        /// <summary>Moulded cast-iron pedestal base with flared skirt and waist collar.</summary>
+        static Mesh LampBaseMesh()
+        {
+            var v = new List<Vector3>(); var n = new List<Vector3>(); var uv = new List<Vector2>(); var t = new List<int>();
+            AddLathe(v, n, uv, t, 8, new[]
+            {
+                (0.16f, 0.148f), (0.205f, 0.148f), (0.22f, 0.132f),
+                (0.35f, 0.102f), (0.62f, 0.088f),
+                (0.65f, 0.110f), (0.685f, 0.110f), (0.715f, 0.082f),
+                (0.78f, 0.068f)
+            }, Mathf.PI / 8f, smoothAround: true, capBottom: false, capTop: false);
+            return FinishMesh("LampBase", v, n, uv, t);
+        }
+
+        /// <summary>Unit-height tapered octagonal iron shaft (scaled in Y to match any lamp height).</summary>
+        static Mesh LampShaftMesh()
+        {
+            var v = new List<Vector3>(); var n = new List<Vector3>(); var uv = new List<Vector2>(); var t = new List<int>();
+            AddLathe(v, n, uv, t, 8, new[]
+            {
+                (0f, 0.068f), (0.5f, 0.055f), (1f, 0.044f)
+            }, Mathf.PI / 8f, smoothAround: true, capBottom: false, capTop: false);
+            return FinishMesh("LampShaft", v, n, uv, t);
+        }
+
+        /// <summary>Upper neck collar, flared capital and four corner scroll brackets under the lantern.</summary>
+        static Mesh LampCollarMesh()
+        {
+            var v = new List<Vector3>(); var n = new List<Vector3>(); var uv = new List<Vector2>(); var t = new List<int>();
+            AddLathe(v, n, uv, t, 8, new[]
+            {
+                (-0.27f, 0.048f), (-0.25f, 0.072f), (-0.22f, 0.072f), (-0.20f, 0.047f),
+                (-0.12f, 0.045f), (-0.07f, 0.062f), (-0.02f, 0.105f), (0.008f, 0.118f)
+            }, Mathf.PI / 8f, smoothAround: true, capBottom: false, capTop: false);
+
+            foreach (float sx in new[] { -1f, 1f })
+            foreach (float sz in new[] { -1f, 1f })
+            {
+                var hint = new Vector3(sx, 0f, sz);
+                var low = new Vector3(sx * 0.048f, -0.22f, sz * 0.048f);
+                var mid = new Vector3(sx * 0.095f, -0.105f, sz * 0.095f);
+                var top = new Vector3(sx * 0.116f, 0.008f, sz * 0.116f);
+                AddStrut(v, n, uv, t, low, mid, 0.022f, 0.020f, hint);
+                AddStrut(v, n, uv, t, mid, top, 0.020f, 0.022f, hint);
+            }
+            return FinishMesh("LampCollar", v, n, uv, t);
+        }
+
+        /// <summary>Four-sided wrought-iron lantern cage: base tray, flared mullions, overhanging bell cap and finial.</summary>
+        static Mesh LanternFrameMesh()
+        {
+            const float Sq = 1.41421356f;
+            var v = new List<Vector3>(); var n = new List<Vector3>(); var uv = new List<Vector2>(); var t = new List<int>();
+            AddLathe(v, n, uv, t, 4, new[]
+            {
+                (0.0f, 0.112f * Sq), (0.015f, 0.132f * Sq), (0.042f, 0.132f * Sq), (0.052f, 0.116f * Sq)
+            }, Mathf.PI / 4f, smoothAround: false, capBottom: true, capTop: true);
+
+            foreach (float sx in new[] { -1f, 1f })
+            foreach (float sz in new[] { -1f, 1f })
+                AddStrut(v, n, uv, t,
+                         new Vector3(sx * 0.114f, 0.040f, sz * 0.114f),
+                         new Vector3(sx * 0.164f, 0.366f, sz * 0.164f),
+                         0.024f, 0.026f, new Vector3(sx, 0f, sz));
+
+            AddLathe(v, n, uv, t, 4, new[]
+            {
+                (0.352f, 0.162f * Sq), (0.368f, 0.178f * Sq), (0.382f, 0.215f * Sq), (0.398f, 0.212f * Sq),
+                (0.448f, 0.132f * Sq), (0.502f, 0.068f * Sq), (0.520f, 0.044f * Sq),
+                (0.535f, 0.060f * Sq), (0.555f, 0.036f * Sq), (0.625f, 0.005f * Sq)
+            }, Mathf.PI / 4f, smoothAround: false, capBottom: true, capTop: true);
+            return FinishMesh("LanternFrame", v, n, uv, t);
+        }
+
+        /// <summary>Tapered four-sided glowing glass inset inside the lantern mullions.</summary>
+        static Mesh LanternGlassMesh()
+        {
+            const float Sq = 1.41421356f;
+            var v = new List<Vector3>(); var n = new List<Vector3>(); var uv = new List<Vector2>(); var t = new List<int>();
+            AddLathe(v, n, uv, t, 4, new[]
+            {
+                (0.048f, 0.102f * Sq), (0.356f, 0.150f * Sq)
+            }, Mathf.PI / 4f, smoothAround: false, capBottom: true, capTop: true);
+            return FinishMesh("LanternGlass", v, n, uv, t);
+        }
+
+        /// <summary>Soft sculpted snow cap settled on the lantern bell hood around its finial.</summary>
+        static Mesh LanternSnowMesh()
+        {
+            const int sides = 8;
+            var v = new List<Vector3>(); var uv = new List<Vector2>(); var t = new List<int>();
+            // Five rings from lower eave lip over the bell hood to a collar around the vent neck.
+            (float y, float cornerR, float midR)[] rings =
+            {
+                (0.390f, 0.298f, 0.212f),
+                (0.414f, 0.312f, 0.228f),
+                (0.462f, 0.212f, 0.165f),
+                (0.512f, 0.105f, 0.088f),
+                (0.512f, 0.056f, 0.044f)
+            };
+            int stride = sides + 1;
+            for (int r = 0; r < rings.Length; r++)
+            for (int i = 0; i <= sides; i++)
+            {
+                float a = Mathf.PI / 4f + i * Mathf.PI * 2f / sides;
+                bool corner = (i & 1) == 0;
+                float rad = corner ? rings[r].cornerR : rings[r].midR;
+                float droop = r == 1 && !corner ? -0.008f : 0f;
+                float px = Mathf.Cos(a) * rad, pz = Mathf.Sin(a) * rad;
+                v.Add(new Vector3(px, rings[r].y + droop, pz));
+                uv.Add(new Vector2(px, pz));
+            }
+            for (int r = 0; r + 1 < rings.Length; r++)
+            for (int i = 0; i < sides; i++)
+            {
+                int b0 = r * stride + i, b1 = b0 + 1, t0 = b0 + stride, t1 = t0 + 1;
+                t.Add(b0); t.Add(t0); t.Add(b1);
+                t.Add(b1); t.Add(t0); t.Add(t1);
+            }
+            var mesh = new Mesh { name = "LanternSnow" };
+            mesh.SetVertices(v);
+            mesh.SetUVs(0, uv);
+            mesh.SetTriangles(t, 0);
+            mesh.RecalculateNormals();
+            // Stitch smooth normals across the wrap seam so no shading line runs down one corner.
+            var smooth = mesh.normals;
+            for (int r = 0; r < rings.Length; r++)
+            {
+                int a = r * stride, b = a + sides;
+                smooth[a] = smooth[b] = (smooth[a] + smooth[b]).normalized;
+            }
+            mesh.SetNormals(smooth);
+            mesh.RecalculateTangents();
+            mesh.RecalculateBounds();
+            return mesh;
         }
 
         static Transform Shape(Transform parent, Material material, Mesh mesh, Vector3 position, Quaternion rotation, Vector3 scale)

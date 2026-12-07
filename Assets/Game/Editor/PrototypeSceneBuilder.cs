@@ -154,10 +154,12 @@ namespace Mountain.EditorTools
             PisteKitBuilder.Build(MakeMaterial, flake);
 
             // Mounted last, so woods and boulders keep clear of everything built above.
-            WorldBuilder.BuildForest(Folder, bark, pine, MakeMaterial("SnowCap", new Color(0.86f, 0.9f, 0.96f), 0.1f));
+            var snowCap = MakeMaterial("SnowCap", new Color(0.86f, 0.9f, 0.96f), 0.1f);
+            WorldBuilder.BuildForest(Folder, bark, pine, snowCap);
             WorldBuilder.BuildRocks(Folder, MakeMaterial("Stone", new Color(0.3f, 0.31f, 0.34f), 0.1f));
+            WorldBuilder.BuildStumps(Folder, bark, snowCap, MakeMaterial);
             // The same snow, carried on past the edge of the map.
-            BeyondBuilder.Build(Folder, snow, SnowTileMetres, bark, pine, MakeMaterial("SnowCap", new Color(0.86f, 0.9f, 0.96f), 0.1f));
+            BeyondBuilder.Build(Folder, snow, SnowTileMetres, bark, pine, snowCap);
             WorldBuilder.BuildBoundary(MakeMaterial("Net", new Color(0.9f, 0.36f, 0.03f), 0.1f),
                                        MakeMaterial("SignPost", new Color(0.24f, 0.17f, 0.1f), 0.1f));
 

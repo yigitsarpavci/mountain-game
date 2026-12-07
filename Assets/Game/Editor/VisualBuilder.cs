@@ -383,6 +383,8 @@ namespace Mountain.EditorTools
                 return Kind(size: 0.9f, relief: 0.45f, grain: 0.85f, variation: 0.18f, gloss: 0.35f, snow: 0.35f);
             if (Is("CasinoWood", "CasinoTimber", "VillageDoor", "SignWood", "LogEnd", "Saddle"))
                 return Kind(size: 0.9f, relief: 0.35f, grain: 0.85f, variation: 0.12f, gloss: 0.3f);
+            if (Is("StumpCut"))
+                return Kind(size: 0.35f, relief: 0.25f, grain: 0f, variation: 0.1f, gloss: 0.25f);
 
             // Stone and render: rough, mottled, snow on every ledge and boulder top.
             if (Is("Stone")) return Kind(size: 1.4f, relief: 0.9f, variation: 0.3f, gloss: 0.3f, snow: 0.92f, cavity: 0.2f);
