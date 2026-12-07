@@ -53,7 +53,7 @@ namespace Mountain.EditorTools
             door = material("VillageDoor", new Color(0.18f, 0.1f, 0.06f), 0.2f);
             post = material("LampSteel", new Color(0.3f, 0.33f, 0.38f), 0.5f);
             MakeLook();
-            window = Glow(folder, "WindowGlow", new Color(0.22f, 0.3f, 0.38f), new Color(3.1f, 1.85f, 0.65f));
+            window = Glow(folder, "WindowGlow", new Color(0.22f, 0.3f, 0.38f), new Color(1.45f, 0.58f, 0.17f));
             lampGlow = Glow(folder, "StreetGlow", new Color(0.8f, 0.76f, 0.6f), new Color(5f, 3.4f, 1.6f));
             Material Plaster(string name, Color c) => material(name, c, 0.05f);
 

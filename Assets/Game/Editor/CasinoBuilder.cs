@@ -143,7 +143,7 @@ namespace Mountain.EditorTools
             snowCap = material("SnowCap", new Color(0.86f, 0.9f, 0.96f), 0.1f);
             bulbOn = Glow("BulbOn", new Color(2.6f, 1.8f, 0.5f), new Color(3.4f, 2.3f, 0.6f));
             bulbOff = Glow("BulbOff", new Color(0.2f, 0.13f, 0.05f), new Color(0.24f, 0.16f, 0.06f));
-            window = Glow("WindowGlow", new Color(0.22f, 0.3f, 0.38f), new Color(3.1f, 1.85f, 0.65f));
+            window = Glow("WindowGlow", new Color(0.22f, 0.3f, 0.38f), new Color(1.45f, 0.58f, 0.17f));
             carpet = material("CasinoCarpet", Color.white, 0.02f);
             carpet.SetTexture("_BaseMap", Carpet());
             carpet.SetTextureScale("_BaseMap", new Vector2(Width / 1.6f, Depth / 1.6f));
