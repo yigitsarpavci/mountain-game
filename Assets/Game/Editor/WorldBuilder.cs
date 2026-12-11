@@ -360,16 +360,28 @@ namespace Mountain.EditorTools
                    || (new Vector2(x, z) - MountainShape.Map.HeliDrop).magnitude < 22f;
         }
 
-        public static void BuildForest(string folder, Material bark, Material pine, Material snowCap)
+        /// <summary>Spruce meshes drawn instanced near the eye (TreeInstancer) instead of fused.</summary>
+        public static bool IsInstancedTree(MeshRenderer renderer) =>
+            renderer.TryGetComponent<MeshFilter>(out var filter) && filter.sharedMesh && instancedTrees.Contains(filter.sharedMesh);
+        static readonly HashSet<Mesh> instancedTrees = new();
+
+        public static void BuildForest(string folder, Material bark, Material pine, Material snowCap,
+                                       Material needles = null, Material treeSnow = null)
         {
             plainPines.Clear();
-            Mesh Pine(string name, float girth, float tallness, int shape)
+            instancedTrees.Clear();
+            // The Blender spruces (Models/Blender) when they are there; the built-in pines if not.
+            bool modelled = needles && treeSnow && SpruceModels.Available;
+            Mesh Pine(string name, string modelName, float girth, float tallness, int shape)
             {
-                var full = SaveMesh(folder, name, MakePineMesh(girth, tallness, shape));
+                var model = modelled ? SpruceModels.Load(modelName) : null;
+                var full = SaveMesh(folder, name, model ? model : MakePineMesh(girth, tallness, shape));
                 plainPines[full] = MakePineMesh(girth, tallness, shape, true);
+                if (model) instancedTrees.Add(full);
                 return full;
             }
-            var kinds = new[] { Pine("PineTree", 1f, 1.12f, 1), Pine("PineSlim", 0.7f, 1.38f, 2), Pine("PineBroad", 1.2f, 0.9f, 3) };
+            var kinds = new[] { Pine("PineTree", "SpruceTree", 1f, 1.12f, 1), Pine("PineSlim", "SpruceSlim", 0.7f, 1.38f, 2),
+                                Pine("PineBroad", "SpruceBroad", 1.2f, 0.9f, 3) };
             var parent = new GameObject("Trees").transform;
             var random = new System.Random(7);       // fixed seed: same forest every build
             float Range(float a, float b) => a + (float)random.NextDouble() * (b - a);
@@ -400,7 +412,10 @@ namespace Mountain.EditorTools
                 go.transform.localScale = new Vector3(scale * Range(0.9f, 1.1f), scale * Range(0.88f, 1.16f), scale * Range(0.9f, 1.1f));
                 go.AddComponent<MeshFilter>().sharedMesh = kinds[kind];
                 // Most carry snow on their tips; some have shed it.
-                go.AddComponent<MeshRenderer>().sharedMaterials = new[] { bark, pine, random.NextDouble() < 0.7 ? snowCap : pine };
+                bool snowy = random.NextDouble() < 0.7;
+                go.AddComponent<MeshRenderer>().sharedMaterials = instancedTrees.Contains(kinds[kind])
+                    ? new[] { bark, pine, snowy ? treeSnow : pine, needles }
+                    : new[] { bark, pine, snowy ? snowCap : pine };
                 go.AddComponent<Obstacle>();
                 var trunk = go.AddComponent<CapsuleCollider>();
                 trunk.radius = 0.3f;

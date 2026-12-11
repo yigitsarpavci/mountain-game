@@ -42,6 +42,9 @@ Shader "Mountain/Surface"
         _ScanStrength ("Scanned strength", Range(0, 1)) = 1
         _ScanAlbedoMean ("Scanned albedo mean (linear)", Vector) = (0.214, 0.214, 0.214, 1)
         _ScanRoughMean ("Scanned roughness mean", Range(0, 1)) = 0.5
+        // Needle cards (Blender spruce): the albedo's alpha cuts the twig outline.
+        [Toggle(_ALPHATEST_ON)] _AlphaClip ("Cut out by alpha", Float) = 0
+        _Cutoff ("Alpha cutoff", Range(0, 1)) = 0.5
         [HideInInspector] _Cull ("Cull", Float) = 2
     }
     SubShader
@@ -76,6 +79,7 @@ Shader "Mountain/Surface"
             half _ScanStrength;
             half _ScanRoughMean;
             half _Scanned;
+            half _Cutoff;
         CBUFFER_END
         ENDHLSL
 
@@ -91,6 +95,7 @@ Shader "Mountain/Surface"
             #pragma shader_feature_local _NORMALMAP
             #pragma shader_feature_local_fragment _EMISSION
             #pragma shader_feature_local_fragment _SCANNED
+            #pragma shader_feature_local_fragment _ALPHATEST_ON
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile _ _ADDITIONAL_LIGHTS
             #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
@@ -102,6 +107,7 @@ Shader "Mountain/Surface"
             #pragma multi_compile_fragment _ _MOUNTAIN_DISTANCE_FADE   // on only while DistanceCuller crossfades
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
             #pragma multi_compile_fog
+            #pragma multi_compile_instancing
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
@@ -143,7 +149,16 @@ Shader "Mountain/Surface"
                 #if defined(_NORMALMAP)
                     float4 tangentOS : TANGENT;
                 #endif
+                UNITY_VERTEX_INPUT_INSTANCE_ID
             };
+
+            // Instanced woods (TreeInstancer) lay their pattern in the world, like fused scenery,
+            // so no two trees of a kind come out alike; it is already world space there.
+            #if defined(UNITY_INSTANCING_ENABLED)
+                #define PATTERN_TO_WORLD(n, doNormalize) ((doNormalize) ? normalize(n) : (n))
+            #else
+                #define PATTERN_TO_WORLD(n, doNormalize) TransformObjectToWorldNormal(n, doNormalize)
+            #endif
 
             struct SurfaceVaryings
             {
@@ -165,14 +180,20 @@ Shader "Mountain/Surface"
             SurfaceVaryings Vert(SurfaceAttributes input)
             {
                 SurfaceVaryings o;
+                UNITY_SETUP_INSTANCE_ID(input);
                 VertexPositionInputs p = GetVertexPositionInputs(input.positionOS.xyz);
                 o.positionCS = p.positionCS;
                 o.positionWS = p.positionWS;
                 o.normalWS = TransformObjectToWorldNormal(input.normalOS);
                 o.uv = input.uv * _BaseMap_ST.xy + _BaseMap_ST.zw;
                 o.fog = ComputeFogFactor(p.positionCS.z);
-                o.positionOS = input.positionOS.xyz;
-                o.normalOS = input.normalOS;
+                #if defined(UNITY_INSTANCING_ENABLED)
+                    o.positionOS = p.positionWS;
+                    o.normalOS = o.normalWS;
+                #else
+                    o.positionOS = input.positionOS.xyz;
+                    o.normalOS = input.normalOS;
+                #endif
                 #if defined(_NORMALMAP)
                     o.tangentWS = float4(TransformObjectToWorldDir(input.tangentOS.xyz), input.tangentOS.w * GetOddNegativeScale());
                 #endif
@@ -194,16 +215,25 @@ Shader "Mountain/Surface"
                 return (alongU * g.x + alongV * (g.y * stretch)) * weight;
             }
 
-            half4 Frag(SurfaceVaryings i) : SV_Target
+            half4 Frag(SurfaceVaryings i, FRONT_FACE_TYPE face : FRONT_FACE_SEMANTIC) : SV_Target
             {
                 DistanceFade(i.positionCS);     // near/far woods crossfading (DistanceCuller)
                 float3 baseN = normalize(i.normalWS);
+                #if defined(_ALPHATEST_ON)
+                    // Two-sided needle cards: the underside of a bough faces down, so it takes
+                    // no snow and the shade of the bough above it.
+                    baseN = IS_FRONT_VFACE(face, baseN, -baseN);
+                #endif
                 float3 toEye = GetCameraPositionWS() - i.positionWS;
                 float distanceToEye = length(toEye);
                 float3 viewDir = toEye / max(distanceToEye, 1e-4);
                 half night = saturate((half)_MountainNight);
 
-                half3 albedo = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).rgb * _BaseColor.rgb;
+                half4 albedoAlpha = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv);
+                #if defined(_ALPHATEST_ON)
+                    clip(albedoAlpha.a - _Cutoff);
+                #endif
+                half3 albedo = albedoAlpha.rgb * _BaseColor.rgb;
                 float3 normal = baseN;
                 #if defined(_NORMALMAP)
                     half3 normalTS = UnpackNormalScale(SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, i.uv), _BumpScale);
@@ -252,7 +282,7 @@ Shader "Mountain/Surface"
                         slope += ProjectedSlope(p, dpdx, dpdy, float3(0, 0, 1), float3(1, 0, 0), inverseSize, stretch, h, (half)w.y);
                     #endif
                     height = lerp(0.5h, h, saturate(relief * 4.0h));
-                    float3 slopeWS = TransformObjectToWorldNormal(slope, false);
+                    float3 slopeWS = PATTERN_TO_WORLD(slope, false);
                     slopeWS -= normal * dot(normal, slopeWS);       // keep it along the surface
                     normal = normalize(normal - slopeWS * (relief * 0.5));
                 }
@@ -313,7 +343,7 @@ Shader "Mountain/Surface"
                             scanN = nx * bw.x + ny * bw.y + nz * bw.z;
                         #endif
                         // Its tilt from the plain surface, added onto whatever relief is there already.
-                        float3 scanNWS = TransformObjectToWorldNormal(scanN);       // normalised
+                        float3 scanNWS = PATTERN_TO_WORLD(scanN, true);       // normalised
                         normal = normalize(normal + (scanNWS - baseN) * (float)scanW);
 
                         half3 ratio = scanAlbedo / max(_ScanAlbedoMean.rgb, 0.02h);
@@ -458,7 +488,10 @@ Shader "Mountain/Surface"
             HLSLPROGRAM
             #pragma vertex ShadowPassVertex
             #pragma fragment ShadowPassFragment
+            #pragma multi_compile_instancing
             #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
+            #pragma shader_feature_local _ALPHATEST_ON
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/SurfaceInput.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/Shaders/ShadowCasterPass.hlsl"
             ENDHLSL
         }
@@ -474,6 +507,9 @@ Shader "Mountain/Surface"
             HLSLPROGRAM
             #pragma vertex DepthOnlyVertex
             #pragma fragment DepthOnlyFragment
+            #pragma multi_compile_instancing
+            #pragma shader_feature_local _ALPHATEST_ON
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/SurfaceInput.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/Shaders/DepthOnlyPass.hlsl"
             ENDHLSL
         }
@@ -488,7 +524,10 @@ Shader "Mountain/Surface"
             HLSLPROGRAM
             #pragma vertex DepthNormalsVertex
             #pragma fragment DepthNormalsFragment
+            #pragma multi_compile_instancing
             #pragma multi_compile_fragment _ _GBUFFER_NORMALS_OCT
+            #pragma shader_feature_local _ALPHATEST_ON
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/SurfaceInput.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/Shaders/DepthNormalsPass.hlsl"
             ENDHLSL
         }

@@ -374,6 +374,8 @@ namespace Mountain.EditorTools
             // Trees: light through the needles, darker inside the crown, each wood its own green.
             // Their snow is mostly modelled; this only dusts the boughs that face straight up.
             if (Is("Pine", "FirGreen")) return Kind(variation: 0.35f, relief: 0f, gloss: 0.1f, snow: 0.6f, through: 0.6f, cavity: 0.6f);
+            if (Is("SpruceNeedles")) return Kind(variation: 0.3f, relief: 0f, gloss: 0.1f, snow: 0.16f, through: 0.6f, cavity: 0.35f);
+            if (Is("TreeSnow")) return Kind(size: 0.45f, relief: 0.3f, variation: 0.03f, gloss: 0.1f, snow: 1f, scatter: 0.35f, scatterColour: ice);
             if (Is("PineNeedles")) return Kind(variation: 0.25f, relief: 0f, through: 0.5f, cavity: 0.5f);
             if (Is("SnowCap")) return Kind(size: 0.45f, relief: 0.3f, variation: 0.03f, gloss: 0.1f, scatter: 0.35f, scatterColour: ice);
             if (Is("Bark", "LogBark")) return Kind(size: 0.45f, relief: 0.8f, grain: 0.7f, variation: 0.2f, gloss: 0.2f, cavity: 0.15f);

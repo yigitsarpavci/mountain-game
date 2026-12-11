@@ -39,7 +39,9 @@ namespace Mountain.EditorTools
         /// <summary>Adds the object that does the distance culling, once everything is built.</summary>
         public static void Finish()
         {
-            new GameObject("Distance Culler").AddComponent<DistanceCuller>().zones = zones.ToArray();
+            var culler = new GameObject("Distance Culler").AddComponent<DistanceCuller>();
+            culler.zones = zones.ToArray();
+            foreach (var instancer in Object.FindObjectsByType<TreeInstancer>(FindObjectsInactive.Include)) instancer.culler = culler;
             // Every material of the map exists by now, so this is where they get their final look.
             if (folderPath != null) VisualBuilder.DressMaterials(folderPath);
         }
@@ -55,7 +57,8 @@ namespace Mountain.EditorTools
             Cull(bounds, near, distance);
         }
 
-        public static void Cull(Bounds bounds, IReadOnlyList<Renderer> near, float distance, IReadOnlyList<Renderer> far = null)
+        /// <returns>The zone's index in the DistanceCuller.</returns>
+        public static int Cull(Bounds bounds, IReadOnlyList<Renderer> near, float distance, IReadOnlyList<Renderer> far = null)
         {
             var zone = new DistanceCuller.Zone { bounds = bounds, distance = distance, near = new Renderer[near.Count], far = new Renderer[far?.Count ?? 0] };
             for (int i = 0; i < near.Count; i++) { zone.near[i] = near[i]; zoned.Add(near[i]); }
@@ -66,6 +69,7 @@ namespace Mountain.EditorTools
                 far[i].enabled = false;     // so the two are never drawn together, even before play
             }
             zones.Add(zone);
+            return zones.Count - 1;
         }
 
         /// <summary>Whether a material's things need to cast shadows at all.</summary>
@@ -79,13 +83,18 @@ namespace Mountain.EditorTools
         /// <param name="take">Which pictures to fuse; all of them if not given.</param>
         /// <param name="farMesh">A plainer stand-in for a mesh, drawn instead beyond farDistance.</param>
         /// <param name="made">Receives the new renderers.</param>
+        /// <param name="instance">Which pictures to draw instanced near the eye (TreeInstancer) instead of
+        /// fusing their near picture; their far stand-ins are fused all the same.</param>
         public static int Merge(string folder, string name, IReadOnlyList<Transform> roots, float cellSize,
                                 System.Predicate<MeshRenderer> take = null, System.Func<Mesh, Mesh> farMesh = null,
-                                float farDistance = 0f, List<Renderer> made = null)
+                                float farDistance = 0f, List<Renderer> made = null, System.Predicate<MeshRenderer> instance = null)
         {
             var groups = new Dictionary<(Material, int, int, ShadowCastingMode), List<CombineInstance>>();
             var plain = new Dictionary<(Material, int, int, ShadowCastingMode), List<CombineInstance>>();
             var done = new List<MeshRenderer>();
+            // Instanced: one batch per mesh and set of materials, its trees listed cell by cell.
+            var batches = new Dictionary<string, (TreeInstancer.Batch batch, Dictionary<(int, int), List<Matrix4x4>> cells)>();
+            var instancedBounds = new Dictionary<(int, int), Bounds>();
             foreach (var root in roots)
                 foreach (var renderer in root.GetComponentsInChildren<MeshRenderer>(false))
                 {
@@ -99,13 +108,32 @@ namespace Mountain.EditorTools
                     var materials = renderer.sharedMaterials;
                     var mesh = Slim(filter.sharedMesh, renderer.transform);
                     var far = farMesh?.Invoke(mesh);
+                    bool instanced = instance != null && instance(renderer);
+                    if (instanced)
+                    {
+                        string batchKey = mesh.GetEntityId().ToString();
+                        foreach (var material in materials) batchKey += "/" + (material ? material.GetEntityId().ToString() : "-");
+                        if (!batches.TryGetValue(batchKey, out var entry))
+                        {
+                            var shadows = new ShadowCastingMode[materials.Length];
+                            for (int i = 0; i < materials.Length; i++)
+                                shadows[i] = Casts(materials[i]) ? renderer.shadowCastingMode : ShadowCastingMode.Off;
+                            batches[batchKey] = entry = (new TreeInstancer.Batch { mesh = mesh, materials = materials, shadows = shadows },
+                                                         new Dictionary<(int, int), List<Matrix4x4>>());
+                        }
+                        if (!entry.cells.TryGetValue((cx, cz), out var list)) entry.cells[(cx, cz)] = list = new List<Matrix4x4>();
+                        list.Add(renderer.transform.localToWorldMatrix);
+                        if (instancedBounds.TryGetValue((cx, cz), out var cellBounds)) cellBounds.Encapsulate(renderer.bounds);
+                        else cellBounds = renderer.bounds;
+                        instancedBounds[(cx, cz)] = cellBounds;
+                    }
                     for (int sub = 0; sub < mesh.subMeshCount && sub < materials.Length; sub++)
                     {
                         if (mesh.GetIndexCount(sub) == 0) continue;
                         var shadow = Casts(materials[sub]) ? renderer.shadowCastingMode : ShadowCastingMode.Off;
                         var key = (materials[sub], cx, cz, shadow);
                         var matrix = renderer.transform.localToWorldMatrix;
-                        Group(groups, key).Add(new CombineInstance { mesh = mesh, subMeshIndex = sub, transform = matrix });
+                        if (!instanced) Group(groups, key).Add(new CombineInstance { mesh = mesh, subMeshIndex = sub, transform = matrix });
                         // The stand-ins are only ever seen beyond the reach of the shadows.
                         if (far && sub < far.subMeshCount && far.GetIndexCount(sub) > 0)
                             Group(plain, (materials[sub], cx, cz, ShadowCastingMode.Off))
@@ -148,13 +176,42 @@ namespace Mountain.EditorTools
             Emit(groups, false);
             Emit(plain, true);
 
+            foreach (var cell in instancedBounds.Keys)
+                if (!cells.ContainsKey(cell)) cells[cell] = (new List<Renderer>(), new List<Renderer>());
+            var zoneOf = new Dictionary<(int, int), int>();
             if (farMesh != null)
-                foreach (var (near, far) in cells.Values)
+                foreach (var pair in cells)
                 {
-                    var bounds = near[0].bounds;
-                    foreach (var renderer in near) bounds.Encapsulate(renderer.bounds);
-                    Cull(bounds, near, farDistance, far);
+                    var (near, far) = pair.Value;
+                    bool haveBounds = instancedBounds.TryGetValue(pair.Key, out var bounds);
+                    foreach (var renderer in near)
+                    {
+                        if (haveBounds) bounds.Encapsulate(renderer.bounds);
+                        else { bounds = renderer.bounds; haveBounds = true; }
+                    }
+                    if (!haveBounds) continue;
+                    zoneOf[pair.Key] = Cull(bounds, near, farDistance, far);
                 }
+
+            if (batches.Count > 0)
+            {
+                var instancer = new GameObject(name + " (instanced)").AddComponent<TreeInstancer>();
+                var list = new List<TreeInstancer.Batch>();
+                foreach (var (batch, byCell) in batches.Values)
+                {
+                    var cellList = new List<TreeInstancer.Cell>();
+                    foreach (var pair in byCell)
+                        cellList.Add(new TreeInstancer.Cell
+                        {
+                            zone = zoneOf.TryGetValue(pair.Key, out int zone) ? zone : -1,
+                            bounds = instancedBounds[pair.Key],
+                            matrices = pair.Value.ToArray(),
+                        });
+                    batch.cells = cellList.ToArray();
+                    list.Add(batch);
+                }
+                instancer.batches = list.ToArray();
+            }
 
             foreach (var renderer in done)
             {

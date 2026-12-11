@@ -155,7 +155,8 @@ namespace Mountain.EditorTools
 
             // Mounted last, so woods and boulders keep clear of everything built above.
             var snowCap = MakeMaterial("SnowCap", new Color(0.86f, 0.9f, 0.96f), 0.1f);
-            WorldBuilder.BuildForest(Folder, bark, pine, snowCap);
+            WorldBuilder.BuildForest(Folder, bark, pine, snowCap, SpruceModels.NeedleMaterial(Folder),
+                                     MakeMaterial("TreeSnow", new Color(0.86f, 0.9f, 0.96f), 0.1f));
             WorldBuilder.BuildRocks(Folder, MakeMaterial("Stone", new Color(0.3f, 0.31f, 0.34f), 0.1f));
             WorldBuilder.BuildStumps(Folder, bark, snowCap, MakeMaterial);
             // The same snow, carried on past the edge of the map.
@@ -174,7 +175,8 @@ namespace Mountain.EditorTools
             }
             // Far woods are drawn with plainer pines.
             meshes += StaticMerger.Merge(Folder, "Trees", new[] { GameObject.Find("Trees").transform }, 190f,
-                                         farMesh: WorldBuilder.PlainPine, farDistance: TreeDetail);
+                                         farMesh: WorldBuilder.PlainPine, farDistance: TreeDetail,
+                                         instance: WorldBuilder.IsInstancedTree);
             meshes += CasinoBuilder.Optimise(Folder, casinoFloor);
             // Every lift's towers, ropes, stations and fences together, so neighbours share draws.
             var lifts = new System.Collections.Generic.List<Transform>();

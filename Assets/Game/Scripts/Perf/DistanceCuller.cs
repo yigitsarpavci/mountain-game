@@ -71,6 +71,10 @@ namespace Mountain
             far = Code(255 - amount, true);
         }
 
+        /// <summary>Whether a zone's near picture is drawn now, whole or dissolving (TreeInstancer).</summary>
+        public bool ShowsNear(int zone) =>
+            state != null && zone >= 0 && zone < state.Length && (state[zone] == 1 || blend[zone] > 0f);
+
         /// <summary>Switches every zone to suit an eye at this place, at once.</summary>
         public void Apply(Vector3 eye) => Apply(eye, 1f);
 
