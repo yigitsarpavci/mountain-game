@@ -22,7 +22,9 @@ namespace Mountain.EditorTools
         static int houses;
         static readonly Dictionary<Vector3, Mesh> boxMeshes = new();
         static Mesh cone, pyramid, dome, gem, benchModel, barrelModel, trail;
-        static Mesh[] drifts;
+        static Mesh[] drifts, icicleClumps;
+        // Chalet trimmings modelled in Blender (Tools/Blender/chalet_parts.py); null when missing.
+        static Mesh eaveSnow, ridgeSnow, balconyBoard, rafterEnd, chimneyHood, chimneyHoodSnow;
         static Mesh lampPlinth, lampBase, lampShaft, lampCollar, lanternFrame, lanternGlass, lanternSnow;
 
         static Material Glow(string folder, string name, Color day, Color night)
@@ -396,14 +398,49 @@ namespace Mountain.EditorTools
                 Box(frame, snow, white, new Vector3(ridge - 0.2f, 0.2f, cover)).localRotation = tilt;
                 // The snow ends in a soft rounded lip over the eaves.
                 var lip = white + tilt * new Vector3(0f, -0.01f, side * cover * 0.5f);
-                Rod(frame, snow, lip, 0.23f, ridge - 0.2f, Quaternion.Euler(0f, 0f, 90f));
+                if (eaveSnow)
+                {
+                    // A cornice that bulges over the edge and sags in tongues, a metre at a time.
+                    // The model reaches out along its -z and runs from x = -1 to 0.
+                    var end = white + tilt * new Vector3(0f, 0f, side * cover * 0.5f);
+                    float along = ridge - 0.2f;
+                    int pieces = Mathf.Max(1, Mathf.RoundToInt(along));
+                    float each = along / pieces;
+                    var turn = tilt * (side > 0f ? Quaternion.Euler(0f, 180f, 0f) : Quaternion.identity);
+                    for (int i = 0; i < pieces; i++)
+                    {
+                        float from = -along * 0.5f + i * each;
+                        Shape(frame, snow, eaveSnow, new Vector3(side > 0f ? from : from + each, end.y, end.z), turn, new Vector3(each, 1f, 1f));
+                    }
+                }
+                else
+                    Rod(frame, snow, lip, 0.23f, ridge - 0.2f, Quaternion.Euler(0f, 0f, 90f));
                 // Barge boards along the slope at both ends.
                 foreach (float end in new[] { -1f, 1f })
                     Tiled(frame, beam, at + new Vector3(end * (ridge * 0.5f + 0.03f), -0.03f, 0f), new Vector3(0.09f, 0.3f, run)).localRotation = tilt;
-                // Rafter ends showing under the eaves.
+                // Rafter ends showing under the eaves, carved with a curl at the tip.
                 for (float x = -length * 0.5f + 0.25f; x <= length * 0.5f - 0.2f; x += 0.95f)
-                    Box(frame, beam, new Vector3(x, height - 0.06f + rise * 0.3f / half, side * (half - 0.3f)),
-                        new Vector3(0.13f, 0.15f, 0.62f)).localRotation = tilt;
+                {
+                    var middle = new Vector3(x, height - 0.06f + rise * 0.3f / half, side * (half - 0.3f));
+                    if (rafterEnd)
+                        Shape(frame, beam, rafterEnd, middle - tilt * new Vector3(0f, 0f, side * 0.31f),
+                              tilt * (side > 0f ? Quaternion.Euler(0f, 180f, 0f) : Quaternion.identity), Vector3.one);
+                    else
+                        Box(frame, beam, middle, new Vector3(0.13f, 0.15f, 0.62f)).localRotation = tilt;
+                }
+                if (icicleClumps != null)
+                {
+                    // Clumps of icicles a metre wide, each its own length; none hang across the sign.
+                    for (float x = -ridge * 0.5f + 0.7f; x < ridge * 0.5f - 0.5f; x += 1.0f + (float)random.NextDouble() * 0.15f)
+                    {
+                        if (!streetGable && side > 0f && Mathf.Abs(x) - 0.5f < clearOfSign) continue;
+                        var clump = icicleClumps[random.Next(icicleClumps.Length)];
+                        if (!clump) continue;
+                        Shape(frame, ice, clump, new Vector3(x, height - 0.06f, side * (half - 0.05f)),
+                              Quaternion.Euler(0f, random.Next(2) * 180f, 0f), new Vector3(1f, 0.7f + (float)random.NextDouble() * 0.6f, 1f));
+                    }
+                    continue;
+                }
                 // Icicles of uneven lengths, in clumps; none hang across the sign.
                 for (float x = -ridge * 0.5f + 0.2f; x < ridge * 0.5f - 0.15f; x += 0.13f + (float)random.NextDouble() * 0.3f)
                 {
@@ -412,7 +449,18 @@ namespace Mountain.EditorTools
                     Icicle(frame, new Vector3(x, height - 0.08f, side * (half - 0.05f)), drop);
                 }
             }
-            Rod(frame, snow, new Vector3(0f, height + rise + 0.26f, 0f), 0.36f, ridge - 0.16f, Quaternion.Euler(0f, 0f, 90f));
+            if (ridgeSnow)
+            {
+                // A soft, lumpy crest along the ridge, a metre at a time (the model runs x = -1 to 0).
+                float along = ridge - 0.16f;
+                int pieces = Mathf.Max(1, Mathf.RoundToInt(along));
+                float each = along / pieces;
+                for (int i = 0; i < pieces; i++)
+                    Shape(frame, snow, ridgeSnow, new Vector3(-along * 0.5f + (i + 1) * each, height + rise + 0.15f, 0f),
+                          Quaternion.identity, new Vector3(each, 1f, 0.85f));
+            }
+            else
+                Rod(frame, snow, new Vector3(0f, height + rise + 0.26f, 0f), 0.36f, ridge - 0.16f, Quaternion.Euler(0f, 0f, 90f));
 
             // The gable ends, boarded, following the line of the roof.
             float w = span * 0.5f;
@@ -441,6 +489,14 @@ namespace Mountain.EditorTools
             Tiled(frame, masonry, foot + Vector3.up * (tall * 0.5f), new Vector3(0.72f, tall, 0.72f));
             Tiled(frame, ledge, foot + Vector3.up * (tall + 0.06f), new Vector3(0.92f, 0.13f, 0.92f));
             Box(frame, snow, foot + Vector3.up * (tall + 0.17f), new Vector3(0.84f, 0.1f, 0.84f));
+            if (chimneyHood && chimneyHoodSnow)
+            {
+                // An iron rain hood on four legs with snow lying on it.
+                var at = foot + Vector3.up * (tall + 0.2f);
+                Shape(frame, iron, chimneyHood, at, Quaternion.identity, Vector3.one * 0.82f);
+                Shape(frame, snow, chimneyHoodSnow, at, Quaternion.identity, Vector3.one * 0.82f);
+                return;
+            }
             Rod(frame, iron, foot + Vector3.up * (tall + 0.36f), 0.3f, 0.34f, Quaternion.identity);
             Rod(frame, iron, foot + Vector3.up * (tall + 0.55f), 0.42f, 0.05f, Quaternion.identity);
         }
@@ -525,6 +581,13 @@ namespace Mountain.EditorTools
             for (int i = 0; i < boards; i++)
             {
                 float x = -width * 0.5f + (i + 0.5f) * width / boards;
+                if (balconyBoard)
+                {
+                    // Sawn Alpine boards with a heart cut through; the bites in their edges meet as holes.
+                    Shape(face, deck, balconyBoard, new Vector3(x, floor + 0.37f, reach - 0.05f), Quaternion.identity,
+                          new Vector3(width / boards * 0.98f / 0.2f, 1f, 1f));
+                    continue;
+                }
                 Box(face, deck, new Vector3(x, floor + 0.37f, reach - 0.05f), new Vector3(width / boards * 0.68f, 0.64f, 0.05f));
                 Box(face, door, new Vector3(x, floor + 0.42f, reach - 0.022f), new Vector3(0.07f, 0.07f, 0.008f))
                     .localRotation = Quaternion.Euler(0f, 0f, 45f);
@@ -1047,6 +1110,14 @@ namespace Mountain.EditorTools
             var driftA = SpruceModels.LoadSingle("SnowDriftA");
             drifts = driftA ? new[] { driftA, SpruceModels.LoadSingle("SnowDriftB"), SpruceModels.LoadSingle("SnowDriftC") } : null;
             trail = SpruceModels.LoadSingle("SnowTrail", lengthAlongZ: true);
+            eaveSnow = SpruceModels.LoadSingle("SnowEave");
+            ridgeSnow = SpruceModels.LoadSingle("SnowRidge");
+            var icicleA = SpruceModels.LoadSingle("IcicleA");
+            icicleClumps = icicleA ? new[] { icicleA, SpruceModels.LoadSingle("IcicleB"), SpruceModels.LoadSingle("IcicleC") } : null;
+            balconyBoard = SpruceModels.LoadSingle("BalconyBoard");
+            rafterEnd = SpruceModels.LoadSingle("RafterEnd");
+            chimneyHood = SpruceModels.LoadSingle("ChimneyHood");
+            chimneyHoodSnow = SpruceModels.LoadSingle("ChimneyHoodSnow");
             gem = Gem();
             lampPlinth = LampPlinthMesh();
             lampBase = LampBaseMesh();
