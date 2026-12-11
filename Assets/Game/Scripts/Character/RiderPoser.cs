@@ -1130,7 +1130,7 @@ namespace Mountain
                 p.ElbowL = SolveJoint(p.ShoulderL, p.HandL, UpperArm, ForeArm, Vector3.Lerp(new Vector3(-ex, ey, ez), bendL, freeL));
                 p.ElbowR = SolveJoint(p.ShoulderR, p.HandR, UpperArm, ForeArm, Vector3.Lerp(new Vector3(ex, ey, ez), bendR, freeR));
             }
-            else Arms(ref p, handL, handR);
+            else Arms(ref p, handL, handR, i.Skiing ? i.Push * (1f - i.Tuck) * (1f - i.Air) : 0f);
             p.PoleTipL = AboveSnow(tipL);
             p.PoleTipR = AboveSnow(tipR);
             return p;
@@ -1271,12 +1271,25 @@ namespace Mountain
         /// <summary>Where the right hand grips skis or a board stood upright beside a seat.</summary>
         public static readonly Vector3 SeatedGrip = new(0.44f, 0.92f, 0.12f);
 
-        static void Arms(ref RiderPose p, Vector3 handL, Vector3 handR)
+        static void Arms(ref RiderPose p, Vector3 handL, Vector3 handR, float poling = 0f)
         {
             p.HandL = Reach(p.ShoulderL, handL);
             p.HandR = Reach(p.ShoulderR, handR);
-            p.ElbowL = SolveJoint(p.ShoulderL, p.HandL, UpperArm, ForeArm, new Vector3(-0.45f, -0.6f, -0.55f));
-            p.ElbowR = SolveJoint(p.ShoulderR, p.HandR, UpperArm, ForeArm, new Vector3(0.45f, -0.6f, -0.55f));
+            p.ElbowL = SolveJoint(p.ShoulderL, p.HandL, UpperArm, ForeArm, ElbowWay(p.ShoulderL, p.HandL, -1f, poling));
+            p.ElbowR = SolveJoint(p.ShoulderR, p.HandR, UpperArm, ForeArm, ElbowWay(p.ShoulderR, p.HandR, 1f, poling));
+        }
+
+        /// <summary>
+        /// Which way an elbow bends: back, out and down; poling, it rises behind as the hand
+        /// goes back past the hip, so it never points along the arm and flips over.
+        /// </summary>
+        static Vector3 ElbowWay(Vector3 shoulder, Vector3 hand, float side, float poling)
+        {
+            var rest = new Vector3(side * 0.45f, -0.6f, -0.55f);
+            if (poling <= 0f) return rest;
+            float behind = Mathf.InverseLerp(0.25f, -0.25f, hand.z - shoulder.z);
+            var push = new Vector3(side * 0.5f, Mathf.Lerp(-0.45f, 0.45f, behind), -0.8f);
+            return Vector3.Lerp(rest, push, poling);
         }
 
         static void Legs(ref RiderPose p, Vector3 hipHalf)
@@ -1969,13 +1982,19 @@ namespace Mountain
             float phase = Mathf.Repeat(i.PushPhase, 1f);
             bool planted = phase < 0.5f;
             float t = planted ? phase * 2f : (phase - 0.5f) * 2f;
-            float handZ = planted ? Mathf.Lerp(0.5f, -0.12f, t) : Mathf.Lerp(-0.12f, 0.5f, t);
-            // Both hands travel on an arc: up and ahead at the plant, pressing down and back past
-            // the hip, then lifting as they swing forward again; the elbows stay in and low.
+            // The hands are placed from the shoulders, which drop and come forward as the trunk
+            // crunches over the poles: placed from the hips they rose to shoulder height there,
+            // the arms folded right up and the elbows flipped. Ahead and below the shoulder at the
+            // plant, pressed down past it, straight back by the hip at the end; then a relaxed
+            // swing forward through the air.
             float ease = Mathf.SmoothStep(0f, 1f, t);
-            float handY = planted ? Mathf.Lerp(0.36f, 0.02f, ease)
-                                  : Mathf.Lerp(0.02f, 0.36f, ease) + 0.05f * Mathf.Sin(t * Mathf.PI);
-            var pushHand = new Vector3(side * Mathf.Lerp(0.33f, 0.27f, planted ? ease : 1f - ease), p.Hip.y + handY, handZ);
+            var shoulder = side < 0f ? p.ShoulderL : p.ShoulderR;
+            var plantAt = new Vector3(side * 0.09f, -0.22f, 0.36f);
+            var pushedAt = new Vector3(side * 0.06f, -0.54f, -0.28f);
+            var off = planted
+                ? Vector3.Lerp(plantAt, pushedAt, ease) + new Vector3(0f, -0.05f * Mathf.Sin(ease * Mathf.PI), 0f)
+                : Vector3.Lerp(pushedAt, plantAt, ease) + new Vector3(side * 0.04f, 0.07f, 0f) * Mathf.Sin(ease * Mathf.PI);
+            var pushHand = shoulder + off;
             var pushTip = planted
                 ? new Vector3(side * 0.46f, 0.03f, Mathf.Lerp(0.42f, -0.75f, t))
                 : new Vector3(side * 0.48f, 0.03f + 0.28f * Mathf.Sin(t * Mathf.PI), Mathf.Lerp(-0.75f, 0.42f, t));
