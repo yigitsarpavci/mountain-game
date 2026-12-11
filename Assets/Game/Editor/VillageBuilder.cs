@@ -12,7 +12,7 @@ namespace Mountain.EditorTools
     {
         static Transform root;
         static System.Func<string, Color, float, Material> make;
-        static Material timber, snow, door, post, window, lampGlow;
+        static Material timber, snow, packedSnow, door, post, window, lampGlow;
         static readonly List<Transform> npcSeats = new();
         static string houseFolder;
         // Hand-built look: grain, masonry and shingles drawn in code, shared by every house.
@@ -21,7 +21,8 @@ namespace Mountain.EditorTools
         static Texture2D plankMap, plasterMap;
         static int houses;
         static readonly Dictionary<Vector3, Mesh> boxMeshes = new();
-        static Mesh cone, pyramid, dome, gem, benchModel, barrelModel;
+        static Mesh cone, pyramid, dome, gem, benchModel, barrelModel, trail;
+        static Mesh[] drifts;
         static Mesh lampPlinth, lampBase, lampShaft, lampCollar, lanternFrame, lanternGlass, lanternSnow;
 
         static Material Glow(string folder, string name, Color day, Color night)
@@ -52,6 +53,7 @@ namespace Mountain.EditorTools
 
             timber = material("StationWood", new Color(0.42f, 0.26f, 0.13f), 0.1f);
             snow = material("SnowCap", new Color(0.86f, 0.9f, 0.96f), 0.1f);
+            packedSnow = material("PackedSnow", new Color(0.74f, 0.79f, 0.87f), 0.15f);     // trodden paths: greyer, packed
             door = material("VillageDoor", new Color(0.18f, 0.1f, 0.06f), 0.2f);
             post = material("LampSteel", new Color(0.3f, 0.33f, 0.38f), 0.5f);
             MakeLook();
@@ -642,8 +644,18 @@ namespace Mountain.EditorTools
             Rod(parent, door, foot + Vector3.up * 0.142f, 0.095f, 0.006f, Quaternion.identity);
         }
 
-        static void Mound(Transform parent, Vector3 at, Vector3 size) =>
-            Shape(parent, snow, dome, at, Quaternion.Euler(0f, (at.x * 37f + at.z * 53f) % 14f - 7f, 0f), size);
+        static void Mound(Transform parent, Vector3 at, Vector3 size)
+        {
+            float spin = at.x * 37f + at.z * 53f;
+            if (drifts == null || !drifts[0])
+            {
+                Shape(parent, snow, dome, at, Quaternion.Euler(0f, spin % 14f - 7f, 0f), size);
+                return;
+            }
+            // Each drift its own way round: they lean away from a wind, so turning them hides the repeat.
+            int pick = Mathf.Abs(Mathf.RoundToInt(spin)) % drifts.Length;
+            Shape(parent, snow, drifts[pick] ? drifts[pick] : dome, at + Vector3.down * 0.02f, Quaternion.Euler(0f, spin % 360f, 0f), size);
+        }
 
         static void Icicle(Transform parent, Vector3 top, float drop) =>
             Shape(parent, ice, cone, top, Quaternion.Euler(180f, 0f, 0f), new Vector3(0.035f + drop * 0.05f, drop, 0.035f + drop * 0.05f));
@@ -651,6 +663,17 @@ namespace Mountain.EditorTools
         /// <summary>Flat stones trodden into the snow, from the door toward the street.</summary>
         static void Footpath(Transform house, float front, float length, System.Random random)
         {
+            if (trail)
+            {
+                // Trodden snow with boot prints going both ways, a metre at a time.
+                for (float z = front + 0.8f; z < front + length - 0.4f; z += 1f)
+                    Shape(house, packedSnow, trail, new Vector3(((float)random.NextDouble() - 0.5f) * 0.06f, 0f, z), Quaternion.identity, Vector3.one);
+                foreach (float x in new[] { -1.25f, 1.25f })
+                for (float z = front + 1.5f; z < front + length; z += 1.15f)
+                    Mound(house, new Vector3(x + ((float)random.NextDouble() - 0.5f) * 0.2f, 0f, z),
+                          new Vector3(0.34f, 0.14f + (float)random.NextDouble() * 0.12f, 0.62f));
+                return;
+            }
             int row = 0;
             for (float z = front + 1.05f; z < front + length; z += 0.55f, row++)
                 foreach (float x in new[] { -0.36f, 0.36f })
@@ -1020,6 +1043,10 @@ namespace Mountain.EditorTools
             cone = Cone(7);
             pyramid = Cone(4);
             dome = Dome();
+            // Wind-shaped drifts and a trodden path modelled in Blender (Tools/Blender/snow_shapes.py).
+            var driftA = SpruceModels.LoadSingle("SnowDriftA");
+            drifts = driftA ? new[] { driftA, SpruceModels.LoadSingle("SnowDriftB"), SpruceModels.LoadSingle("SnowDriftC") } : null;
+            trail = SpruceModels.LoadSingle("SnowTrail", lengthAlongZ: true);
             gem = Gem();
             lampPlinth = LampPlinthMesh();
             lampBase = LampBaseMesh();

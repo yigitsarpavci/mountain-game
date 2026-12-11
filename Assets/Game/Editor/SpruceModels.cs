@@ -62,6 +62,49 @@ namespace Mountain.EditorTools
             return mesh;
         }
 
+        /// <summary>
+        /// A one-part Blender model (Tools/Blender/snow_shapes.py) baked upright, or null if
+        /// missing. Long ones are turned so their length runs along +z from 0.
+        /// </summary>
+        public static Mesh LoadSingle(string name, bool lengthAlongZ = false)
+        {
+            string path = $"{Root}/{name}.fbx";
+            if (!File.Exists(path)) return null;
+            if (AssetImporter.GetAtPath(path) is ModelImporter importer
+                && (!importer.isReadable || importer.materialImportMode != ModelImporterMaterialImportMode.None))
+            {
+                importer.isReadable = true;
+                importer.materialImportMode = ModelImporterMaterialImportMode.None;
+                importer.SaveAndReimport();
+            }
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            var filter = model ? model.GetComponentInChildren<MeshFilter>() : null;
+            if (!filter || !filter.sharedMesh) return null;
+            var mesh = new Mesh { name = name };
+            mesh.CombineMeshes(new[] { new CombineInstance { mesh = filter.sharedMesh, transform = filter.transform.localToWorldMatrix } }, true, true);
+            if (lengthAlongZ)
+            {
+                mesh.RecalculateBounds();
+                bool turn = mesh.bounds.size.x > mesh.bounds.size.z;
+                var points = mesh.vertices;
+                var normals = mesh.normals;
+                // a quarter turn about y (not a swap, which would mirror it inside out)
+                for (int i = 0; i < points.Length; i++)
+                {
+                    if (turn) points[i] = new Vector3(-points[i].z, points[i].y, points[i].x);
+                    if (turn) normals[i] = new Vector3(-normals[i].z, normals[i].y, normals[i].x);
+                }
+                mesh.vertices = points;
+                mesh.normals = normals;
+                mesh.RecalculateBounds();
+                var shift = new Vector3(-mesh.bounds.center.x, 0f, -mesh.bounds.min.z);
+                for (int i = 0; i < points.Length; i++) points[i] += shift;
+                mesh.vertices = points;
+            }
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
         /// <summary>The cut-out needle material for the cards.</summary>
         public static Material NeedleMaterial(string folder)
         {
