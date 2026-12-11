@@ -49,6 +49,9 @@ namespace Mountain
         WingVisual wing;
         WingsuitVisual suit;
         SkiTrack trackL, trackR;
+        FootprintTrail prints;
+        Vector3 lastPrint;
+        bool printLeft;
         MoveKind trackKind;
         byte outfit, palette, skis, board;
 
@@ -339,10 +342,17 @@ namespace Mountain
                     break;
                 case MoveKind.Walk:
                     var stepSide = Vector3.Cross(up, t.forward) * 0.12f;
-                    var footL = animator.bootL ? animator.bootL.position : t.position - stepSide;
-                    var footR = animator.bootR ? animator.bootR.position : t.position + stepSide;
-                    trackL.Add(OnPlane(footL, snowPoint, up), up, 0.06f);
-                    trackR.Add(OnPlane(footR, snowPoint, up), up, 0.06f);
+                    // Boot prints, one foot after the other, as the walker's own feet leave them
+                    // (a line drawn from foot to foot read as two straight grooves).
+                    BreakTracks();
+                    if (prints != null && (t.position - lastPrint).sqrMagnitude > 0.36f * 0.36f)
+                    {
+                        var foot = printLeft ? (animator.bootL ? animator.bootL.position : t.position - stepSide)
+                                             : (animator.bootR ? animator.bootR.position : t.position + stepSide);
+                        prints.Stamp(OnPlane(foot, snowPoint, up), t.forward, up);
+                        lastPrint = t.position;
+                        printLeft = !printLeft;
+                    }
                     break;
                 case MoveKind.Sled:
                     var runner = Vector3.Cross(up, t.forward) * 0.26f;
@@ -383,7 +393,9 @@ namespace Mountain
         {
             trackL?.Destroy();
             trackR?.Destroy();
+            prints?.Destroy();
             trackL = trackR = null;
+            prints = null;
         }
 
         /// <summary>Their helicopter: a copy of the one on the pad, flown where theirs is.</summary>
@@ -537,6 +549,7 @@ namespace Mountain
             {
                 trackL = new SkiTrack($"Remote Track L {Id}", effects.trackMaterial);
                 trackR = new SkiTrack($"Remote Track R {Id}", effects.trackMaterial);
+                prints = new FootprintTrail($"Remote Prints {Id}", effects.trackMaterial, 240);
             }
             trackKind = last.Kind;
 

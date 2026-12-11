@@ -30,7 +30,6 @@ namespace Mountain
         const int MaxSprayPerFrame = 24, MaxCloudPerFrame = 10, MaxChunkPerFrame = 14, MaxBrakePerFrame = 22;
         const float SkiLiftThreshold = 0.02f, BreakAfter = 0.35f;
         float gapTime;
-        Vector3? lastFootL, lastFootR;
 
         SkiTrack trackL, trackR, frontTrackL, frontTrackR;
         ParticleSystem spray, powderCloud, chunks;
@@ -372,22 +371,6 @@ namespace Mountain
             var up = motor.GroundNormal;
             if (!SnowSurface.Raycast(boot.position + up, -up, out var hit, 2f)) return;
             prints.Stamp(hit.point, boot.forward, hit.normal);
-            // In soft snow the boot drags a shallow furrow on from its last print, so a trail
-            // reads as one line of steps and not as separate stamps.
-            if (softSnow > 0.25f && animator && (boot == animator.bootL || boot == animator.bootR))
-            {
-                bool left = boot == animator.bootL;
-                var line = left ? frontTrackL : frontTrackR;
-                var from = left ? lastFootL : lastFootR;
-                if (from.HasValue && (hit.point - from.Value).sqrMagnitude < 4.5f)
-                {
-                    line.Break();
-                    line.Add(from.Value, hit.normal, 0.05f, softSnow);
-                    line.Add(hit.point, hit.normal, 0.06f, softSnow);
-                    line.Break();
-                }
-                if (left) lastFootL = hit.point; else lastFootR = hit.point;
-            }
 
             var vel = motor.Body.linearVelocity;
             float walkSpeed = new Vector2(vel.x, vel.z).magnitude;
@@ -526,8 +509,10 @@ namespace Mountain
             {
                 // A bump, a hop or a flicker of ground contact must not cut the line into pieces
                 // (each new piece starts narrow): only a real time off the snow ends it.
+                // Off the snow for real (a jump), the line ends at once: carried on, its next
+                // piece would be drawn straight across the gap to the landing.
                 gapTime += Time.deltaTime;
-                if (gapTime > BreakAfter)
+                if (gapTime > (motor.Grounded || motor.Crashed ? BreakAfter : 0.08f))
                 {
                     trackL.Break();
                     trackR.Break();

@@ -79,7 +79,7 @@ namespace Mountain
             Vector3 left, rightEdge;
             Vector4 tangent = lastTangent;
 
-            if (drawing && length < 7f && length > 1e-4f)
+            if (drawing && length < 3.5f && length > 1e-4f)
             {
                 var rightAxis = Vector3.Cross(normal, step / length);
                 float axisLen = rightAxis.magnitude;

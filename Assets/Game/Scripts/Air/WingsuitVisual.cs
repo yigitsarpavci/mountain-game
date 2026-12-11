@@ -69,7 +69,9 @@ namespace Mountain
 
         void LateUpdate()
         {
-            if (!animator || !animator.body || !view) return;
+            if (!view) return;
+            // Nothing to stretch it on: hidden, not left hanging where it last was.
+            if (!animator || !animator.body) { view.enabled = false; open = 0f; return; }
             bool spread = motor ? motor.Wingsuit && !motor.Grounded : remoteOpen;
             open = Mathf.MoveTowards(open, spread ? 1f : 0f, Time.deltaTime * 3f);
             view.enabled = open > 0.01f;

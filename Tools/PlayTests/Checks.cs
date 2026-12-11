@@ -140,6 +140,29 @@ public static class Checks
         return $"walking speed={m.Body.linearVelocity.magnitude:F2}";
     }
 
+    /// <summary>Walks off the piste on the mountain, then looks down at the trail left behind.</summary>
+    public static async Task<string> WalkTrail(float seconds)
+    {
+        await Begin();
+        m.TravelTo(1);
+        await Wait(1f);
+        if (m.Kind != MoveKind.Walk) { r.Override = new RiderInput { ToggleSkiPressed = true }; await Wait(0.2f); r.Override = new RiderInput(); await Wait(1f); }
+        m.Heading += 90f;
+        r.Override = new RiderInput { Throttle = 1f };
+        await Wait(seconds);
+        r.Override = new RiderInput();
+        await Wait(0.6f);
+        var cam = Object.FindAnyObjectByType<FollowCamera>();
+        cam.enabled = false;
+        var t = m.transform;
+        var view = Camera.main.transform;
+        view.position = t.position + t.forward * 2.5f + t.right * 1.5f + Vector3.up * 3.2f;
+        view.rotation = Quaternion.LookRotation(t.position - t.forward * 3f - view.position);
+        await Wait(0.3f);
+        UnityEditor.EditorApplication.isPaused = true;
+        return $"kind={m.Kind} walked to {t.position}";
+    }
+
     /// <summary>Takes off with the wing, then turns (steer) or dives/flares (throttle), and holds the view.</summary>
     public static async Task<string> WingFlight(float steer, float throttle, float seconds)
     {
