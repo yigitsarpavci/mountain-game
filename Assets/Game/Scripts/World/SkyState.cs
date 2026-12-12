@@ -75,21 +75,22 @@ namespace Mountain
             switch (time)
             {
                 case TimeOfDay.Sunrise:
-                    s.Exposure = 0.36f; s.Contrast = 11f; s.Saturation = 10f;
+                    s.Exposure = 0.2f; s.Contrast = 11f; s.Saturation = 10f;
                     s.Temperature = 11f; s.Tint = 6f;
                     s.ShadowTone = new Color(0.42f, 0.46f, 0.64f);
                     s.HighlightTone = new Color(0.68f, 0.56f, 0.44f);
                     s.ToneBalance = 15f; s.BloomIntensity = 0.56f;
                     break;
                 case TimeOfDay.Day:
-                    s.Exposure = 0.40f; s.Contrast = 13f; s.Saturation = 5f;
+                    // Lower than it was (0.4): the sunlit snow kept its shading instead of glaring white.
+                    s.Exposure = 0.18f; s.Contrast = 13f; s.Saturation = 6f;
                     s.Temperature = -3f; s.Tint = -1f;
                     s.ShadowTone = new Color(0.45f, 0.51f, 0.62f);
                     s.HighlightTone = new Color(0.60f, 0.57f, 0.51f);
-                    s.ToneBalance = 25f; s.BloomIntensity = 0.46f;
+                    s.ToneBalance = 25f; s.BloomIntensity = 0.32f;
                     break;
                 case TimeOfDay.Sunset:
-                    s.Exposure = 0.32f; s.Contrast = 15f; s.Saturation = 14f;
+                    s.Exposure = 0.2f; s.Contrast = 15f; s.Saturation = 14f;
                     s.Temperature = 18f; s.Tint = 9f;
                     s.ShadowTone = new Color(0.38f, 0.42f, 0.62f);
                     s.HighlightTone = new Color(0.72f, 0.53f, 0.38f);

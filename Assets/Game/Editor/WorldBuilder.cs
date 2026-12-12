@@ -385,15 +385,13 @@ namespace Mountain.EditorTools
             var parent = new GameObject("Trees").transform;
             var random = new System.Random(7);       // fixed seed: same forest every build
             float Range(float a, float b) => a + (float)random.NextDouble() * (b - a);
-            // A bell curve, so a clump is dense in the middle and ragged at the edges.
-            float Spread() => (Range(-1f, 1f) + Range(-1f, 1f) + Range(-1f, 1f)) / 3f;
 
             int placed = 0;
-            bool Plant(float x, float z, float scale, int kind)
+            bool Plant(float x, float z, float scale, int kind, float spacing = 0f)
             {
                 var at = new Vector2(x, z);
                 if (!MountainShape.Map.Treeline(x, z) || Occupied(x, z)) return false;
-                if (!Occupancy.Free(at, 0.95f * scale)) return false;
+                if (!Occupancy.Free(at, Mathf.Max(0.95f * scale, spacing - 0.95f))) return false;
                 if (MountainShape.Normal(x, z).y < 0.72f) return false;      // too steep to hold a tree
                 Occupancy.Claim(at, 0.95f * scale);
 
@@ -430,28 +428,27 @@ namespace Mountain.EditorTools
             float minZ = -reach - MountainShape.Map.SouthExtra, maxZ = reach + MountainShape.Map.NorthExtra;
             // A wider map holds more wood.
             float wider = (maxX - minX) * (maxZ - minZ) / ((maxX + reach) * 2f * reach);
-            // Woods: clumps of many trees, mostly one kind each, bigger and denser lower down.
-            for (int clump = 0; clump < 6000 * wider && placed < 8200 * wider; clump++)
+            // Trees thrown at random over the whole mountain and kept as thickly as the ground
+            // there is wooded (ForestCover, which the map paints by too): packed close and tall in
+            // the heart of a wood, further apart and younger at its ragged edge, the odd loner out
+            // on the open snow. Each stand is mostly of one kind, changing slowly across the hill.
+            int budget = Mathf.RoundToInt(9000f * wider);       // as many as before: the frame rate stays where it was
+            for (int attempt = 0; attempt < 420000 * wider && placed < budget; attempt++)
             {
-                float cx = Range(minX, maxX), cz = Range(minZ, maxZ);
-                float lushness = Mathf.PerlinNoise(cx * 0.0075f + 5.1f, cz * 0.0075f + 9.4f);
-                if (lushness < 0.42f) continue;
-                int trees = Mathf.RoundToInt(Mathf.Lerp(3f, 24f, Mathf.InverseLerp(0.42f, 0.75f, lushness)) * Range(0.6f, 1.3f));
-                float radius = 4f + trees * 0.8f;
-                int mainKind = random.Next(3);
-                float stature = Range(0.8f, 1.15f);
-                for (int i = 0; i < trees; i++)
-                {
-                    float dx = Spread(), dz = Spread();
-                    float middle = 1f - Mathf.Clamp01(Mathf.Sqrt(dx * dx + dz * dz) * 1.6f);
-                    float size = stature * Mathf.Lerp(0.55f, 1.35f, middle) * Range(0.78f, 1.22f);
-                    Plant(cx + dx * radius * 1.7f, cz + dz * radius * 1.7f, size,
-                          random.NextDouble() < 0.78 ? mainKind : random.Next(3));
-                }
+                float x = Range(minX, maxX), z = Range(minZ, maxZ);
+                if (!MountainShape.Map.Treeline(x, z)) continue;
+                float d = ForestCover.At(x, z);
+                double roll = random.NextDouble();
+                bool loner = d < 0.05f && roll < 0.012;
+                if (!loner && roll > d) continue;
+                float stand = Mathf.PerlinNoise(x * 0.0047f + 71.3f, z * 0.0047f + 13.9f);
+                int mainKind = stand < 0.42f ? 1 : stand < 0.6f ? 0 : 2;
+                int kind = random.NextDouble() < 0.8 ? mainKind : random.Next(3);
+                float size = loner ? Range(0.75f, 1.3f)
+                           : random.NextDouble() < 0.3f * (1f - d) ? Range(0.3f, 0.6f)          // saplings at the edges
+                           : Mathf.Lerp(0.7f, 1.25f, d) * Range(0.8f, 1.2f);
+                Plant(x, z, size, kind, loner ? 0f : Mathf.Lerp(7f, 3f, d));
             }
-            // Loners and saplings between the woods.
-            for (int i = 0; i < 5600 * wider && placed < 9000 * wider; i++)
-                Plant(Range(minX, maxX), Range(minZ, maxZ), random.NextDouble() < 0.4 ? Range(0.28f, 0.55f) : Range(0.7f, 1.25f), random.Next(3));
         }
 
         /// <summary>

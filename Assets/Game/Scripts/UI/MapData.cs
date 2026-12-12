@@ -221,12 +221,20 @@ namespace Mountain
                     // Alpine spruce forests below the treeline, cleared around runs, lifts and village.
                     if (clear == 0 && ny > 0.70f && map.Treeline(wx, wz))
                     {
-                        float lush = Mathf.PerlinNoise(wx * 0.0075f + 5.1f, wz * 0.0075f + 9.4f);
-                        if (lush > 0.39f)
+                        // The same cover the trees were planted by (ForestCover): hollowness from the
+                        // height grid about 32 m round, treeline share from four points 55 m out.
+                        float around = 0f;
+                        int ring = Mathf.Max(1, Mathf.RoundToInt(32f / gStepX));
+                        around += heights[row0 + Mathf.Clamp(gx0 - ring, 0, gridW)] + heights[row0 + Mathf.Clamp(gx0 + ring, 0, gridW)];
+                        around += heights[Mathf.Clamp(gy0 - ring, 0, gridH) * (gridW + 1) + gx0] + heights[Mathf.Clamp(gy0 + ring, 0, gridH) * (gridW + 1) + gx0];
+                        float below = (map.Treeline(wx + 55f, wz) ? 1f : 0f) + (map.Treeline(wx - 55f, wz) ? 1f : 0f)
+                                      + (map.Treeline(wx, wz + 55f) ? 1f : 0f) + (map.Treeline(wx, wz - 55f) ? 1f : 0f);
+                        float cover = ForestCover.Density(wx, wz, ny, around * 0.25f - h, below * 0.25f);
+                        if (cover > 0.02f)
                         {
                             float crown = Mathf.PerlinNoise(wx * 0.048f + 13.7f, wz * 0.048f + 29.2f);
                             // How far into the wood this spot is: nothing at its edge, all of it a little way in.
-                            float clump = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.39f, 0.52f, lush));
+                            float clump = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.02f, 0.45f, cover));
                             float canopy = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.3f, 0.7f, crown));
                             float forestW = clump * Mathf.Lerp(0.68f, 0.98f, canopy);
                             // Sunlit NW spruce vs shaded SE spruce + snowy crown speckle.

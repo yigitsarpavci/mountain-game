@@ -42,7 +42,9 @@ namespace Mountain.EditorTools
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             new GameObject("Map").AddComponent<MapSelector>().map = id;
 
-            var snow = MakeMaterial("Snow", new Color(0.92f, 0.95f, 1f), 0.15f);
+            // Real snow sends back about 85 % of the light, not all of it: whiter than this and the
+            // whole hill burned out to one glaring white, its shading lost.
+            var snow = MakeMaterial("Snow", new Color(0.84f, 0.87f, 0.93f), 0.15f);
             var bark = MakeMaterial("Bark", new Color(0.28f, 0.18f, 0.11f), 0f);
             var pine = MakeMaterial("Pine", new Color(0.075f, 0.17f, 0.13f), 0f);      // deep, greyed green
             var jacket = MakeMaterial("Jacket", new Color(0.95f, 0.35f, 0.08f), 0.3f);
@@ -53,7 +55,7 @@ namespace Mountain.EditorTools
             var track = MakeMaterial("Track", new Color(0.6f, 0.7f, 0.84f), 0.35f);
             // Tracks and prints are grooves pressed into the snow, lit like it, not paint on top.
             track.shader = Shader.Find("Mountain/SnowTrack");
-            track.SetColor("_BaseColor", new Color(0.93f, 0.955f, 1f));
+            track.SetColor("_BaseColor", new Color(0.85f, 0.875f, 0.93f));
             EditorUtility.SetDirty(track);
             var flake = MakeParticleMaterial("Flake", MakeFlakeTexture());
 

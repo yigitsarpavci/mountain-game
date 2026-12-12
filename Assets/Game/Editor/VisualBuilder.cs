@@ -280,11 +280,11 @@ namespace Mountain.EditorTools
             // keep snow white; cool shade and warm sunlight, as at altitude.
             Add<Tonemapping>().mode.Override(TonemappingMode.ACES);
             var bloom = Add<Bloom>();
-            bloom.threshold.Override(1.0f);
+            bloom.threshold.Override(1.2f);         // the sun, lamps and glints glow; plain sunlit snow does not
             bloom.intensity.Override(0.5f);
             bloom.scatter.Override(0.7f);
             var grade = Add<ColorAdjustments>();
-            grade.postExposure.Override(0.4f);
+            grade.postExposure.Override(0.2f);
             grade.contrast.Override(12f);
             grade.saturation.Override(4f);
             var balance = Add<WhiteBalance>();
