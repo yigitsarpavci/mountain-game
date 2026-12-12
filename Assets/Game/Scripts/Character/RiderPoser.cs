@@ -707,9 +707,18 @@ namespace Mountain
         /// </summary>
         static void Stride(ref RiderPose p, in PoseInput i, ref Vector3 handL, ref Vector3 handR, out Vector3 bendL, out Vector3 bendR)
         {
-            float amount = i.Walk * (1f - i.HandCarry * 0.6f);
-            float swing = Mathf.Sin(i.WalkPhase), over = Mathf.Cos(i.WalkPhase);
+            // Gear carried in the right hand holds only that arm still: the left swings freely.
+            // (Both used to be held back, and the free arm hung like a straight stick.)
+            float amount = i.Walk;
+            float amountR = i.Walk * (1f - i.HandCarry * 0.6f);
+            // swing = -1 as the left heel strikes (left foot ahead), over = -1 at the middle of the
+            // right foot's stance (left foot passing in the air). These were the other way round,
+            // half a step out: the left shoulder came forward with the left foot while the left
+            // arm went back, and the hips swayed over the foot in the air.
+            float swing = -Mathf.Sin(i.WalkPhase), over = -Mathf.Cos(i.WalkPhase);
             float run = Mathf.Clamp01(i.Run);
+            // The shoulders turn with the arms, against the legs: right shoulder forward as the left
+            // foot reaches out (about 7 degrees walking).
             float twist = swing * (7f + 7f * run) * i.Walk;
             p.Twist += twist;
             // The shoulder line also tips against the pelvis (the hip of the swinging leg drops,
@@ -729,8 +738,10 @@ namespace Mountain
             p.Head += trunk * 0.6f;
 
             // Hips: toward the foot that is down, and turning the other way from the shoulders.
-            var sway = new Vector3(-over * Mathf.Lerp(0.022f, 0.012f, run) * i.Walk, 0f, 0f);
-            var hips = Quaternion.Euler(0f, -swing * (6f + 4f * run) * i.Walk, -over * Mathf.Lerp(3f, 2f, run) * i.Walk);
+            var sway = new Vector3(-over * Mathf.Lerp(0.024f, 0.012f, run) * i.Walk, 0f, 0f);
+            // The hip of the leg reaching forward goes forward with it (about 5 degrees), and the
+            // hip of the leg in the air drops (pelvic list, about 4 degrees).
+            var hips = Quaternion.Euler(0f, -swing * (5f + 4f * run) * i.Walk, -over * Mathf.Lerp(4f, 2f, run) * i.Walk);
             var centre = p.Hip;
             p.Hip += sway;
             p.HipL = p.Hip + hips * (p.HipL - centre);
@@ -750,11 +761,15 @@ namespace Mountain
             Vector3 Arm(Vector3 shoulder, float side, float s, float sFore, out Vector3 bend)
             {
                 // The arm goes back further than it comes forward, as a runner's does.
-                float angle = (s > 0f ? s * Mathf.Lerp(22f, 33f, run) : s * Mathf.Lerp(22f, 48f, run)) * reach - Mathf.Lerp(4f, 2f, run);
+                // Walking, the arm swings about 15 degrees forward and 25 back of a line hanging just
+                // behind the hip (gait studies), so the hand never punches out ahead like a march.
+                float angle = (s > 0f ? s * Mathf.Lerp(15f, 33f, run) : s * Mathf.Lerp(24f, 48f, run)) * reach - Mathf.Lerp(3f, 2f, run);
                 // Running the elbow is folded to about a right angle, closing as the hand comes up
                 // and opening as the arm drives back.
-                float flex = Mathf.Lerp(14f, 92f, run) + 7f * style * (1f - run) + Mathf.Max(0f, sFore) * Mathf.Lerp(26f, 20f, run) * reach
-                             - Mathf.Max(0f, -sFore) * Mathf.Lerp(6f, 26f, run);
+                // Walking the elbow never straightens: about 25 degrees behind, 55 in front, the
+                // forearm swinging further than the upper arm.
+                float flex = Mathf.Lerp(32f, 92f, run) + 7f * style * (1f - run) + Mathf.Max(0f, sFore) * Mathf.Lerp(24f, 20f, run) * reach
+                             - Mathf.Max(0f, -sFore) * Mathf.Lerp(7f, 26f, run);
                 float outward = Mathf.Lerp(8f, 4f, run);
                 // The hand comes across toward the middle of the chest as it rises and goes wide behind.
                 float cross = run * (16f * Mathf.Max(0f, s) - 6f * Mathf.Max(0f, -s));
@@ -771,7 +786,7 @@ namespace Mountain
             float armSwing = Mathf.Sin(armPhase);
             float foreSwing = Mathf.Sin(armPhase - Mathf.Lerp(0.5f, 0.3f, run));
             handL = Vector3.Lerp(handL, Arm(p.ShoulderL, -1f, -armSwing, -foreSwing, out bendL), amount);
-            handR = Vector3.Lerp(handR, Arm(p.ShoulderR, 1f, armSwing, foreSwing, out bendR), amount);
+            handR = Vector3.Lerp(handR, Arm(p.ShoulderR, 1f, armSwing, foreSwing, out bendR), amountR);
             // The loose hand lags behind again, bending back as the arm drives forward and
             // flicking forward as it swings back; at rest it hangs a little curled in.
             float handSwing = Mathf.Sin(armPhase - Mathf.Lerp(0.95f, 0.6f, run));
@@ -892,7 +907,7 @@ namespace Mountain
             float hipY = 1.04f, hipZ = 0f, lean = 6f;
             if (i.Skiing) { hipY = 0.93f; lean = 18f; }
 
-            lean += i.Walk * (3f + 7f * i.Run);      // runners lean from the ankles, not fold at the waist
+            lean += i.Walk * (1f + 9f * i.Run);      // walking upright, about 7 degrees in all      // runners lean from the ankles, not fold at the waist
 
             float cycle = i.PushPhase * Tau;
             float skate = Mathf.Sin(cycle);

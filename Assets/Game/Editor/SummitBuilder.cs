@@ -939,6 +939,27 @@ namespace Mountain.EditorTools
 
         // ---------------------------------------------------------------- 2. Ski Racks with Skis
 
+        /// <summary>A rack model's two meshes (paint and dark) from Models/Blender; false if either is missing.</summary>
+        static bool RackModel(string prefix, out Mesh paint, out Mesh dark)
+        {
+            if (!groomerMeshes.TryGetValue(prefix + "Paint", out paint) || !paint)
+                paint = groomerMeshes[prefix + "Paint"] = SpruceModels.LoadSingle(prefix + "Paint");
+            if (!groomerMeshes.TryGetValue(prefix + "Dark", out dark) || !dark)
+                dark = groomerMeshes[prefix + "Dark"] = SpruceModels.LoadSingle(prefix + "Dark");
+            return paint && dark;
+        }
+
+        static void RackPiece(Transform parent, Mesh mesh, Material material, Vector3 at, Quaternion turn, Vector3 scale)
+        {
+            var go = new GameObject(mesh.name);
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = at;
+            go.transform.localRotation = turn;
+            go.transform.localScale = scale;
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            go.AddComponent<MeshRenderer>().sharedMaterial = material;
+        }
+
         static void BuildSkiRack(Transform parent, string name, Vector3 foot, float yaw, int seed)
         {
             var rack = Child(parent, name, foot, yaw);
@@ -972,12 +993,23 @@ namespace Mountain.EditorTools
                 var tilt = Quaternion.Euler(lean, ((float)rng.NextDouble() - 0.5f) * 6f, 0f);
                 var at = new Vector3(x, 0.18f + tall * 0.46f, side * 0.14f);
 
+                if (RackModel("RackSki", out var skiPaint, out var skiDark))
+                {
+                    // Modelled ski (Tools/Blender/rack_parts.py): sidecut, curled shovel, bindings.
+                    var turn = tilt * (side < 0f ? Quaternion.Euler(0f, 180f, 0f) : Quaternion.identity);
+                    var scale = new Vector3(1f, tall / 1.7f, 1f);
+                    RackPiece(rack, skiPaint, colour, at, turn, scale);
+                    RackPiece(rack, skiDark, dark, at, turn, scale);
+                }
+                else
+                {
                 // Thick ski plank, turned-up tip and binding block.
                 Box(rack, colour, at, new Vector3(0.095f, tall, 0.026f)).localRotation = tilt;
                 Box(rack, colour, at + tilt * new Vector3(0f, tall * 0.5f + 0.06f, side * 0.03f),
                     new Vector3(0.082f, 0.18f, 0.024f)).localRotation = tilt * Quaternion.Euler(-side * 24f, 0f, 0f);
                 Box(rack, dark, at + tilt * new Vector3(0f, -0.06f, side * 0.035f),
                     new Vector3(0.095f, 0.26f, 0.055f)).localRotation = tilt;
+                }
 
                 // Pair of ski poles leaning beside every second ski.
                 if (i % 2 == 0)
@@ -993,11 +1025,19 @@ namespace Mountain.EditorTools
             var boardCol = accentColours[(seed + 2) % accentColours.Length];
             var boardTilt = Quaternion.Euler(-10f, 6f, 0f);
             var bAt = new Vector3(halfW - 0.26f, 0.88f, -0.15f);
+            if (RackModel("RackBoard", out var boardPaint, out var boardDark))
+            {
+                RackPiece(rack, boardPaint, boardCol, bAt, boardTilt, Vector3.one);
+                RackPiece(rack, boardDark, dark, bAt, boardTilt, Vector3.one);
+            }
+            else
+            {
             Box(rack, boardCol, bAt, new Vector3(0.28f, 1.38f, 0.034f)).localRotation = boardTilt;
             foreach (float end in new[] { -0.68f, 0.68f })
                 Cyl(rack, boardCol, bAt + boardTilt * new Vector3(0f, end, 0f), 0.28f, 0.034f, boardTilt * Quaternion.Euler(90f, 0f, 0f));
             foreach (float by in new[] { -0.24f, 0.24f })
                 Box(rack, dark, bAt + boardTilt * new Vector3(0f, by, -0.045f), new Vector3(0.21f, 0.13f, 0.06f)).localRotation = boardTilt;
+            }
 
             SolidBox(rack, "Rack Bounds", new Vector3(0f, 0.72f, 0f), new Vector3(width + 0.2f, 1.45f, 0.96f), obstacle: true);
         }
@@ -1293,6 +1333,8 @@ namespace Mountain.EditorTools
         /// PisteKitBuilder (after Build has set the materials up), a size larger there, as the
         /// machines that work the long runs are.
         /// </summary>
+        static readonly System.Collections.Generic.Dictionary<string, Mesh> groomerMeshes = new();
+
         internal static void BuildGroomer(Transform parent, string name, Vector2 pos, float yaw, float size = 1f)
         {
             var foot = MountainShape.OnSnow(pos);
@@ -1303,6 +1345,29 @@ namespace Mountain.EditorTools
             groomer.SetParent(parent, false);
             groomer.SetPositionAndRotation(foot - normal * 0.08f, Quaternion.LookRotation(alignedForward, normal));
             groomer.localScale = Vector3.one * size;
+
+            // The groomer modelled in Blender (Tools/Blender/vehicles.py), one mesh per material.
+            var parts = new (string part, Material material)[]
+            {
+                ("Red", rescueRed), ("Dark", dark), ("Steel", steel), ("Glass", glass), ("Yellow", yellow), ("Lamp", lampGlow), ("Iron", iron)
+            };
+            var meshes = new Mesh[parts.Length];
+            bool modelled = true;
+            for (int i = 0; i < parts.Length && modelled; i++)
+                modelled = meshes[i] = groomerMeshes.TryGetValue(parts[i].part, out var cached) && cached ? cached
+                                     : groomerMeshes[parts[i].part] = SpruceModels.LoadSingle("VehGroomer" + parts[i].part);
+            if (modelled)
+            {
+                for (int i = 0; i < parts.Length; i++)
+                {
+                    var go = new GameObject("Groomer " + parts[i].part);
+                    go.transform.SetParent(groomer, false);
+                    go.AddComponent<MeshFilter>().sharedMesh = meshes[i];
+                    go.AddComponent<MeshRenderer>().sharedMaterial = parts[i].material;
+                }
+                SolidBox(groomer, "Groomer Bounds", new Vector3(0f, 1.25f, -0.18f), new Vector3(3.7f, 2.55f, 5.65f), blockCamera: true, obstacle: true);
+                return;
+            }
 
             // Dual wide caterpillar tracks with bogie rollers and transverse grouser cleats.
             foreach (float sx in new[] { -1.16f, 1.16f })

@@ -11,8 +11,43 @@ namespace Mountain.EditorTools
             public Material steel, paint, wood, dark, glass, seat, pad;
         }
 
+        // Parts modelled in Blender (Tools/Blender/lift_parts.py), in the carrier's own space;
+        // null when missing, and then the primitives below are used instead.
+        static Mesh chairSeat, chairPaint, chairSteel, chairDark, cabinPaint, cabinGlass, cabinDark, cabinSteel,
+                    sheaveDark, sheaveSteel, bullwheel;
+        static bool ChairModel => chairSeat && chairPaint && chairSteel && chairDark;
+        static bool CabinModel => cabinPaint && cabinGlass && cabinDark && cabinSteel;
+
+        static void LoadModels()
+        {
+            chairSeat = SpruceModels.LoadSingle("LiftChairSeat");
+            chairPaint = SpruceModels.LoadSingle("LiftChairPaint");
+            chairSteel = SpruceModels.LoadSingle("LiftChairSteel");
+            chairDark = SpruceModels.LoadSingle("LiftChairDark");
+            cabinPaint = SpruceModels.LoadSingle("LiftCabinPaint");
+            cabinGlass = SpruceModels.LoadSingle("LiftCabinGlass");
+            cabinDark = SpruceModels.LoadSingle("LiftCabinDark");
+            cabinSteel = SpruceModels.LoadSingle("LiftCabinSteel");
+            sheaveDark = SpruceModels.LoadSingle("LiftSheaveDark");
+            sheaveSteel = SpruceModels.LoadSingle("LiftSheaveSteel");
+            bullwheel = SpruceModels.LoadSingle("LiftBullwheelDark");
+        }
+
+        /// <summary>A modelled mesh as a child, placed in the parent's space.</summary>
+        static Transform Model(Transform parent, Mesh mesh, Material material, Vector3 at, Quaternion turn)
+        {
+            var go = new GameObject(mesh.name);
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = at;
+            go.transform.localRotation = turn;
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            go.AddComponent<MeshRenderer>().sharedMaterial = material;
+            return go.transform;
+        }
+
         public static void Build(RiderMotor rider, FollowCamera view, Look look)
         {
+            LoadModels();
             var root = new GameObject("Lifts").transform;
             var system = root.gameObject.AddComponent<LiftSystem>();
             system.rider = rider;
@@ -88,9 +123,14 @@ namespace Mountain.EditorTools
             // A big wheel at each end, on a mast.
             foreach (var end in new[] { cable[0], cable[cable.Length - 1] })
             {
-                var wheel = Part(parent, PrimitiveType.Cylinder, look.dark, Vector3.zero,
-                                 new Vector3(LiftLoop.HalfGap * 1.9f, 0.09f, LiftLoop.HalfGap * 1.9f));
-                wheel.position = end + Vector3.up * 0.16f;
+                if (bullwheel)
+                    Model(parent, bullwheel, look.dark, Vector3.zero, Quaternion.identity).position = end + Vector3.up * 0.16f;
+                else
+                {
+                    var wheel = Part(parent, PrimitiveType.Cylinder, look.dark, Vector3.zero,
+                                     new Vector3(LiftLoop.HalfGap * 1.9f, 0.09f, LiftLoop.HalfGap * 1.9f));
+                    wheel.position = end + Vector3.up * 0.16f;
+                }
                 var mast = Rod(parent, look.steel, OnSnow(end) + Vector3.down * 0.35f, end + Vector3.up * 0.3f, kind == LiftKind.RopeTow ? 0.25f : 0.5f);
                 mast.gameObject.AddComponent<BoxCollider>();
                 mast.gameObject.AddComponent<Obstacle>();
@@ -129,6 +169,13 @@ namespace Mountain.EditorTools
                     foreach (float s in new[] { -1f, 1f })
                     {
                         var rope = top + side * (s * LiftLoop.HalfGap);
+                        if (sheaveDark && sheaveSteel)
+                        {
+                            // Side plates, a row of grooved, rubber-lined wheels and the yoke, in one piece.
+                            Model(parent, sheaveDark, look.dark, Vector3.zero, Quaternion.identity).SetPositionAndRotation(rope, trainTurn);
+                            Model(parent, sheaveSteel, look.steel, Vector3.zero, Quaternion.identity).SetPositionAndRotation(rope, trainTurn);
+                            continue;
+                        }
                         foreach (float lateral in new[] { -1f, 1f })
                         {
                             var plateAt = rope + side * (lateral * 0.2f);
@@ -257,6 +304,16 @@ namespace Mountain.EditorTools
                 // The hanger runs from the grip right down into the roof (whose dome tops out at
                 // floor + 2.56): stopping short, the cabin hung in the air below it.
                 float roofTop = floor + 2.5f;
+                if (CabinModel)
+                {
+                    // Bowed front and back walls, rounded corner posts, a domed roof and the hanger.
+                    Model(root, cabinPaint, look.paint, Vector3.zero, Quaternion.identity);
+                    Model(root, cabinGlass, look.glass, Vector3.zero, Quaternion.identity);
+                    Model(root, cabinDark, look.dark, Vector3.zero, Quaternion.identity);
+                    Model(root, cabinSteel, look.steel, Vector3.zero, Quaternion.identity);
+                }
+                else
+                {
                 Box(root, look.steel, new Vector3(0f, roofTop * 0.5f, 0f), new Vector3(0.14f, -roofTop, 0.14f));
                 Box(root, look.dark, new Vector3(0f, -0.08f, 0f), new Vector3(0.2f, 0.2f, 0.5f));     // the grip
                 Box(root, look.paint, new Vector3(0f, floor + 2.3f, 0f), new Vector3(2.15f, 0.2f, 2.15f));     // roof
@@ -270,6 +327,7 @@ namespace Mountain.EditorTools
                     // Closed with glass all round, with a bar across the middle.
                     Box(root, look.glass, new Vector3(0f, floor + 1.46f, x * 0.995f), new Vector3(1.96f, 1.48f, 0.025f));
                     Box(root, look.dark, new Vector3(x * 0.34f, floor + 1.45f, 1f), new Vector3(0.04f, 1.5f, 0.04f));
+                }
                 }
                 // Each side is a pair of sliding doors that part in the middle.
                 int door = 0;
@@ -294,6 +352,17 @@ namespace Mountain.EditorTools
             {
                 float feet = -LiftLayout.ChairDrop;
                 float seat = feet + 0.45f;
+                bool modelled = ChairModel && Mathf.Approximately(feet, -4f);      // modelled for a 4 m drop
+                if (modelled)
+                {
+                    // Padded seats and backs, a moulded shell, a curved hanger and a tubular frame.
+                    Model(root, chairSeat, look.seat, Vector3.zero, Quaternion.identity);
+                    Model(root, chairPaint, look.paint, Vector3.zero, Quaternion.identity);
+                    Model(root, chairSteel, look.steel, Vector3.zero, Quaternion.identity);
+                    Model(root, chairDark, look.dark, Vector3.zero, Quaternion.identity);
+                }
+                else
+                {
                 Box(root, look.steel, new Vector3(0f, (seat + 1.3f) * 0.5f, -0.52f), new Vector3(0.1f, -(seat + 1.3f), 0.1f));
                 Box(root, look.steel, new Vector3(0f, -0.1f, -0.26f), new Vector3(0.09f, 0.09f, 0.6f));
                 Box(root, look.seat, new Vector3(0f, seat, -0.24f), new Vector3(2.3f, 0.09f, 0.46f));
@@ -301,6 +370,7 @@ namespace Mountain.EditorTools
                 foreach (float x in new[] { -1.16f, 0f, 1.16f })
                     Box(root, look.steel, new Vector3(x * 1f, seat + 0.62f, -0.5f), new Vector3(0.05f, 1.3f, 0.05f));
                 Box(root, look.steel, new Vector3(0f, seat + 1.28f, -0.5f), new Vector3(2.4f, 0.07f, 0.07f));
+                }
                 // The safety bar hangs from pivots high on the back, so it can swing up over
                 // your head as you get on and off.
                 var pivot = new Vector3(0f, seat + 1.1f, -0.5f);
@@ -333,8 +403,9 @@ namespace Mountain.EditorTools
                 foreach (float x in new[] { -1.2f, 1.2f })
                     Part(bar, PrimitiveType.Cube, look.dark, new Vector3(x, rest.y * 0.5f, rest.z * 0.5f), new Vector3(0.04f, 0.04f, rest.magnitude))
                         .localRotation = Quaternion.LookRotation(rest);
-                foreach (float x in new[] { -1.18f, 1.18f })
-                    Box(root, look.steel, new Vector3(x, seat + 0.2f, -0.12f), new Vector3(0.045f, 0.045f, 0.74f));
+                if (!modelled)
+                    foreach (float x in new[] { -1.18f, 1.18f })
+                        Box(root, look.steel, new Vector3(x, seat + 0.2f, -0.12f), new Vector3(0.045f, 0.045f, 0.74f));
             }
             else
             {
