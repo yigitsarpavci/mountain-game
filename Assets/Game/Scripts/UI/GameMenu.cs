@@ -314,6 +314,9 @@ namespace Mountain
                     ChoiceRow(GameSettings.T("Grafik", "Graphics"),
                         new[] { GameSettings.T("Düşük", "Low"), GameSettings.T("Orta", "Medium"), GameSettings.T("Yüksek", "High") },
                         () => (int)GameSettings.Quality, i => GameSettings.Quality = (GameSettings.Graphics)i);
+                    ChoiceRow(GameSettings.T("Gözlük camı", "Goggle lens"),
+                        new[] { GameSettings.T("Şeffaf", "Clear"), GameSettings.T("Turuncu", "Amber"), GameSettings.T("Pembe", "Rose") },
+                        () => (int)GameSettings.Lens, i => GameSettings.Lens = (GameSettings.GoggleLens)i);
                     ChoiceRow(GameSettings.T("Kare hızı", "Frame rate"),
                         new[] { "VSync", "30", "60", GameSettings.T("Sınırsız", "Unlimited") },
                         () => (int)GameSettings.Frames, i => GameSettings.Frames = (GameSettings.FrameLimit)i);

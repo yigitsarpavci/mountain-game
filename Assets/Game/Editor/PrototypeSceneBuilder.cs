@@ -490,6 +490,22 @@ namespace Mountain.EditorTools
                                                   MakeMaterial("SledGlass", new Color(0.1f, 0.14f, 0.2f), 0.95f), dark);
         }
 
+        /// <summary>A vehicle body modelled in Blender (Tools/Blender/vehicles.py), one mesh per material; false if missing.</summary>
+        static bool VehicleBody(Transform root, params (string name, Material material)[] parts)
+        {
+            var meshes = new Mesh[parts.Length];
+            for (int i = 0; i < parts.Length; i++)
+                if (!(meshes[i] = SpruceModels.LoadSingle(parts[i].name))) return false;
+            for (int i = 0; i < parts.Length; i++)
+            {
+                var go = new GameObject(parts[i].name);
+                go.transform.SetParent(root, false);
+                go.AddComponent<MeshFilter>().sharedMesh = meshes[i];
+                go.AddComponent<MeshRenderer>().sharedMaterial = parts[i].material;
+            }
+            return true;
+        }
+
         static GameObject BuildAtv(RiderMotor motor, Transform parent, Material paint, Material dark)
         {
             var root = new GameObject("ATV").transform;
@@ -499,6 +515,9 @@ namespace Mountain.EditorTools
 
             void Box(Material material, Vector3 position, Vector3 size) =>
                 Part(PrimitiveType.Cube, root, material, position, size);
+            // Fenders, racks, tank, seat and footboards modelled; the boxes only if the model is missing.
+            if (!VehicleBody(root, ("VehAtvPaint", paint), ("VehAtvDark", dark)))
+            {
             Box(dark, new Vector3(0f, 0.46f, 0f), new Vector3(0.5f, 0.22f, 1.35f));        // frame
             Box(paint, new Vector3(0f, 0.66f, 0.55f), new Vector3(0.92f, 0.12f, 0.46f));    // front guard
             Box(paint, new Vector3(0f, 0.64f, -0.55f), new Vector3(0.96f, 0.12f, 0.5f));    // rear guard
@@ -507,6 +526,7 @@ namespace Mountain.EditorTools
             Box(dark, new Vector3(-0.38f, 0.32f, 0.14f), new Vector3(0.24f, 0.05f, 0.5f));  // footboards
             Box(dark, new Vector3(0.38f, 0.32f, 0.14f), new Vector3(0.24f, 0.05f, 0.5f));
             Box(paint, new Vector3(0f, 0.82f, 0.74f), new Vector3(0.22f, 0.12f, 0.08f));    // headlight
+            }
 
             var handlebar = new GameObject("Handlebar").transform;
             handlebar.SetParent(root, false);
@@ -531,6 +551,8 @@ namespace Mountain.EditorTools
 
             void Box(Material material, Vector3 position, Vector3 size) =>
                 Part(PrimitiveType.Cube, root, material, position, size);
+            if (!VehicleBody(root, ("VehCarPaint", paint), ("VehCarDark", dark)))
+            {
             Box(dark, new Vector3(0f, 0.46f, 0f), new Vector3(1.3f, 0.14f, 2.7f));         // floor
             foreach (float side in new[] { -0.72f, 0.72f })
             {
@@ -547,6 +569,7 @@ namespace Mountain.EditorTools
             Box(dark, new Vector3(0f, 1.94f, -0.62f), new Vector3(1.42f, 0.09f, 0.09f));    // roll bar top
             Box(dark, new Vector3(0f, 0.72f, -0.42f), new Vector3(0.9f, 0.18f, 0.5f));      // seat
             Box(dark, new Vector3(0f, 1.05f, -0.68f), new Vector3(0.9f, 0.55f, 0.12f));     // seat back
+            }
 
             var wheel = new GameObject("Steering Wheel").transform;
             wheel.SetParent(root, false);
@@ -575,6 +598,8 @@ namespace Mountain.EditorTools
                 part.localRotation = Quaternion.Euler(pitch, 0f, 0f);
                 return part;
             }
+            if (!VehicleBody(root, ("VehSledPaint", paint), ("VehSledDark", dark), ("VehSledGlass", glass)))
+            {
             Add(PrimitiveType.Cube, dark, new Vector3(0f, 0.22f, -0.45f), new Vector3(0.5f, 0.26f, 1.15f));        // belt
             Add(PrimitiveType.Cube, paint, new Vector3(0f, 0.48f, -0.5f), new Vector3(0.58f, 0.18f, 1.25f));       // tunnel
             Add(PrimitiveType.Cube, dark, new Vector3(0f, 0.72f, -0.36f), new Vector3(0.34f, 0.18f, 0.85f));       // seat
@@ -585,6 +610,7 @@ namespace Mountain.EditorTools
             Add(PrimitiveType.Cube, dark, new Vector3(0f, 0.55f, -1.16f), new Vector3(0.56f, 0.12f, 0.14f));       // rear bumper
             foreach (float side in new[] { -0.37f, 0.37f })
                 Add(PrimitiveType.Cube, dark, new Vector3(side, 0.32f, 0.1f), new Vector3(0.22f, 0.05f, 0.62f));   // running boards
+            }
 
             var spins = new System.Collections.Generic.List<Transform>();
             foreach (float z in new[] { 0.02f, -0.45f, -0.92f })
@@ -810,11 +836,28 @@ namespace Mountain.EditorTools
                 pivot.localPosition = new Vector3(x, radius, z);
                 var spin = new GameObject("Spin").transform;
                 spin.SetParent(pivot, false);
+                var treadMesh = SpruceModels.LoadSingle("VehTyreDark");
+                var rimMesh = SpruceModels.LoadSingle("VehTyrePaint");
+                if (treadMesh && rimMesh)
+                {
+                    // A treaded tyre on a rim with its nuts (unit size, scaled to this wheel).
+                    foreach (var (m, mat) in new[] { (treadMesh, dark), (rimMesh, paint) })
+                    {
+                        var piece = new GameObject(m.name).transform;
+                        piece.SetParent(spin, false);
+                        piece.localScale = new Vector3(halfWidth * 2f * Mathf.Sign(x), diameter, diameter);
+                        piece.gameObject.AddComponent<MeshFilter>().sharedMesh = m;
+                        piece.gameObject.AddComponent<MeshRenderer>().sharedMaterial = mat;
+                    }
+                }
+                else
+                {
                 var tyre = Part(PrimitiveType.Cylinder, spin, dark, Vector3.zero, new Vector3(diameter, halfWidth, diameter));
                 tyre.localRotation = Quaternion.Euler(0f, 0f, 90f);
                 // A bar across the hub, so the spinning can be seen.
                 Part(PrimitiveType.Cube, spin, paint, new Vector3(Mathf.Sign(x) * (halfWidth + 0.01f), 0f, 0f),
                      new Vector3(0.02f, radius * 1.25f, 0.07f));
+                }
                 spins.Add(spin);
                 if (z > 0f) fronts.Add(pivot);
                 else if (x < 0f) visual.rearLeft = pivot;

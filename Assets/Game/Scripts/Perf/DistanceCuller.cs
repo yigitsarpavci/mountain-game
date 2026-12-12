@@ -41,8 +41,15 @@ namespace Mountain
         bool keywordOn;
         Camera cachedCam;
 
+        /// <summary>
+        /// How much further than built the full detail reaches, set from the graphics setting:
+        /// on High the plain far trees and merged far scenery take over well out of the way.
+        /// </summary>
+        public static float DetailScale = 1f;
+
         public static bool IsNear(float sqrDistance, float distance, bool wasNear)
         {
+            distance *= DetailScale;
             float limit = wasNear ? distance * (1f + Slack) : distance;
             return sqrDistance <= limit * limit;
         }

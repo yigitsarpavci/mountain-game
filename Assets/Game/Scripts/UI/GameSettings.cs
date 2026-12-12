@@ -15,12 +15,15 @@ namespace Mountain
         public enum Language { Turkish = 0, English = 1 }
         public enum HudMode { Full = 0, Minimal = 1, Off = 2 }
         public enum FrameLimit { ScreenSync = 0, Fps30 = 1, Fps60 = 2, Unlimited = 3 }
+        /// <summary>The goggle lens the picture is seen through: clear, amber or rose (they lift contrast on the snow).</summary>
+        public enum GoggleLens { Clear = 0, Amber = 1, Rose = 2 }
 
         const string VolumeKey = "settings.volume", SensitivityKey = "settings.sensitivity",
                      GraphicsKey = "settings.graphics", ShakeKey = "settings.shake", LanguageKey = "settings.language",
                      FovKey = "settings.fov", InvertKey = "settings.invertY", UnitsKey = "settings.units",
                      HudKey = "settings.hud", FramesKey = "settings.frames",
-                     EffectsKey = "settings.effects", AmbienceKey = "settings.ambience", RumbleKey = "settings.rumble";
+                     EffectsKey = "settings.effects", AmbienceKey = "settings.ambience", RumbleKey = "settings.rumble",
+                     LensKey = "settings.lens";
 
         public const float MinSensitivity = 0.25f, MaxSensitivity = 3f;
         public const float MinFov = 50f, MaxFov = 90f;
@@ -33,6 +36,7 @@ namespace Mountain
         static bool shake = true, invertY, mph, rumble = true;
         static HudMode hud = HudMode.Full;
         static FrameLimit frames = FrameLimit.ScreenSync;
+        static GoggleLens lens = GoggleLens.Clear;
         static Graphics graphics = Graphics.High;
         static Language language = Language.Turkish;
 
@@ -90,6 +94,13 @@ namespace Mountain
             set { Load(); if (hud == value) return; hud = value; PlayerPrefs.SetInt(HudKey, (int)value); Apply(); }
         }
 
+        /// <summary>The goggle lens over the picture (EnvironmentController tints the grade by it).</summary>
+        public static GoggleLens Lens
+        {
+            get { Load(); return lens; }
+            set { Load(); if (lens == value) return; lens = value; PlayerPrefs.SetInt(LensKey, (int)value); Apply(); }
+        }
+
         /// <summary>How often a picture is drawn: in step with the screen (smoothest), capped, or as fast as it can.</summary>
         public static FrameLimit Frames
         {
@@ -122,8 +133,8 @@ namespace Mountain
         {
             Load();
             volume = 0.8f; sensitivity = 1f; fov = 60f; shake = true; invertY = false; mph = false; effects = ambience = 1f; rumble = true;
-            hud = HudMode.Full; frames = FrameLimit.ScreenSync; graphics = (Graphics)DefaultGraphics();
-            foreach (var key in new[] { VolumeKey, SensitivityKey, FovKey, ShakeKey, InvertKey, UnitsKey, HudKey, FramesKey, GraphicsKey, EffectsKey, AmbienceKey, RumbleKey })
+            hud = HudMode.Full; frames = FrameLimit.ScreenSync; graphics = (Graphics)DefaultGraphics(); lens = GoggleLens.Clear;
+            foreach (var key in new[] { VolumeKey, SensitivityKey, FovKey, ShakeKey, InvertKey, UnitsKey, HudKey, FramesKey, GraphicsKey, EffectsKey, AmbienceKey, RumbleKey, LensKey })
                 PlayerPrefs.DeleteKey(key);
             Apply();
         }
@@ -178,6 +189,7 @@ namespace Mountain
             mph = PlayerPrefs.GetInt(UnitsKey, 0) != 0;
             hud = (HudMode)Mathf.Clamp(PlayerPrefs.GetInt(HudKey, 0), 0, 2);
             frames = (FrameLimit)Mathf.Clamp(PlayerPrefs.GetInt(FramesKey, 0), 0, 3);
+            lens = (GoggleLens)Mathf.Clamp(PlayerPrefs.GetInt(LensKey, 0), 0, 2);
             fov = Mathf.Clamp(PlayerPrefs.GetFloat(FovKey, fov), MinFov, MaxFov);
             graphics = (Graphics)Mathf.Clamp(PlayerPrefs.GetInt(GraphicsKey, DefaultGraphics()), 0, 2);
             language = (Language)Mathf.Clamp(PlayerPrefs.GetInt(LanguageKey, 0), 0, 1);
@@ -249,11 +261,33 @@ namespace Mountain
             // A Retina or 4K screen has far more pixels than the eye gains from: draw at most
             // about 1440 rows (on High) and let the upscale fill the rest. This is the biggest
             // single saving on a Mac laptop, where the picture is otherwise drawn at 2x.
-            float rows = graphics == Graphics.High ? 1200f : graphics == Graphics.Medium ? 1000f : 800f;
+            // High draws more rows than it did (1200): far trees, poles and ropes are a pixel or two
+            // across, and at too few rows they broke up into a blurred, stepped mess.
+            float rows = graphics == Graphics.High ? 1440f : graphics == Graphics.Medium ? 1080f : 800f;
             float cap = Screen.height > 0 ? Mathf.Min(1f, rows / Screen.height) : 1f;
             copy.renderScale = Mathf.Clamp(Mathf.Min(original.renderScale * scale, cap), 0.5f, 2f);
-            copy.upscalingFilter = copy.renderScale < 0.99f && Application.platform != RuntimePlatform.WebGLPlayer ? UpscalingFilterSelection.FSR : UpscalingFilterSelection.Auto;
+            bool web = Application.platform == RuntimePlatform.WebGLPlayer;
+            // Temporal: each frame's samples are gathered over the last few, so a far branch or
+            // cable thinner than a pixel stays put instead of crawling and flickering. STP does
+            // that and the upscale together; at full size TAA does it alone. Not on the web (no compute).
+            bool temporal = !web && graphics == Graphics.High && !menuLite;
+            copy.upscalingFilter = copy.renderScale < 0.99f && !web
+                ? (temporal ? UpscalingFilterSelection.STP : UpscalingFilterSelection.FSR)
+                : UpscalingFilterSelection.Auto;
             copy.shadowDistance = menuLite ? 1f : original.shadowDistance * shadows;
+            if (!web && graphics == Graphics.High && !menuLite)
+            {
+                // Shadows out to 220 m (they stopped at 150, and past that everything stood flat
+                // on the snow as if pasted on). A fourth cascade cost 4 ms in the casino: three,
+                // their splits pulled in a little so the near ones stay as sharp as before.
+                copy.shadowDistance = 220f;
+                copy.shadowCascadeCount = 3;
+                copy.cascade3Split = new Vector2(0.085f, 0.27f);
+            }
+            else
+            {
+                copy.shadowCascadeCount = original.shadowCascadeCount;
+            }
             if (menuLite) copy.renderScale = Mathf.Max(0.5f, copy.renderScale * 0.55f);
             // Multisampling an HDR frame costs a third of the frame time here; SMAA smooths the
             // edges in one cheap pass instead.
@@ -261,10 +295,13 @@ namespace Mountain
             var cam = Camera.main;
             if (cam && cam.TryGetComponent<UniversalAdditionalCameraData>(out var camData))
             {
-                camData.antialiasing = graphics == Graphics.Low ? AntialiasingMode.None : AntialiasingMode.SubpixelMorphologicalAntiAliasing;
-                camData.antialiasingQuality = AntialiasingQuality.Medium;
+                camData.antialiasing = graphics == Graphics.Low ? AntialiasingMode.None
+                                     : temporal ? AntialiasingMode.TemporalAntiAliasing
+                                     : AntialiasingMode.SubpixelMorphologicalAntiAliasing;
+                camData.antialiasingQuality = graphics == Graphics.High ? AntialiasingQuality.High : AntialiasingQuality.Medium;
             }
             QualitySettings.lodBias = originalLodBias * lod;
+            DistanceCuller.DetailScale = graphics switch { Graphics.High => 1.3f, Graphics.Medium => 1.1f, _ => 1f };
             screenRows = Screen.height;
         }
 

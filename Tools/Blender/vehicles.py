@@ -104,7 +104,128 @@ m.box("Dark", (0, 0.13, -3.0), (3.6, 0.04, 0.46), rot=(16, 0, 0))
 for i in range(36):                                     # the comb that leaves corduroy
     x = -1.75 + i * 0.1
     m.box("Dark", (x, 0.05, -3.24), (0.05, 0.06, 0.08))
-made = [(o, (0, 0, 0)) for o in m.finish(folder)]
+made = m.finish(folder)
+
+# ==== the rideable vehicles (PrototypeSceneBuilder): bodies only; wheels, skis and bars move ====
+# They sit in the vehicle's own space, +z forward, ground at 0, so the rider's seat stays where it was.
+
+# ---- ATV: VehAtv{Paint,Dark} ------------------------------------------------------------------
+a = Model("VehAtv")
+a.box("Dark", (0, 0.44, 0), (0.42, 0.18, 1.3), bevel=0.04)                              # frame
+for z0 in (0.55, -0.55):                                                                # fenders over the wheels
+    def fender(x, z, z0=z0):
+        return 0.58 + 0.13 * max(0.0, 1 - ((z - z0) / 0.36) ** 2) - 0.05 * (abs(x) / 0.5) ** 2
+    a.sheet("Paint", -0.5, 0.5, z0 - 0.36, z0 + 0.36, lambda x, y, f=fender: 0, 0.01, nx=1, ny=1) if False else None
+    for sx in (-1, 1):
+        a.tube("Paint", [(sx * 0.48, 0.42, z0 + 0.36), (sx * 0.5, 0.62, z0 + 0.26), (sx * 0.5, 0.7, z0), (sx * 0.5, 0.62, z0 - 0.26), (sx * 0.48, 0.42, z0 - 0.34)], 0.03, 8)
+    a.box("Paint", (0, 0.66, z0), (0.98, 0.07, 0.6), bevel=0.03, segments=3)
+for z0 in (0.62, -0.62):                                                                # tubular racks
+    a.tube("Dark", [(-0.36, 0.76, z0 - 0.18), (-0.36, 0.76, z0 + 0.18), (0.36, 0.76, z0 + 0.18), (0.36, 0.76, z0 - 0.18), (-0.36, 0.76, z0 - 0.18)], 0.016, 6)
+    for x in (-0.2, 0, 0.2):
+        a.cyl("Dark", (x, 0.76, z0 - 0.18), (x, 0.76, z0 + 0.18), 0.01, 6)
+a.box("Paint", (0, 0.72, 0.16), (0.42, 0.2, 0.44), bevel=0.08, segments=3)              # tank
+a.box("Dark", (0, 0.75, -0.3), (0.36, 0.12, 0.66), bevel=0.05, segments=3)              # seat
+a.box("Paint", (0, 0.6, -0.3), (0.46, 0.14, 0.7), bevel=0.04)                           # side panels
+for sx in (-1, 1):
+    a.box("Dark", (sx * 0.38, 0.32, 0.12), (0.24, 0.04, 0.5), bevel=0.01)               # footboards
+    for k in range(5):
+        a.box("Dark", (sx * 0.38, 0.345, -0.08 + k * 0.1), (0.22, 0.012, 0.02))
+    a.cyl("Dark", (sx * 0.12, 0.46, -0.1), (sx * 0.5, 0.3, -0.55), 0.02, 6)             # swing arms / A-arms
+    a.cyl("Dark", (sx * 0.12, 0.42, 0.25), (sx * 0.5, 0.3, 0.55), 0.02, 6)
+a.box("Dark", (0, 0.5, 0.8), (0.7, 0.14, 0.08), bevel=0.03)                             # front bumper
+a.sphere("Paint", (0, 0.8, 0.72), 0.13, 12, scale=(1.0, 0.6, 0.5))                      # headlight pod
+a.cyl("Dark", (0.0, 0.78, 0.8), (0.0, 0.78, 0.84), 0.06, 12)
+a.cyl("Dark", (0.15, 0.5, -0.7), (0.18, 0.52, -0.86), 0.035, 10)                        # exhaust
+atv = a.finish(folder)
+
+# ---- car (open snow jeep): VehCar{Paint,Dark} ---------------------------------------------------
+c = Model("VehCar")
+c.box("Dark", (0, 0.46, 0), (1.3, 0.12, 2.7), bevel=0.03)                               # floor pan
+for sx in (-1, 1):
+    c.box("Paint", (sx * 0.72, 0.76, -0.05), (0.1, 0.48, 2.5), bevel=0.04, segments=3)  # tub sides
+    for z0 in (0.88, -0.88):                                                            # arched fenders
+        pts = [(sx * 1.04, 0.86, z0 + 0.5)]
+        for i in range(9):
+            a_ = math.pi * i / 8
+            pts.append((sx * 1.04, 0.62 + 0.46 * math.sin(a_), z0 + 0.5 * math.cos(a_)))
+        pts.append((sx * 1.04, 0.86, z0 - 0.5))
+        c.tube("Dark", pts[1:-1], 0.05, 8)
+        c.box("Dark", (sx * 1.04, 1.06, z0), (0.36, 0.05, 0.62), bevel=0.02)
+    c.cyl("Dark", (sx * 0.96, 1.0, 0.5), (sx * 0.9, 1.74, 0.42), 0.035, 10)             # windscreen posts
+    c.tube("Dark", [(sx * 0.96, 0.95, -0.4), (sx * 0.96, 1.9, -0.6), (sx * 0.96, 0.95, -1.05)], 0.045, 10)  # roll bar
+    c.sphere("Paint", (sx * 0.6, 0.92, 1.44), 0.1, 12, scale=(1, 1, 0.5))               # round headlights
+    c.cyl("Dark", (sx * 0.6, 0.92, 1.42), (sx * 0.6, 0.92, 1.48), 0.105, 12)
+c.box("Paint", (0, 0.86, 1.08), (1.38, 0.3, 0.72), bevel=0.08, segments=3)              # bonnet
+c.box("Dark", (0, 0.86, 1.46), (1.0, 0.26, 0.04), bevel=0.01)                           # grille
+for k in range(7):
+    c.box("Paint", (-0.39 + k * 0.13, 0.86, 1.475), (0.04, 0.22, 0.02))
+c.box("Paint", (0, 0.78, -1.3), (1.38, 0.5, 0.1), bevel=0.04)                           # tailgate
+c.cyl("Dark", (-0.71, 1.74, 0.42), (0.71, 1.74, 0.42), 0.03, 8)                         # screen top
+c.cyl("Dark", (-0.96, 1.9, -0.6), (0.96, 1.9, -0.6), 0.045, 10)                         # roll bar top
+for z, h in ((1.58, 0.5), (-1.4, 0.5)):
+    c.box("Dark", (0, h, z), (1.5, 0.14, 0.12), bevel=0.04)                             # bumpers
+for sx in (-0.24, 0.24):                                                                # two bucket seats
+    c.box("Dark", (sx, 0.68, -0.42), (0.42, 0.12, 0.48), bevel=0.05, segments=3)
+    c.box("Dark", (sx, 1.0, -0.66), (0.42, 0.56, 0.1), rot=(-10, 0, 0), bevel=0.05, segments=3)
+c.box("Dark", (0, 0.9, 0.62), (1.2, 0.3, 0.12), bevel=0.04)                             # dash
+c.lathe("Dark", [(0.0, 0.0), (0.23, 0.0), (0.25, 0.08), (0.2, 0.1), (0.0, 0.1)], at=(0, 0.46, -1.4), rot=(90, 0, 0), sides=16)  # spare wheel
+car = c.finish(folder)
+
+# ---- snowmobile: VehSled{Paint,Dark,Glass} ------------------------------------------------------
+n = Model("VehSled")
+n.box("Dark", (0, 0.22, -0.45), (0.48, 0.24, 1.12), bevel=0.1, segments=3)              # belt round the rollers
+for k in range(14):
+    n.box("Dark", (0, 0.1, -0.98 + k * 0.08), (0.5, 0.025, 0.03))                       # lugs underneath
+n.box("Paint", (0, 0.47, -0.5), (0.58, 0.14, 1.25), bevel=0.04)                         # tunnel
+n.box("Dark", (0, 0.66, -0.4), (0.36, 0.14, 0.9), bevel=0.06, segments=3)               # seat
+n.box("Dark", (0, 0.72, -0.82), (0.36, 0.1, 0.2), rot=(-15, 0, 0), bevel=0.04)          # seat hump
+def shell(m, mat, stations, seg=14):
+    """A smooth body through elliptical half-sections (z, half width, height above base, base y)."""
+    import bmesh
+    from mathutils import Matrix
+    g = bmesh.new()
+    rings = []
+    for z, hw, h, base in stations:
+        ring = []
+        for k in range(seg + 1):
+            a_ = math.pi * k / seg
+            ring.append(g.verts.new((math.cos(a_) * hw, base + math.sin(a_) * h, z)))
+        rings.append(ring)
+    for r0, r1 in zip(rings, rings[1:]):
+        for k in range(seg):
+            g.faces.new((r0[k], r0[k + 1], r1[k + 1], r1[k]))
+        g.faces.new((r0[0], r1[0], r1[-1], r0[-1]))           # flat underside
+    g.faces.new(list(reversed(rings[0])))
+    g.faces.new(rings[-1])
+    m._add(mat, g, Matrix.Identity(4))
+
+# the cowl: wide over the engine, sweeping down to a rounded nose
+shell(n, "Paint", [(0.02, 0.36, 0.42, 0.36), (0.25, 0.37, 0.4, 0.36), (0.5, 0.35, 0.33, 0.36), (0.75, 0.3, 0.24, 0.37),
+                   (0.95, 0.22, 0.15, 0.38), (1.08, 0.13, 0.08, 0.4), (1.13, 0.04, 0.02, 0.42)])
+n.box("Glass", (0, 0.98, 0.5), (0.5, 0.32, 0.02), rot=(-38, 0, 0), bevel=0.01)          # windscreen
+n.sphere("Glass", (0, 0.62, 1.0), 0.13, 12, scale=(1, 0.5, 0.4))                         # headlight
+n.box("Dark", (0, 0.52, -1.16), (0.58, 0.08, 0.12), bevel=0.03)                         # rear bumper
+n.tube("Dark", [(-0.29, 0.5, -1.16), (-0.29, 0.62, -1.22), (0.29, 0.62, -1.22), (0.29, 0.5, -1.16)], 0.016, 6)  # grab bar
+for sx in (-1, 1):
+    n.box("Dark", (sx * 0.37, 0.32, 0.1), (0.22, 0.04, 0.62), bevel=0.01)               # running boards
+    n.cyl("Dark", (sx * 0.2, 0.4, 0.6), (sx * 0.45, 0.2, 0.82), 0.02, 6)                # front suspension arms
+    n.cyl("Paint", (sx * 0.22, 0.48, 0.66), (sx * 0.44, 0.24, 0.8), 0.03, 8)            # shock
+sled = n.finish(folder)
+
+# ---- tyre: VehTyre{Dark,Paint}, unit diameter, unit width along x ------------------------------
+w = Model("VehTyre")
+w.lathe("Dark", [(0.3, -0.5), (0.47, -0.5), (0.5, -0.4), (0.5, 0.4), (0.47, 0.5), (0.3, 0.5)], rot=(0, 0, 90), sides=24)
+for k in range(18):                                                                     # tread blocks
+    ang = math.radians(k * 20)
+    for sx in (-0.22, 0.22):
+        w.box("Dark", (sx, math.sin(ang) * 0.505, math.cos(ang) * 0.505), (0.36, 0.04, 0.09), rot=(-k * 20 + 90, 0, 0))
+w.lathe("Paint", [(0.0, -0.36), (0.31, -0.36), (0.31, 0.36), (0.0, 0.36)], rot=(0, 0, 90), sides=16)  # rim
+for k in range(5):
+    ang = math.radians(k * 72)
+    w.sphere("Dark", (0.37, math.sin(ang) * 0.14, math.cos(ang) * 0.14), 0.035, 6)      # wheel nuts
+tyre = w.finish(folder)
 
 if shot:
-    preview(made, shot, cam_at=(5.5, 3.2, 6.5), cam_look=(0, 1.0, -0.2), lens=32)
+    made = [(o, (0, 0, 0)) for o in made] + [(o, (4.5, 0, 1)) for o in atv] + [(o, (-4.5, 0, 1)) for o in car] \
+         + [(o, (2, 0, 4)) for o in sled] + [(o, (-2, 0.5, 4)) for o in tyre]
+    preview(made, shot, cam_at=(9, 5, 11), cam_look=(0, 0.6, 1.5), lens=30)

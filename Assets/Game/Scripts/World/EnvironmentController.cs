@@ -199,9 +199,20 @@ namespace Mountain
             }
             if (colorGrade)
             {
-                colorGrade.postExposure.Override(s.Exposure);
-                colorGrade.contrast.Override(s.Contrast);
-                colorGrade.saturation.Override(s.Saturation);
+                // A tinted goggle lens, as skiers wear on bright snow: it warms the picture and
+                // brings out the bumps and shadows in the white. Off indoors.
+                var lens = wasIndoors ? GameSettings.GoggleLens.Clear : GameSettings.Lens;
+                var filter = lens switch
+                {
+                    GameSettings.GoggleLens.Amber => new Color(1f, 0.9f, 0.74f),
+                    GameSettings.GoggleLens.Rose => new Color(1f, 0.85f, 0.88f),
+                    _ => Color.white
+                };
+                float lensContrast = lens == GameSettings.GoggleLens.Clear ? 0f : 9f;
+                colorGrade.postExposure.Override(s.Exposure + (lens == GameSettings.GoggleLens.Clear ? 0f : 0.12f));
+                colorGrade.contrast.Override(s.Contrast + lensContrast);
+                colorGrade.saturation.Override(s.Saturation + lensContrast * 0.5f);
+                colorGrade.colorFilter.Override(filter);
             }
             if (whiteBalance)
             {
@@ -237,17 +248,19 @@ namespace Mountain
             var riderVel = rider && rider.Body ? rider.Body.linearVelocity : Vector3.zero;
             var wind = rider ? rider.Wind : Breeze.Wind;
             float towardSun = Mathf.Clamp01(Vector3.Dot(eye.forward, -sun.transform.forward) * 0.5f + 0.5f);
-            int count = SnowSprayPhysics.ConsumePending(ref sparklePending, (14f + 70f * towardSun * towardSun) * clear, Time.deltaTime, 24);
+                        // Few, and mostly looking toward the sun: up to 84 a second used to fill every view with
+            // white specks that sat over the people and things in front of the camera.
+            int count = SnowSprayPhysics.ConsumePending(ref sparklePending, (2f + 26f * towardSun * towardSun * towardSun) * clear, Time.deltaTime, 8);
             for (int i = 0; i < count; i++)
             {
-                var at = eye.position + eye.forward * Random.Range(3f, 15f)
+                var at = eye.position + eye.forward * Random.Range(7f, 22f)
                          + eye.right * Random.Range(-7f, 7f) + Vector3.up * Random.Range(-2f, 4f)
                          + riderVel * 0.35f;
                 sparkles.Emit(new ParticleSystem.EmitParams
                 {
                     position = at,
                     velocity = wind * 0.15f + Random.insideUnitSphere * 0.12f,
-                    startSize = Random.Range(0.008f, 0.028f),
+                    startSize = Random.Range(0.006f, 0.016f),
                     startLifetime = Random.Range(0.18f, 0.55f),
                     startColor = Color.Lerp(Color.white, Current.Sun, 0.5f)
                 }, 1);

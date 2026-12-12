@@ -93,9 +93,35 @@ namespace Mountain.EditorTools
         static void Words(Transform parent, string text, Vector3 at, float yaw, float size, Color? colour = null) =>
             SignBuilder.Text(parent, text, at, yaw, size, colour);
 
+        static readonly System.Collections.Generic.Dictionary<string, Mesh> models = new();
+
+        /// <summary>A Blender model (Tools/Blender/casino_parts.py) laid in as a child; false if it is missing.</summary>
+        static bool Model(Transform parent, Vector3 at, params (string name, Material material)[] parts)
+        {
+            var meshes = new Mesh[parts.Length];
+            for (int i = 0; i < parts.Length; i++)
+            {
+                if (!models.TryGetValue(parts[i].name, out meshes[i]) || !meshes[i])
+                    meshes[i] = models[parts[i].name] = SpruceModels.LoadSingle(parts[i].name);
+                if (!meshes[i]) return false;
+            }
+            for (int i = 0; i < parts.Length; i++)
+            {
+                var go = new GameObject(parts[i].name);
+                go.transform.SetParent(parent, false);
+                go.transform.localPosition = at;
+                go.AddComponent<MeshFilter>().sharedMesh = meshes[i];
+                go.AddComponent<MeshRenderer>().sharedMaterial = parts[i].material;
+            }
+            return true;
+        }
+
         static void Chair(Transform parent, Vector3 feet, float yaw, float seat = 0.45f)
         {
             var chair = Child(parent, "Chair", feet, yaw);
+            // Tufted velvet on a brass frame, modelled for the usual seat height.
+            if (Mathf.Approximately(seat, 0.45f) && Model(chair, Vector3.zero, ("CasinoChairVelvet", velvet), ("CasinoChairGold", gold)))
+                return;
             Box(chair, velvet, new Vector3(0f, seat, -0.24f), new Vector3(0.52f, 0.09f, 0.46f));
             Box(chair, velvet, new Vector3(0f, seat + 0.42f, -0.47f), new Vector3(0.52f, 0.66f, 0.08f));
             Box(chair, gold, new Vector3(0f, seat + 0.77f, -0.47f), new Vector3(0.56f, 0.05f, 0.1f));
@@ -527,6 +553,12 @@ namespace Mountain.EditorTools
 
         static void Table(Transform table, Material cloth, Vector3 centre, float width, float depth)
         {
+            // Rounded top, a padded arm rail and turned pedestals, modelled at both table sizes.
+            string size = Mathf.Approximately(width, 2.9f) && Mathf.Approximately(depth, 1.25f) ? "29"
+                        : Mathf.Approximately(width, 2.1f) && Mathf.Approximately(depth, 0.95f) ? "21" : null;
+            if (size != null && Model(table, centre, ("CasinoTable" + size + "Wood", darkWood), ("CasinoTable" + size + "Felt", cloth),
+                                      ("CasinoTable" + size + "Pad", black), ("CasinoTable" + size + "Gold", gold)))
+                return;
             Box(table, darkWood, centre + Vector3.up * (TableTop - 0.05f), new Vector3(width + 0.14f, 0.08f, depth + 0.14f));
             Box(table, cloth, centre + Vector3.up * (TableTop - 0.01f), new Vector3(width, 0.02f, depth));
             foreach (float x in new[] { -width * 0.36f, width * 0.36f })

@@ -462,9 +462,13 @@ Shader "Mountain/Surface"
                 // Cloth: fibres catch light at a grazing angle, a soft rim round the shape.
                 if (_Sheen > 0.001h)
                 {
-                    half rim = pow(max(1.0h - (half)saturate(dot(normal, viewDir)), 1e-4h), 3.0h);
-                    colour += (albedoNow * 0.5h + 0.06h) * (sky * occlusion + sunLight * saturate(nDotL))
-                              * (rim * _Sheen * 0.6h * (1.0h - snow));
+                    // Only on faces turned toward the eye. A normal turned away (the edge of a strap,
+                    // a fold, a low-poly silhouette) used to count as the most grazing of all and lit
+                    // up in full: jagged white lines and specks over every jacket and pair of skis.
+                    half facing = (half)dot(normal, viewDir);
+                    half rim = pow(max(1.0h - saturate(facing), 1e-4h), 4.0h) * smoothstep(0.0h, 0.25h, facing);
+                    colour += albedoNow * (sky * occlusion * 0.5h + sunLight * saturate(nDotL))
+                              * (rim * _Sheen * 0.35h * (1.0h - snow));
                 }
 
                 // The same gentle aerial perspective as the snow before the fog proper.
