@@ -268,6 +268,8 @@ namespace Mountain
         }
 
         bool wasIndoors;
+        float indoorAmount;
+        static readonly int IndoorId = Shader.PropertyToID("_MountainIndoor");
 
         Color SnowParticleTint() =>
             Color.Lerp(Color.Lerp(Color.white, Current.Sky, 0.24f), new Color(0.45f, 0.52f, 0.7f), Current.Night);
@@ -291,6 +293,9 @@ namespace Mountain
                 if (sparkles) sparkles.Clear();
             }
             wasIndoors = indoors;
+            // Eased, so stepping through a door does not flick the reflections over.
+            indoorAmount = Mathf.MoveTowards(indoorAmount, indoors ? 1f : 0f, Time.deltaTime * 2.5f);
+            Shader.SetGlobalFloat(IndoorId, indoorAmount);
             if (indoors || !view) return;
             Sparkle();
             // Snow comes in waves: thick for a while, then thinning out.

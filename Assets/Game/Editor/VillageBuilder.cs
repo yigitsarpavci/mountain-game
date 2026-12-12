@@ -702,6 +702,7 @@ namespace Mountain.EditorTools
 
         static void Mug(Transform parent, Vector3 foot)
         {
+            if (PrototypeSceneBuilder.Coffee(parent, foot, red, 1.35f)) return;
             Rod(parent, red, foot + Vector3.up * 0.07f, 0.12f, 0.14f, Quaternion.identity);
             Box(parent, red, foot + new Vector3(0.08f, 0.07f, 0f), new Vector3(0.05f, 0.08f, 0.025f));
             Rod(parent, door, foot + Vector3.up * 0.142f, 0.095f, 0.006f, Quaternion.identity);

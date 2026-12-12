@@ -979,12 +979,20 @@ namespace Mountain.EditorTools
                 group.gameObject.SetActive(false);
                 return group;
             }
+            // A real glass with beer and a head in it, and a mug of coffee (Tools/Blender/drinks.py);
+            // the solid stand-ins only if the models are missing. Held by the middle.
             var beer = Held("Beer");
-            Make("Glass", beer, PrimitiveType.Cylinder, amber, Vector3.zero, new Vector3(0.08f, 0.075f, 0.08f));
-            Make("Foam", beer, PrimitiveType.Cylinder, foam, new Vector3(0f, 0.085f, 0f), new Vector3(0.083f, 0.014f, 0.083f));
+            if (!PrototypeSceneBuilder.Beer(beer, new Vector3(0f, -0.076f, 0f)))
+            {
+                Make("Glass", beer, PrimitiveType.Cylinder, amber, Vector3.zero, new Vector3(0.08f, 0.075f, 0.08f));
+                Make("Foam", beer, PrimitiveType.Cylinder, foam, new Vector3(0f, 0.085f, 0f), new Vector3(0.083f, 0.014f, 0.083f));
+            }
             var hot = Held("Hot Drink");
-            Make("Cup", hot, PrimitiveType.Cylinder, cup, Vector3.zero, new Vector3(0.085f, 0.055f, 0.085f));
-            Make("Top", hot, PrimitiveType.Cylinder, boots, new Vector3(0f, 0.058f, 0f), new Vector3(0.072f, 0.004f, 0.072f));
+            if (!PrototypeSceneBuilder.Coffee(hot, new Vector3(0f, -0.053f, 0f), cup))
+            {
+                Make("Cup", hot, PrimitiveType.Cylinder, cup, Vector3.zero, new Vector3(0.085f, 0.055f, 0.085f));
+                Make("Top", hot, PrimitiveType.Cylinder, boots, new Vector3(0f, 0.058f, 0f), new Vector3(0.072f, 0.004f, 0.072f));
+            }
             var food = Held("Food");
             Make("Bun", food, PrimitiveType.Capsule, bun, Vector3.zero, new Vector3(0.075f, 0.09f, 0.065f)).localRotation = Quaternion.Euler(0f, 0f, 90f);
             Make("Filling", food, PrimitiveType.Capsule, meat, new Vector3(0f, 0.03f, 0f), new Vector3(0.04f, 0.11f, 0.04f)).localRotation = Quaternion.Euler(0f, 0f, 90f);

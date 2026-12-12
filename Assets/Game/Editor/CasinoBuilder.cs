@@ -461,6 +461,7 @@ namespace Mountain.EditorTools
             var amber = make("Beer", new Color(0.85f, 0.52f, 0.06f), 0.8f);
             foreach (float x in new[] { -0.07f, 0.08f })
             {
+                if (PrototypeSceneBuilder.Beer(tray, new Vector3(x, 0.008f, x * 0.5f), 0.85f)) continue;
                 Part(PrimitiveType.Cylinder, tray, amber, new Vector3(x, 0.075f, x * 0.5f), new Vector3(0.07f, 0.065f, 0.07f));
                 Part(PrimitiveType.Cylinder, tray, white, new Vector3(x, 0.146f, x * 0.5f), new Vector3(0.073f, 0.012f, 0.073f));
             }
@@ -781,6 +782,9 @@ namespace Mountain.EditorTools
                 {
                     var m = bottles[(i * 7 + shelf * 3) % bottles.Length];
                     float tall = 0.14f + ((i + shelf) % 3) * 0.025f;
+                    // Filled bottles of tinted glass with labels; plain cylinders if the model is missing.
+                    if (PrototypeSceneBuilder.Bottle(bar, new Vector3(-2.1f + i * 0.2f, 1.22f + shelf * 0.55f, -1.57f), tall * 2.53f / 0.318f,
+                                                     (i * 7 + shelf * 3) % bottles.Length)) continue;
                     Part(PrimitiveType.Cylinder, bar, m, new Vector3(-2.1f + i * 0.2f, 1.22f + shelf * 0.55f + tall, -1.57f), new Vector3(0.09f, tall, 0.09f));
                     Part(PrimitiveType.Cylinder, bar, m, new Vector3(-2.1f + i * 0.2f, 1.22f + shelf * 0.55f + tall * 2.25f, -1.57f), new Vector3(0.035f, tall * 0.28f, 0.035f));
                 }
@@ -824,7 +828,8 @@ namespace Mountain.EditorTools
             Part(PrimitiveType.Cylinder, table, gold, new Vector3(0f, 0.76f, 0f), new Vector3(0.07f, 0.24f, 0.07f));
             var amber = make("Beer", new Color(0.85f, 0.52f, 0.06f), 0.8f);
             foreach (float x in new[] { -0.15f, 0.12f })
-                Part(PrimitiveType.Cylinder, table, amber, new Vector3(x, 1.1f, 0.05f), new Vector3(0.07f, 0.06f, 0.07f));
+                if (!PrototypeSceneBuilder.Beer(table, new Vector3(x, 1.045f, 0.05f), 0.8f))
+                    Part(PrimitiveType.Cylinder, table, amber, new Vector3(x, 1.1f, 0.05f), new Vector3(0.07f, 0.06f, 0.07f));
             Solid(table, new Vector3(0f, 0.55f, 0f), new Vector3(0.7f, 1.1f, 0.7f), false);
         }
 

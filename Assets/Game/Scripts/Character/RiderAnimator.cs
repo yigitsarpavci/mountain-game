@@ -812,6 +812,14 @@ namespace Mountain
                     {
                         if (motor) skin.EnsureHeadlamp();
                         skin.Follow(p, footL, footR, stance, chestStance, head, bootL, bootR, shoulderL, shoulderR, ownEyes && !(motor && motor.Sitting && CasinoStation.Active));
+                        // The gloves go on the body's own forearms, not the pose's.
+                        if (skin.GlovesSolved && gloveL && gloveR && gloveL.parent == skin.body)
+                        {
+                            gloveL.localRotation = skin.GloveL;
+                            gloveR.localRotation = skin.GloveR;
+                            gloveL.localPosition = skin.GloveAtL;
+                            gloveR.localPosition = skin.GloveAtR;
+                        }
                     }
 
             ShowProp(p);

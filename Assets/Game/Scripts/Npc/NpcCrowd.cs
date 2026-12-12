@@ -90,6 +90,11 @@ namespace Mountain
             public float distance, speed, cruise, swing, width, turnPhase, turn, rest, side;
             public float drift, advance;        // how fast they really go to the side, and down the run
             public bool stopping, bending;      // pulling up; taking another line than the one they wanted
+            // The baked pose shown from a way off: which turn pose, how long it has been held,
+            // and whether they are tucked or ploughing (each held a little past where it begins).
+            public int poseIndex = -1;
+            public float poseHeld;
+            public bool tucked, wedged;
             public int pull, across;            // the side they pull up on, and which way they stand across
             public int colour;
             public Live live;           // the live figure standing in for them while near, or null
@@ -1232,10 +1237,21 @@ namespace Mountain
             float edge = Mathf.Clamp(p.turn * p.style, -1f, 1f);
             bool halted = (resting || p.stuck > 0f) && p.speed < 0.5f;
             // A real beginner snowploughs along at low speed rather than standing on parallel skis.
-            bool wedge = !p.boarder && Ploughs(p) > 0.5f && p.speed < 4f && !p.leaving;
-            Look look = halted || wedge ? (p.boarder ? set[set.Length / 2] : p.clothes.plough)
-                      : !p.boarder && Mathf.Abs(p.turn) < 0.12f && p.speed > p.cruise * 0.98f ? p.clothes.tuck
-                      : set[Mathf.Clamp(Mathf.RoundToInt((edge * 0.5f + 0.5f) * (set.Length - 1)), 0, set.Length - 1)];
+            // Each of these is held a little past where it begins, or they flick in and out of it.
+            p.wedged = !p.boarder && Ploughs(p) > 0.5f && !p.leaving && p.speed < (p.wedged ? 4.6f : 4f);
+            p.tucked = !p.boarder && (p.tucked ? Mathf.Abs(p.turn) < 0.2f && p.speed > p.cruise * 0.92f
+                                               : Mathf.Abs(p.turn) < 0.1f && p.speed > p.cruise * 0.98f);
+            // The turn poses are a handful of fixed shapes: going one step at a time, and staying
+            // in each for a moment, a turn rolls through them instead of jumping edge to edge.
+            p.poseHeld += dt;
+            float wantedPose = (edge * 0.5f + 0.5f) * (set.Length - 1);
+            if (p.poseIndex < 0 || p.poseIndex >= set.Length) p.poseIndex = Mathf.Clamp(Mathf.RoundToInt(wantedPose), 0, set.Length - 1);
+            else if (Mathf.Abs(wantedPose - p.poseIndex) > 0.7f && p.poseHeld > 0.16f)
+                p.poseIndex += wantedPose > p.poseIndex ? 1 : -1;
+            Look look = halted || p.wedged ? (p.boarder ? set[set.Length / 2] : p.clothes.plough)
+                      : p.tucked ? p.clothes.tuck
+                      : set[p.poseIndex];
+            if (look != p.current) p.poseHeld = 0f;
             Wear(p, look);
 
             // Leave twin ski tracks or a snowboard carve mark behind nearby skiing bots.

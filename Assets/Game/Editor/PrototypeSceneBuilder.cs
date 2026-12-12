@@ -228,7 +228,7 @@ namespace Mountain.EditorTools
         }
 
         /// <summary>Clear, slightly tinted and shiny, seen from both sides.</summary>
-        static Material MakeGlass(string name, Color colour)
+        internal static Material MakeGlass(string name, Color colour)
         {
             var material = MakeMaterial(name, colour, 0.92f);
             material.SetFloat("_Surface", 1f);
@@ -488,6 +488,69 @@ namespace Mountain.EditorTools
             animator.snowmobile = BuildSnowmobile(motor, visual,
                                                   MakeMaterial("SledPaint", new Color(0.78f, 0.04f, 0.05f), 0.72f),
                                                   MakeMaterial("SledGlass", new Color(0.1f, 0.14f, 0.2f), 0.95f), dark);
+        }
+
+        /// <summary>
+        /// A model from Tools/Blender laid in as children, one mesh per material, standing at a
+        /// point with a scale; false (and nothing added) if any part is missing.
+        /// </summary>
+        internal static bool Placed(Transform parent, Vector3 at, Vector3 scale, params (string name, Material material)[] parts)
+        {
+            var meshes = new Mesh[parts.Length];
+            for (int i = 0; i < parts.Length; i++)
+                if (!(meshes[i] = SpruceModels.LoadSingle(parts[i].name))) return false;
+            for (int i = 0; i < parts.Length; i++)
+            {
+                var go = new GameObject(parts[i].name);
+                go.transform.SetParent(parent, false);
+                go.transform.localPosition = at;
+                go.transform.localScale = scale;
+                go.AddComponent<MeshFilter>().sharedMesh = meshes[i];
+                var drawn = go.AddComponent<MeshRenderer>();
+                drawn.sharedMaterial = parts[i].material;
+                // Small see-through things cast no shadow worth drawing.
+                if (parts[i].material && parts[i].material.renderQueue >= 3000) drawn.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+            return true;
+        }
+
+        /// <summary>Clear glass for drinks, and drink colours, made once per map.</summary>
+        internal static Material DrinkGlass => Tableware(MakeGlass("DrinkGlass", new Color(0.88f, 0.93f, 0.95f, 0.1f)));
+
+        /// <summary>
+        /// Glass for drinks shows what is in it: no sky mirrored all over it (it turned every
+        /// glass and bottle milky white, indoors too), only the lamps' and the sun's glints.
+        /// </summary>
+        static Material Tableware(Material glass)
+        {
+            glass.EnableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
+            glass.SetFloat("_EnvironmentReflections", 0f);
+            return glass;
+        }
+
+        /// <summary>A pint of beer under its head, foot at a point.</summary>
+        internal static bool Beer(Transform parent, Vector3 foot, float scale = 1f) =>
+            Placed(parent, foot, Vector3.one * scale, ("DrinkBeerGlass", DrinkGlass),
+                   ("DrinkBeerLiquid", MakeMaterial("BeerLiquid", new Color(0.78f, 0.45f, 0.05f), 0.85f)),
+                   ("DrinkBeerFoam", MakeMaterial("BeerFoam", new Color(0.96f, 0.93f, 0.85f), 0.25f)));
+
+        /// <summary>A mug with coffee in it, foot at a point, handle to +x.</summary>
+        internal static bool Coffee(Transform parent, Vector3 foot, Material mug, float scale = 1f) =>
+            Placed(parent, foot, Vector3.one * scale, ("DrinkMugCeramic", mug),
+                   ("DrinkMugCoffee", MakeMaterial("CoffeeTop", new Color(0.11f, 0.055f, 0.025f), 0.55f)));
+
+        /// <summary>A bottle filled to the shoulder: tinted glass, its drink, a label and a cap.</summary>
+        internal static bool Bottle(Transform parent, Vector3 foot, float scale, int kind)
+        {
+            Color[] tints = { new(0.1f, 0.38f, 0.16f, 0.4f), new(0.5f, 0.28f, 0.06f, 0.38f), new(0.28f, 0.05f, 0.07f, 0.45f), new(0.8f, 0.88f, 0.92f, 0.1f) };
+            Color[] drinks = { new(0.25f, 0.3f, 0.06f), new(0.6f, 0.3f, 0.04f), new(0.28f, 0.02f, 0.05f), new(0.82f, 0.84f, 0.8f) };
+            Color[] labels = { new(0.92f, 0.88f, 0.75f), new(0.12f, 0.12f, 0.14f), new(0.85f, 0.8f, 0.62f), new(0.9f, 0.9f, 0.92f) };
+            int k = ((kind % 4) + 4) % 4;
+            return Placed(parent, foot, Vector3.one * scale,
+                          ("DrinkBottleGlass", Tableware(MakeGlass("BottleGlass" + k, tints[k]))),
+                          ("DrinkBottleLiquid", MakeMaterial("BottleDrink" + k, drinks[k], 0.85f)),
+                          ("DrinkBottleLabel", MakeMaterial("BottleLabel" + k, labels[k], 0.15f)),
+                          ("DrinkBottleCap", MakeMaterial("BottleCap", new Color(0.72f, 0.58f, 0.22f), 0.6f)));
         }
 
         /// <summary>A vehicle body modelled in Blender (Tools/Blender/vehicles.py), one mesh per material; false if missing.</summary>
@@ -893,6 +956,12 @@ namespace Mountain.EditorTools
             part.transform.localPosition = position;
             part.transform.localScale = scale;
             part.GetComponent<Renderer>().sharedMaterial = material;
+            // Boxes get softly rounded edges sized to what they will be in the world.
+            if (type == PrimitiveType.Cube)
+            {
+                var soft = SoftBox.For(Vector3.Scale(scale, parent ? parent.lossyScale : Vector3.one));
+                if (soft) part.GetComponent<MeshFilter>().sharedMesh = soft;
+            }
             return part.transform;
         }
     }

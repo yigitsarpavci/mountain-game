@@ -140,6 +140,7 @@ Shader "Mountain/Surface"
             #endif
 
             float _MountainNight;       // set globally by the environment
+            float _MountainIndoor;      // 0 out of doors, 1 with the camera inside a building
 
             struct SurfaceAttributes
             {
@@ -219,11 +220,9 @@ Shader "Mountain/Surface"
             {
                 DistanceFade(i.positionCS);     // near/far woods crossfading (DistanceCuller)
                 float3 baseN = normalize(i.normalWS);
-                #if defined(_ALPHATEST_ON)
-                    // Two-sided needle cards: the underside of a bough faces down, so it takes
-                    // no snow and the shade of the bough above it.
-                    baseN = IS_FRONT_VFACE(face, baseN, -baseN);
-                #endif
+                // Drawn from both sides (open collars, cuffs, roof undersides, needle cards): a
+                // face seen from behind is lit as the inside it is, not as a hole or a mirror.
+                baseN = IS_FRONT_VFACE(face, baseN, -baseN);
                 float3 toEye = GetCameraPositionWS() - i.positionWS;
                 float distanceToEye = length(toEye);
                 float3 viewDir = toEye / max(distanceToEye, 1e-4);
@@ -367,9 +366,10 @@ Shader "Mountain/Surface"
                     half lie = (half)baseN.y + patch * 0.45h + (height - 0.5h) * 0.25h - threshold;
                     snow = smoothstep(0.0h, 0.1h, lie);
                     // Melt-water darkens the wood or stone just past the snow's edge.
-                    half wet = saturate(1.0h - abs(lie + 0.06h) * 14.0h) * (1.0h - snow);
-                    albedo *= 1.0h - wet * 0.35h;
-                    smoothness = lerp(smoothness, max(smoothness, 0.62h), wet);
+                    half wet = saturate(1.0h - abs(lie + 0.06h) * 20.0h) * (1.0h - snow);
+                    albedo *= 1.0h - wet * 0.3h;
+                    // Damp, not glazed: a bright wet line along every snow edge read as a white streak.
+                    smoothness = lerp(smoothness, max(smoothness, 0.42h), wet);
 
                     float3 snowNormal = normalize(baseN + float3(0.5 - broad.g, 0.0, 0.5 - broad.b) * 0.25);
                     normal = normalize(lerp(normal, snowNormal, (float)snow));
@@ -392,6 +392,21 @@ Shader "Mountain/Surface"
                 half3 sky = SampleSH(normal);
                 inputData.bakedGI = sky * TerrainSkyShade(terrain.y);
 
+                // Specular anti-aliasing: where the normal turns a lot within one pixel (small
+                // round parts, edges, anything a way off) a sharp highlight can only show as
+                // white specks that flicker. Widen it to what the pixel really covers instead.
+                {
+                    float3 dU = ddx(normal), dV = ddy(normal);
+                    float variance = 0.25 * (dot(dU, dU) + dot(dV, dV));
+                    float kernel = min(2.0 * variance, 0.18);
+                    float rough = 1.0 - saturate((float)smoothness);
+                    float r2 = rough * rough;
+                    float filtered = sqrt(sqrt(saturate(r2 * r2 + kernel)));
+                    smoothness = (half)(1.0 - filtered);
+                    // Nothing out here but glass is a mirror: paint, metal and wood all have some grain.
+                    smoothness = min(smoothness, _Smoothness >= 0.9h ? 1.0h : 0.82h);
+                }
+
                 SurfaceData surface = (SurfaceData)0;
                 surface.albedo = saturate(albedo);
                 surface.metallic = metallic;
@@ -406,17 +421,39 @@ Shader "Mountain/Surface"
                 // the extra terms below, and so the far ridges' shade can dim the sun.
                 BRDFData brdf;
                 InitializeBRDFData(surface, brdf);
+                bool glass = _Smoothness >= 0.9h;
+                // The sky in a reflection does not come back as strongly as a mirror's at a glancing
+                // angle off paint, wood or cloth: full-strength it ringed every edge in white.
+                if (!glass) brdf.grazingTerm = lerp(brdf.reflectivity, brdf.grazingTerm, 0.45h);
+                // The sun is a disc in a hazy sky, not a point: its glint on anything but glass
+                // spreads wider and softer than a perfect highlight would.
+                BRDFData sunBrdf = brdf;
+                if (!glass)
+                {
+                    SurfaceData broad = surface;
+                    broad.smoothness = min(surface.smoothness * 0.85h, 0.7h);
+                    InitializeBRDFData(broad, sunBrdf);
+                }
                 const BRDFData noCoat = (BRDFData)0;
+                // Indoors there is no sky to see in a table top or a brass rail, only a dim warm
+                // room: the sky's reflection (there are no reflection probes) is mostly taken out.
+                half indoor = saturate((half)_MountainIndoor);
+                BRDFData giBrdf = brdf;
+                if (!glass)
+                {
+                    giBrdf.specular *= 1.0h - 0.75h * indoor;
+                    giBrdf.grazingTerm *= 1.0h - 0.8h * indoor;
+                }
                 half4 shadowMask = CalculateShadowMask(inputData);
                 AmbientOcclusionFactor aoFactor = CreateAmbientOcclusionFactor(inputData, surface);
                 Light mainLight = GetMainLight(inputData, shadowMask, aoFactor);
                 MixRealtimeAndBakedGI(mainLight, inputData.normalWS, inputData.bakedGI);
                 mainLight.distanceAttenuation *= terrain.x;
 
-                half3 colour = GlobalIllumination(brdf, noCoat, 0.0, inputData.bakedGI, aoFactor.indirectAmbientOcclusion,
+                half3 colour = GlobalIllumination(giBrdf, noCoat, 0.0, inputData.bakedGI, aoFactor.indirectAmbientOcclusion,
                                                   inputData.positionWS, inputData.normalWS, inputData.viewDirectionWS,
                                                   inputData.normalizedScreenSpaceUV);
-                colour += LightingPhysicallyBased(brdf, mainLight, inputData.normalWS, inputData.viewDirectionWS);
+                colour += LightingPhysicallyBased(sunBrdf, mainLight, inputData.normalWS, inputData.viewDirectionWS);
 
                 #if defined(_ADDITIONAL_LIGHTS)
                     uint pixelLightCount = GetAdditionalLightsCount();
@@ -425,12 +462,12 @@ Shader "Mountain/Surface"
                     {
                         CLUSTER_LIGHT_LOOP_SUBTRACTIVE_LIGHT_CHECK
                         Light light = GetAdditionalLight(lightIndex, inputData, shadowMask, aoFactor);
-                        colour += LightingPhysicallyBased(brdf, light, inputData.normalWS, inputData.viewDirectionWS);
+                        colour += LightingPhysicallyBased(sunBrdf, light, inputData.normalWS, inputData.viewDirectionWS);
                     }
                     #endif
                     LIGHT_LOOP_BEGIN(pixelLightCount)
                         Light light = GetAdditionalLight(lightIndex, inputData, shadowMask, aoFactor);
-                        colour += LightingPhysicallyBased(brdf, light, inputData.normalWS, inputData.viewDirectionWS);
+                        colour += LightingPhysicallyBased(sunBrdf, light, inputData.normalWS, inputData.viewDirectionWS);
                     LIGHT_LOOP_END
                 #endif
                 colour += surface.emission;

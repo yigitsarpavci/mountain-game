@@ -120,23 +120,53 @@ for z0 in (0.55, -0.55):                                                        
         a.tube("Paint", [(sx * 0.48, 0.42, z0 + 0.36), (sx * 0.5, 0.62, z0 + 0.26), (sx * 0.5, 0.7, z0), (sx * 0.5, 0.62, z0 - 0.26), (sx * 0.48, 0.42, z0 - 0.34)], 0.03, 8)
     a.box("Paint", (0, 0.66, z0), (0.98, 0.07, 0.6), bevel=0.03, segments=3)
 for z0 in (0.62, -0.62):                                                                # tubular racks
-    a.tube("Dark", [(-0.36, 0.76, z0 - 0.18), (-0.36, 0.76, z0 + 0.18), (0.36, 0.76, z0 + 0.18), (0.36, 0.76, z0 - 0.18), (-0.36, 0.76, z0 - 0.18)], 0.016, 6)
+    a.tube("Dark", [(-0.36, 0.74, z0 - 0.18), (-0.36, 0.74, z0 + 0.18), (0.36, 0.74, z0 + 0.18), (0.36, 0.74, z0 - 0.18), (-0.36, 0.74, z0 - 0.18)], 0.016, 6)
     for x in (-0.2, 0, 0.2):
-        a.cyl("Dark", (x, 0.76, z0 - 0.18), (x, 0.76, z0 + 0.18), 0.01, 6)
+        a.cyl("Dark", (x, 0.74, z0 - 0.18), (x, 0.74, z0 + 0.18), 0.01, 6)
+    for x in (-0.33, 0.33):                                                             # legs down onto the fender
+        for z in (z0 - 0.15, z0 + 0.15):
+            a.cyl("Dark", (x, 0.74, z), (x, 0.69, z), 0.014, 6)
 a.box("Paint", (0, 0.72, 0.16), (0.42, 0.2, 0.44), bevel=0.08, segments=3)              # tank
 a.box("Dark", (0, 0.75, -0.3), (0.36, 0.12, 0.66), bevel=0.05, segments=3)              # seat
 a.box("Paint", (0, 0.6, -0.3), (0.46, 0.14, 0.7), bevel=0.04)                           # side panels
 for sx in (-1, 1):
-    a.box("Dark", (sx * 0.38, 0.32, 0.12), (0.24, 0.04, 0.5), bevel=0.01)               # footboards
+    a.box("Dark", (sx * 0.36, 0.36, 0.12), (0.32, 0.04, 0.5), bevel=0.01)               # footboards, bolted to the frame
     for k in range(5):
-        a.box("Dark", (sx * 0.38, 0.345, -0.08 + k * 0.1), (0.22, 0.012, 0.02))
+        a.box("Dark", (sx * 0.37, 0.385, -0.08 + k * 0.1), (0.28, 0.012, 0.02))
     a.cyl("Dark", (sx * 0.12, 0.46, -0.1), (sx * 0.5, 0.3, -0.55), 0.02, 6)             # swing arms / A-arms
     a.cyl("Dark", (sx * 0.12, 0.42, 0.25), (sx * 0.5, 0.3, 0.55), 0.02, 6)
 a.box("Dark", (0, 0.5, 0.8), (0.7, 0.14, 0.08), bevel=0.03)                             # front bumper
+for x in (-0.15, 0.15):
+    a.cyl("Dark", (x, 0.48, 0.62), (x, 0.5, 0.78), 0.02, 6)                              # on brackets from the frame
 a.sphere("Paint", (0, 0.8, 0.72), 0.13, 12, scale=(1.0, 0.6, 0.5))                      # headlight pod
 a.cyl("Dark", (0.0, 0.78, 0.8), (0.0, 0.78, 0.84), 0.06, 12)
 a.cyl("Dark", (0.15, 0.5, -0.7), (0.18, 0.52, -0.86), 0.035, 10)                        # exhaust
 atv = a.finish(folder)
+
+def arch(m, mat, xa, xb, cy, cz, r, thick, steps=18, spread=0.94):
+    """A curved band over a wheel: from xa to xb across, round the arch centred (cy, cz)."""
+    import bmesh
+    from mathutils import Matrix
+    g = bmesh.new()
+    lo, hi = min(xa, xb), max(xa, xb)
+    rows = []
+    for i in range(steps + 1):
+        a_ = math.pi * (0.5 - spread / 2 + spread * i / steps)
+        ring = []
+        for rad in (r + thick, r):
+            y, z = cy + rad * math.sin(a_), cz + rad * math.cos(a_)
+            ring += [g.verts.new((lo, y, z)), g.verts.new((hi, y, z))]
+        rows.append(ring)     # outer lo, outer hi, inner lo, inner hi
+    for r0, r1 in zip(rows, rows[1:]):
+        g.faces.new((r0[0], r0[1], r1[1], r1[0]))      # top
+        g.faces.new((r0[2], r1[2], r1[3], r0[3]))      # underside
+        g.faces.new((r0[0], r1[0], r1[2], r0[2]))      # inner edge
+        g.faces.new((r0[1], r0[3], r1[3], r1[1]))      # outer edge
+    for ring, flip in ((rows[0], False), (rows[-1], True)):
+        f = (ring[0], ring[2], ring[3], ring[1])
+        g.faces.new(tuple(reversed(f)) if flip else f)
+    bmesh.ops.recalc_face_normals(g, faces=g.faces)
+    m._add(mat, g, Matrix.Identity(4))
 
 # ---- car (open snow jeep): VehCar{Paint,Dark} ---------------------------------------------------
 c = Model("VehCar")
@@ -150,9 +180,9 @@ for sx in (-1, 1):
             pts.append((sx * 1.04, 0.62 + 0.46 * math.sin(a_), z0 + 0.5 * math.cos(a_)))
         pts.append((sx * 1.04, 0.86, z0 - 0.5))
         c.tube("Dark", pts[1:-1], 0.05, 8)
-        c.box("Dark", (sx * 1.04, 1.06, z0), (0.36, 0.05, 0.62), bevel=0.02)
-    c.cyl("Dark", (sx * 0.96, 1.0, 0.5), (sx * 0.9, 1.74, 0.42), 0.035, 10)             # windscreen posts
-    c.tube("Dark", [(sx * 0.96, 0.95, -0.4), (sx * 0.96, 1.9, -0.6), (sx * 0.96, 0.95, -1.05)], 0.045, 10)  # roll bar
+        arch(c, "Dark", sx * 0.72, sx * 1.16, 0.62, z0, 0.5, 0.035)                    # a curved fender over the arch, meeting the tub
+    c.cyl("Dark", (sx * 0.72, 0.98, 0.5), (sx * 0.7, 1.74, 0.42), 0.035, 10)            # windscreen posts on the tub sides
+    c.tube("Dark", [(sx * 0.72, 0.98, -0.4), (sx * 0.72, 1.9, -0.6), (sx * 0.72, 0.98, -1.05)], 0.045, 10)  # roll bar on them too
     c.sphere("Paint", (sx * 0.6, 0.92, 1.44), 0.1, 12, scale=(1, 1, 0.5))               # round headlights
     c.cyl("Dark", (sx * 0.6, 0.92, 1.42), (sx * 0.6, 0.92, 1.48), 0.105, 12)
 c.box("Paint", (0, 0.86, 1.08), (1.38, 0.3, 0.72), bevel=0.08, segments=3)              # bonnet
@@ -160,25 +190,25 @@ c.box("Dark", (0, 0.86, 1.46), (1.0, 0.26, 0.04), bevel=0.01)                   
 for k in range(7):
     c.box("Paint", (-0.39 + k * 0.13, 0.86, 1.475), (0.04, 0.22, 0.02))
 c.box("Paint", (0, 0.78, -1.3), (1.38, 0.5, 0.1), bevel=0.04)                           # tailgate
-c.cyl("Dark", (-0.71, 1.74, 0.42), (0.71, 1.74, 0.42), 0.03, 8)                         # screen top
-c.cyl("Dark", (-0.96, 1.9, -0.6), (0.96, 1.9, -0.6), 0.045, 10)                         # roll bar top
-for z, h in ((1.58, 0.5), (-1.4, 0.5)):
-    c.box("Dark", (0, h, z), (1.5, 0.14, 0.12), bevel=0.04)                             # bumpers
-for sx in (-0.24, 0.24):                                                                # two bucket seats
-    c.box("Dark", (sx, 0.68, -0.42), (0.42, 0.12, 0.48), bevel=0.05, segments=3)
-    c.box("Dark", (sx, 1.0, -0.66), (0.42, 0.56, 0.1), rot=(-10, 0, 0), bevel=0.05, segments=3)
+c.cyl("Dark", (-0.7, 1.74, 0.42), (0.7, 1.74, 0.42), 0.03, 8)                           # screen top
+c.cyl("Dark", (-0.72, 1.9, -0.6), (0.72, 1.9, -0.6), 0.045, 10)                         # roll bar top
+c.box("Dark", (0, 0.52, 1.46), (1.5, 0.14, 0.12), bevel=0.04)                           # front bumper, against the floor
+c.box("Dark", (0, 0.52, -1.4), (1.5, 0.14, 0.12), bevel=0.04)                           # rear bumper
+c.box("Dark", (0, 0.6, -0.42), (0.92, 0.16, 0.5), bevel=0.05, segments=3)               # bench seat, where the driver sits
+c.box("Dark", (0, 0.72, -0.42), (0.92, 0.08, 0.48), bevel=0.035, segments=3)            # its cushion
+c.box("Dark", (0, 1.04, -0.68), (0.92, 0.58, 0.12), rot=(-10, 0, 0), bevel=0.05, segments=3)
 c.box("Dark", (0, 0.9, 0.62), (1.2, 0.3, 0.12), bevel=0.04)                             # dash
-c.lathe("Dark", [(0.0, 0.0), (0.23, 0.0), (0.25, 0.08), (0.2, 0.1), (0.0, 0.1)], at=(0, 0.46, -1.4), rot=(90, 0, 0), sides=16)  # spare wheel
+c.lathe("Dark", [(0.0, 0.0), (0.23, 0.0), (0.25, 0.08), (0.2, 0.1), (0.0, 0.1)], at=(0, 0.8, -1.36), rot=(90, 0, 0), sides=16)  # spare wheel on the tailgate
 car = c.finish(folder)
 
 # ---- snowmobile: VehSled{Paint,Dark,Glass} ------------------------------------------------------
 n = Model("VehSled")
-n.box("Dark", (0, 0.22, -0.45), (0.48, 0.24, 1.12), bevel=0.1, segments=3)              # belt round the rollers
+n.box("Dark", (0, 0.25, -0.45), (0.48, 0.3, 1.12), bevel=0.1, segments=3)               # belt round the rollers, up into the tunnel
 for k in range(14):
     n.box("Dark", (0, 0.1, -0.98 + k * 0.08), (0.5, 0.025, 0.03))                       # lugs underneath
 n.box("Paint", (0, 0.47, -0.5), (0.58, 0.14, 1.25), bevel=0.04)                         # tunnel
-n.box("Dark", (0, 0.66, -0.4), (0.36, 0.14, 0.9), bevel=0.06, segments=3)               # seat
-n.box("Dark", (0, 0.72, -0.82), (0.36, 0.1, 0.2), rot=(-15, 0, 0), bevel=0.04)          # seat hump
+n.box("Dark", (0, 0.61, -0.4), (0.36, 0.15, 0.9), bevel=0.06, segments=3)               # seat on the tunnel
+n.box("Dark", (0, 0.68, -0.82), (0.36, 0.1, 0.2), rot=(-15, 0, 0), bevel=0.04)          # seat hump
 def shell(m, mat, stations, seg=14):
     """A smooth body through elliptical half-sections (z, half width, height above base, base y)."""
     import bmesh
@@ -202,14 +232,15 @@ def shell(m, mat, stations, seg=14):
 # the cowl: wide over the engine, sweeping down to a rounded nose
 shell(n, "Paint", [(0.02, 0.36, 0.42, 0.36), (0.25, 0.37, 0.4, 0.36), (0.5, 0.35, 0.33, 0.36), (0.75, 0.3, 0.24, 0.37),
                    (0.95, 0.22, 0.15, 0.38), (1.08, 0.13, 0.08, 0.4), (1.13, 0.04, 0.02, 0.42)])
-n.box("Glass", (0, 0.98, 0.5), (0.5, 0.32, 0.02), rot=(-38, 0, 0), bevel=0.01)          # windscreen
+n.box("Glass", (0, 0.79, 0.6), (0.5, 0.32, 0.02), rot=(-38, 0, 0), bevel=0.01)          # windscreen, standing on the cowl
 n.sphere("Glass", (0, 0.62, 1.0), 0.13, 12, scale=(1, 0.5, 0.4))                         # headlight
 n.box("Dark", (0, 0.52, -1.16), (0.58, 0.08, 0.12), bevel=0.03)                         # rear bumper
 n.tube("Dark", [(-0.29, 0.5, -1.16), (-0.29, 0.62, -1.22), (0.29, 0.62, -1.22), (0.29, 0.5, -1.16)], 0.016, 6)  # grab bar
 for sx in (-1, 1):
-    n.box("Dark", (sx * 0.37, 0.32, 0.1), (0.22, 0.04, 0.62), bevel=0.01)               # running boards
-    n.cyl("Dark", (sx * 0.2, 0.4, 0.6), (sx * 0.45, 0.2, 0.82), 0.02, 6)                # front suspension arms
-    n.cyl("Paint", (sx * 0.22, 0.48, 0.66), (sx * 0.44, 0.24, 0.8), 0.03, 8)            # shock
+    n.box("Dark", (sx * 0.37, 0.38, 0.1), (0.22, 0.04, 0.62), bevel=0.01)               # running boards under the tunnel edge
+    n.cyl("Dark", (sx * 0.16, 0.38, 0.6), (sx * 0.38, 0.28, 0.82), 0.02, 6)             # lower and upper arms out to the ski spindle
+    n.cyl("Dark", (sx * 0.16, 0.5, 0.64), (sx * 0.38, 0.46, 0.8), 0.02, 6)
+    n.cyl("Paint", (sx * 0.14, 0.6, 0.5), (sx * 0.36, 0.33, 0.8), 0.03, 8)              # shock
 sled = n.finish(folder)
 
 # ---- tyre: VehTyre{Dark,Paint}, unit diameter, unit width along x ------------------------------
@@ -225,7 +256,30 @@ for k in range(5):
     w.sphere("Dark", (0.37, math.sin(ang) * 0.14, math.cos(ang) * 0.14), 0.035, 6)      # wheel nuts
 tyre = w.finish(folder)
 
+moving = []
 if shot:
-    made = [(o, (0, 0, 0)) for o in made] + [(o, (4.5, 0, 1)) for o in atv] + [(o, (-4.5, 0, 1)) for o in car] \
+    import os
+    def wheels(m, half, r, axle, width):
+        for z in (axle, -axle):
+            for sx in (-1, 1):
+                m.cyl("Dark", (sx * (half - width), r, z), (sx * (half + width), r, z), r, 16)
+    q = Model("PrevAtv"); wheels(q, 0.5, 0.27, 0.55, 0.13)
+    q.box("Dark", (0, 0.9, 0.4), (0.08, 0.36, 0.08)); q.box("Dark", (0, 1.08, 0.38), (0.74, 0.05, 0.05))
+    r_ = Model("PrevCar"); wheels(r_, 0.92, 0.4, 0.88, 0.17)
+    r_.box("Dark", (0, 1.08, 0.38), (0.66, 0.05, 0.05)); r_.box("Dark", (0, 0.98, 0.54), (0.06, 0.06, 0.36))
+    t_ = Model("PrevSled")
+    for sx in (-0.45, 0.45):
+        t_.box("Dark", (sx, 0.06, 0.82), (0.16, 0.045, 0.95)); t_.box("Paint", (sx - (0.07 if sx > 0 else -0.07), 0.32, 0.82), (0.06, 0.48, 0.09))
+    for z in (0.02, -0.45, -0.92):
+        for sx in (-0.27, 0.27):
+            t_.cyl("Dark", (sx - 0.012, 0.2, z), (sx + 0.012, 0.2, z), 0.18, 16)
+    t_.box("Dark", (0, 0.91, 0.41), (0.08, 0.34, 0.08)); t_.box("Dark", (0, 1.08, 0.38), (0.74, 0.05, 0.05))
+    tmp = folder + "/preview_only"; os.makedirs(tmp, exist_ok=True)
+    moving = [(o, (4.5, 0, 1)) for o in q.finish(tmp)] + [(o, (-4.5, 0, 1)) for o in r_.finish(tmp)] + [(o, (2, 0, 4)) for o in t_.finish(tmp)]
+if shot:
+    made = moving + [(o, (0, 0, 0)) for o in made] + [(o, (4.5, 0, 1)) for o in atv] + [(o, (-4.5, 0, 1)) for o in car] \
          + [(o, (2, 0, 4)) for o in sled] + [(o, (-2, 0.5, 4)) for o in tyre]
     preview(made, shot, cam_at=(9, 5, 11), cam_look=(0, 0.6, 1.5), lens=30)
+    import sys
+    for name, keep, eye, look in (("atv", (4.5, 0, 1), (7.2, 2.0, 3.6), (4.5, 0.6, 1)), ("car", (-4.5, 0, 1), (-1.0, 2.6, 4.8), (-4.5, 0.9, 1)), ("sled", (2, 0, 4), (4.3, 1.6, 6.2), (2, 0.5, 4))):
+        preview([(o, off) for o, off in made if off == keep], shot.replace(".png", "_" + name + ".png"), cam_at=eye, cam_look=look, lens=40)

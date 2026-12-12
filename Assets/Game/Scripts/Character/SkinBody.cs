@@ -37,6 +37,13 @@ namespace Mountain
         /// <summary>The helmet's head origin from the head bone, in the body's space at rest.</summary>
         public Vector3 restHeadCentre;
         public float handScale = 0.5f, footScale = 0.85f;
+        /// <summary>
+        /// How each glove should sit on this body's forearm, in the body's space (left, right):
+        /// the arm is solved here with the body's own bone lengths, so its elbow is not the pose's.
+        /// </summary>
+        [System.NonSerialized] public Quaternion GloveL = Quaternion.identity, GloveR = Quaternion.identity;
+        [System.NonSerialized] public Vector3 GloveAtL, GloveAtR;   // where the body's hands ended up
+        [System.NonSerialized] public bool GlovesSolved;
         bool headHidden;
 
         Transform B(Bone b) => bones[(int)b];
@@ -152,15 +159,16 @@ namespace Mountain
 
             // Arms: keep each figure's own natural shoulder breadth and height on its ribcage
             // (so the woman does not get linebacker shoulders), lifting the collarbone gently when reaching high.
-            Arm(Bone.ClavicleL, Bone.UpperArmL, Bone.LowerArmL, Bone.HandL, shoulderL, p.ElbowL, p.HandL, chestFrame, p.WristL);
-            Arm(Bone.ClavicleR, Bone.UpperArmR, Bone.LowerArmR, Bone.HandR, shoulderR, p.ElbowR, p.HandR, chestFrame, p.WristR);
+            GloveL = Arm(Bone.ClavicleL, Bone.UpperArmL, Bone.LowerArmL, Bone.HandL, shoulderL, p.ElbowL, p.HandL, chestFrame, p.WristL, out GloveAtL);
+            GloveR = Arm(Bone.ClavicleR, Bone.UpperArmR, Bone.LowerArmR, Bone.HandR, shoulderR, p.ElbowR, p.HandR, chestFrame, p.WristR, out GloveAtR);
+            GlovesSolved = true;
 
             // Legs: keep thighs in the pelvis hip sockets while still reaching the exact ankle/boot target.
             Leg(Bone.ThighL, Bone.CalfL, Bone.FootL, p.HipL, p.KneeL, footL, bootL, hips);
             Leg(Bone.ThighR, Bone.CalfR, Bone.FootR, p.HipR, p.KneeR, footR, bootR, hips);
         }
 
-        void Arm(Bone clavicle, Bone upper, Bone lower, Bone hand, Vector3 poseShoulder, Vector3 elbow, Vector3 wrist, Quaternion chest, float wristBend)
+        Quaternion Arm(Bone clavicle, Bone upper, Bone lower, Bone hand, Vector3 poseShoulder, Vector3 elbow, Vector3 wrist, Quaternion chest, float wristBend, out Vector3 handAt)
         {
             Stack(clavicle, Bone.Spine3, chest, 1f);
             var clavPos = Local(clavicle);
@@ -176,6 +184,17 @@ namespace Mountain
 
             float upperLen = (Rest(lower) - Rest(upper)).magnitude;
             float lowerLen = (Rest(hand) - Rest(lower)).magnitude;
+            // Keep the bend the pose gave the elbow. This body's shoulder sits elsewhere and its
+            // arm is longer, so reaching for the pose's hand as it is pulled the arm out straight
+            // as a plank. Only a hand that rests on something (a pole grip, a cup) keeps its place.
+            if (Mathf.Abs(wristBend) > 0.01f)
+            {
+                float bend = Vector3.Angle(elbow - poseShoulder, wrist - elbow) * Mathf.Deg2Rad;
+                float armReach = Mathf.Sqrt(upperLen * upperLen + lowerLen * lowerLen + 2f * upperLen * lowerLen * Mathf.Cos(bend));
+                var toHand = wrist - shoulder;
+                if (armReach < toHand.magnitude && toHand.sqrMagnitude > 1e-8f) wrist = shoulder + toHand.normalized * armReach;
+            }
+            handAt = wrist;
             var hint = Bend(poseShoulder, elbow, wrist, chest * Vector3.back);
             var solvedElbow = SolveTwoBone(shoulder, wrist, upperLen, lowerLen, hint);
             var pole = Bend(shoulder, solvedElbow, wrist, chest * Vector3.back);
@@ -189,6 +208,15 @@ namespace Mountain
             if (Mathf.Abs(wristBend) > 0.01f && hinge.sqrMagnitude > 1e-8f)
                 h.rotation = body.rotation * Quaternion.AngleAxis(-wristBend, hinge.normalized) * Quaternion.Inverse(body.rotation) * h.rotation;
             h.localScale = Vector3.one * handScale;
+
+            // The glove: fingers on down the forearm, its back turned with the elbow's hinge, so
+            // it stays on the sleeve and does not spin about when the hand goes up overhead.
+            var along = solvedElbow - wrist;
+            if (along.sqrMagnitude < 1e-8f || hinge.sqrMagnitude < 1e-8f) return Quaternion.FromToRotation(Vector3.down, (wrist - elbow).normalized);
+            var up = along.normalized;
+            var axis = Vector3.ProjectOnPlane(hinge, up).normalized;
+            var glove = Quaternion.LookRotation(Vector3.Cross(axis, up), up);
+            return Mathf.Abs(wristBend) > 0.01f ? Quaternion.AngleAxis(-wristBend, axis) * glove : glove;
         }
 
         void Leg(Bone thigh, Bone calf, Bone foot, Vector3 poseHip, Vector3 knee, Vector3 ankle, Transform boot, Quaternion hips)

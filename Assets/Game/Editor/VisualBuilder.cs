@@ -496,6 +496,9 @@ namespace Mountain.EditorTools
                 }
                 else if (material.shader != surface) continue;
 
+                // Both sides drawn: an open edge (a sleeve end, a collar, the underside of an
+                // awning) must not show as a hole you see straight through.
+                material.SetFloat("_Cull", (float)UnityEngine.Rendering.CullMode.Off);
                 var look = LookFor(material.name);
                 material.SetFloat("_DetailSize", look.size);
                 material.SetFloat("_DetailRelief", look.relief);
