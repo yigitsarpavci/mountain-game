@@ -255,7 +255,7 @@ public static class Shots
         {
             m.TravelTo(Stations.VillageIndex);
             await Wait(0.8f);
-            m.CarryOnBack = true;
+            // carried gear is set by the player
             m.StartEmote(Emote.Cigarette);
             cam.distance = 2.6f; cam.height = 0.7f; cam.Orbit(140f, 0f);
             await Wait(3.5f);

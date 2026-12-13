@@ -37,6 +37,10 @@ An open-world alpine sports game built in **Unity 6 (URP)** with **C#** and cust
 |---|---|
 | ![Lodge lounge](Screenshots/Zirve-play-room.png) | ![Horseback riding](Screenshots/Zirve-horse.png) |
 
+| Heli-Skiing | Village at Night |
+|---|---|
+| ![Helicopter to the heli-ski mountain](Screenshots/Zirve-heli.png) | ![Village at night](Screenshots/Zirve-village-night.png) |
+
 ---
 
 ## Maps
