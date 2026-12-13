@@ -625,7 +625,7 @@ namespace Mountain
         /// <summary>A figure with no motor gets up again.</summary>
         public void StandUp() { if (fallen) Recover(); }
 
-        Vector3 heldIn;     // the right hand as last drawn, in the body's frame
+        Vector3 heldIn, heldInL;    // the right and left hands as last drawn, in the body's frame
 
         int inView = -1;    // the prop held up before your own eyes this frame, placed once the camera has moved
 
@@ -857,6 +857,7 @@ namespace Mountain
 
             bool ownEyes = motor && ((motor.Sitting && CasinoStation.Active) || FollowCamera.InFirstPerson);
             heldIn = p.HandR;
+            heldInL = p.HandL;
             if (skins != null)
                 foreach (var skin in skins)
                     if (skin && skin.gameObject.activeInHierarchy)
@@ -875,7 +876,7 @@ namespace Mountain
                         }
                         // What is held goes in the hand as the body drew it: its arm is not the
                         // pose's length, and a cup put at the pose's hand hung beside the fingers.
-                        if (skin.GlovesSolved && skin.body == body) heldIn = skin.GloveAtR;
+                        if (skin.GlovesSolved && skin.body == body) { heldIn = skin.GloveAtR; heldInL = skin.GloveAtL; }
                     }
 
             ShowProp(p);
@@ -884,6 +885,16 @@ namespace Mountain
             SetActive(poleR, poles);
             if (carrying != MoveKind.Walk) Carry(carrying, p);
             if (!poles) return;
+            // The poles go in the hands as the body drew them: its arms are not the pose's
+            // length, and climbing on foot above all the grips hung off beside the gloves.
+            // Each pole is moved whole, so it keeps its length and the way it points.
+            if (!p.Free)
+            {
+                var shiftL = heldInL - p.HandL;
+                var shiftR = heldIn - p.HandR;
+                p.HandL += shiftL; p.PoleTipL += shiftL;
+                p.HandR += shiftR; p.PoleTipR += shiftR;
+            }
             if (skiing && pose.Drag > 0.5f && !p.Free)
             {
                 // On a drag lift both ski poles are held together in the free hand, pointing back.
