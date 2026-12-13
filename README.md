@@ -2,9 +2,9 @@
 
 [![Play in Browser](https://img.shields.io/badge/Play%20in%20Browser-itch.io-FA5C5C?logo=itchdotio&logoColor=white)](https://yigitsarpavci.itch.io/mountain-game)
 [![Unity](https://img.shields.io/badge/Engine-Unity%206%20(URP)-000000?logo=unity&logoColor=white)](#build--run)
-[![EditMode Tests](https://img.shields.io/badge/Tests-560%2B%20EditMode-brightgreen)](#tests--builds)
+[![EditMode Tests](https://img.shields.io/badge/Tests-580%2B%20EditMode-brightgreen)](#tests--builds)
 
-An open-world alpine sports game built in **Unity 6 (URP)** with **C#** and custom **HLSL** shaders. Ski or snowboard across two large maps (51 pistes and link trails served by 29 lifts of five types), drop into off-piste heli-ski bowls, and unwind in a base village with a lodge lounge and mini-games. Maps, models and textures are generated from code; sounds are CC0 recordings. A desktop game, alone or with friends online: it runs on macOS, and the same project builds for other desktop systems.
+An open-world alpine sports game built in **Unity 6 (URP)** with **C#** and custom **HLSL** shaders. Ski or snowboard across two large maps (51 pistes and link trails served by 29 lifts of five types), drop into off-piste heli-ski bowls, and unwind in a base village with a lodge lounge and mini-games. The maps are built by code from data; most models come from C# and Blender scripts, joined by a few CC0 models, character base bodies and surface textures; sounds are CC0 recordings. A desktop game, alone or with friends online: it runs on macOS, and the same project builds for other desktop systems.
 
 ## Play
 
@@ -80,7 +80,11 @@ Switch between maps anytime using the button inside the interactive map (`M`).
 - Café, kiosk, bar, and ski shop with a wardrobe (outfit colorways, ski and snowboard designs; male and female character models); sit on benches, café tables, or by the fire.
 - Ice rink, clock tower, and humorous storefront signage.
 - Enterable lodge lounge with mini-games (4 slot machines, single-zero roulette, blackjack, 3-opponent Texas Hold'em, chip cashier, and table drink service). *In-game currency only—earned via tricks (1/10 of score), with no real-money transactions or cash-out.*
-- Models and textures are generated from code. Sound recordings and their sources are listed in `Assets/Game/Audio/SOURCES.md`.
+
+**Playing with Friends**
+- One player hosts from their own computer and shares a short invite code (Unity Relay, so no port forwarding).
+- Friends appear with name tags on the same mountain: their ski tracks, sounds, wingsuit flights, casino seats and the shared helicopter.
+- Map pings and racing together on the timed courses.
 
 ---
 
@@ -112,6 +116,7 @@ Switch between maps anytime using the button inside the interactive map (`M`).
 | `V` / `X` / `Y` | ATV / Car / Snowmobile |
 | `L` / `P` | Sled / Horse |
 | `O` | Speed-riding wing (while on skis; `Space` to launch, `A/D` turn, `W` dive, `S` brake/glide) |
+| `F5` | Camera: behind / first person |
 | `F` / `Z` | Board/interact/sit/helicopter · Instant lift teleport or skip flight |
 | `1` – `9` / `R` | Teleport to stations 1–9 / Return to last station (resets score) |
 | `M` / `H` / `Esc` | Map / Controls overlay / Close window |
@@ -134,19 +139,22 @@ Left stick steer, `RT`/`LT` throttle/brake, `LB` sprint/flip/lift boost, `RB` gr
 | `Assets/Game/Scripts/Lifts`, `Park` | Five lift systems, fences, park rails |
 | `Assets/Game/Scripts/Air` | Speed-riding wing aerodynamics, heli-ski |
 | `Assets/Game/Scripts/Village`, `Casino` | Village interactions, wallet, mini-game rules |
+| `Assets/Game/Scripts/Net` | Online play: invite codes, remote riders, pings |
 | `Assets/Game/Scripts/Npc` | Autonomous NPC skiers, pedestrians, and lift riders |
 | `Assets/Game/Scripts/Effects`, `UI`, `Input`, `Cam` | Tracks, audio, IMGUI HUD/map, input, camera |
 | `Assets/Game/Editor` | Procedural scene builders and build pipelines |
-| `Assets/Game/Shaders` | Custom HLSL/URP shaders (`Snow`, `SnowTrack`, `SnowParticle`, `MountainSky`, `DistantPeaks`, `LampGlow`, `SignText`) |
+| `Assets/Game/Shaders` | Custom HLSL/URP shaders (`Snow`, `SnowCap`, `SnowTrack`, `SnowParticle`, `Surface`, `MountainSky`, `DistantPeaks`, `SunShafts`, `Flag`, `LampGlow`, `SignText`) |
 | `Assets/Game/Tests` | EditMode unit tests |
 | `Tools/PlayTests` | Automated Unity PlayMode script runners |
+| `Tools/Blender` | Python scripts that model trees, chalet details, lift parts, vehicles and furniture |
+| `devir` | Shell helpers for tests, screenshots and performance runs |
 
 ---
 
 ## Tests & Builds
 
 - **EditMode Tests:** Run via **Window → General → Test Runner → EditMode → Run All** in Unity (covers ski/vehicle/wing/horse physics, posture/herringbone solvers, both maps, heli-ski bowl, lifts, NPC obstacle avoidance, and mini-game rules).
-- **macOS & WebGL Builds:** Run **Mountain → Build macOS** (`Builds/macOS/MountainGame.app`) or **Mountain → Build Web** (`Builds/Web/`, Gzip + `decompressionFallback`).
+- **macOS & WebGL Builds:** Run **Mountain → Build macOS** (`Builds/macOS/MountainGame.app`) or **Mountain → Build Web** (`Builds/Web/`, Brotli, Bansko map only).
 
 ---
 
@@ -157,6 +165,16 @@ Left stick steer, `RT`/`LT` throttle/brake, `LB` sprint/flip/lift boost, `RB` gr
 - **Testable pure math:** Ski, vehicle, wing, horse, posture, lift loop, and sky calculations are decoupled from scene objects.
 - **Time-based lift loop:** Carrier positions are computed deterministically from elapsed time (`LiftLoop`).
 - **Draw-call batching:** Static geometry is merged via `StaticMerger`; up to 16 nearest NPCs animate live while distant NPCs use lightweight pose models.
+
+---
+
+## Third-Party Assets
+
+All CC0 (public domain):
+
+- Character base bodies: [Quaternius Universal Base Characters](Assets/ThirdParty/Quaternius/README.md), dressed by code.
+- A few rock and furniture models and the surface textures: Poly Haven ([models](Assets/Game/Models/Scanned/LICENSE.md), [textures](Assets/Game/Textures/Scanned/LICENSE.md)).
+- Sound recordings: [sources](Assets/Game/Audio/SOURCES.md).
 
 ---
 
