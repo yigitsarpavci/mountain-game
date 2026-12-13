@@ -237,7 +237,7 @@ public static class Shots
                 await Wait(1.6f);
                 menu.Stake = 20;
                 if (what == "slot") { menu.SpinSlot(); await Wait(3f); }
-                else if (what == "roulette") { menu.SpinRoulette(CasinoGames.Bet.Red); await Wait(5.4f); }
+                else if (what == "roulette") { menu.SpinRoulette(new RouletteBet(RouletteKind.Red)); await Wait(5.4f); }
                 else if (what == "blackjack") { menu.DealBlackjack(); await Wait(2.2f); }
                 else
                 {

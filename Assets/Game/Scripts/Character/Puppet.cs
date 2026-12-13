@@ -116,6 +116,9 @@ namespace Mountain
         }
 
         /// <summary>Gear held or worn on the back while on foot, and whatever is in the right hand.</summary>
+        /// <summary>Where the held thing stands while the hand is not on it (a cup on a table), or none.</summary>
+        public void RestProp(Vector3? at) => animator.puppetPropRest = at;
+
         public void Hold(MoveKind carry, bool onBack, Emote prop)
         {
             animator.puppetCarry = carry;

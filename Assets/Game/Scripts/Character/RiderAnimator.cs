@@ -40,6 +40,7 @@ namespace Mountain
         [System.NonSerialized] public MoveKind puppetCarry = MoveKind.Walk;
         [System.NonSerialized] public bool puppetCarryOnBack;
         [System.NonSerialized] public Emote puppetProp;
+        [System.NonSerialized] public Vector3? puppetPropRest;     // world: where it stands when put down
         /// <summary>The carried gear was already decided by whoever drives the figure (do not put it aside for sitting).</summary>
         [System.NonSerialized] public bool puppetCarryDecided;
         /// <summary>For a figure with no motor: whether they are wearing a wingsuit (skis and poles off).</summary>
@@ -624,8 +625,35 @@ namespace Mountain
         /// <summary>A figure with no motor gets up again.</summary>
         public void StandUp() { if (fallen) Recover(); }
 
+        Vector3 heldIn;     // the right hand as last drawn, in the body's frame
+
+        int inView = -1;    // the prop held up before your own eyes this frame, placed once the camera has moved
+
+        void OnEnable() => UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering += InView;
+        void OnDisable() => UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering -= InView;
+
+        /// <summary>
+        /// Through your own eyes a cup brought to the mouth was right on the lens: a huge rim or
+        /// the inside of it filled the picture, or it vanished past the near plane. It stays a
+        /// little below and in front of the eyes and tips toward you, as a cup looks while you
+        /// drink. Placed as the picture is drawn, after the camera has moved, so it does not shake.
+        /// </summary>
+        void InView(UnityEngine.Rendering.ScriptableRenderContext context, Camera seen)
+        {
+            if (inView < 0 || props == null || inView >= props.Length || !props[inView] || seen != Camera.main) return;
+            if (!FollowCamera.InFirstPerson || !props[inView].gameObject.activeSelf) { inView = -1; return; }
+            var eye = seen.transform;
+            var flat = Vector3.ProjectOnPlane(eye.forward, Vector3.up);
+            var level = Quaternion.LookRotation(flat.sqrMagnitude > 1e-4f ? flat : body.forward, Vector3.up);
+            float sip = pose.Sip;
+            bool drink = inView < 2;
+            props[inView].position = eye.position + eye.rotation * new Vector3(0.07f - 0.05f * sip, -0.2f + 0.09f * sip, 0.36f - 0.06f * sip);
+            props[inView].rotation = level * Quaternion.Euler(drink ? -sip * 38f : 0f, inView == 2 ? 90f * sip : 0f, 0f);
+        }
+
         void ShowProp(in RiderPose p)
         {
+            inView = -1;
             if (props == null) return;
             for (int i = 0; i < props.Length; i++)
             {
@@ -638,8 +666,18 @@ namespace Mountain
                 // Food turns end-on as it comes up, so one end meets the lips instead of the
                 // whole bun lying across the face.
                 float bite = i == 2 ? pose.Sip : 0f;
-                props[i].localPosition = p.HandR + new Vector3(-0.01f, 0.045f - 0.025f * bite, 0.045f + 0.06f * bite);
+                props[i].localPosition = heldIn + new Vector3(-0.01f, 0.045f - 0.025f * bite, 0.045f + 0.06f * bite);
                 props[i].localRotation = Quaternion.Euler(tip, 90f * bite, 0f);
+                if (motor && FollowCamera.InFirstPerson) inView = i;
+                if (!motor && puppetPropRest is Vector3 rest)
+                {
+                    // Put down on the table while the hand is away, picked up as the hand comes
+                    // to it: it goes from one to the other with the hand, never through the air alone.
+                    float inHand = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.55f, 0.95f, pose.Hold));
+                    var down = body.InverseTransformPoint(rest);
+                    props[i].localPosition = Vector3.Lerp(down, props[i].localPosition, inHand);
+                    props[i].localRotation = Quaternion.Slerp(Quaternion.Inverse(body.rotation), props[i].localRotation, inHand);
+                }
             }
         }
 
@@ -701,6 +739,14 @@ namespace Mountain
             }
             else if (skiing)
             {
+                // Across a slope the skis ride on their uphill edges, as real ones do: tipped
+                // into the hill, not lying flat on it with the boots leaning out from the legs.
+                if (snow && !(motor && (motor.Grinding || !motor.Grounded || motor.Crashed)))
+                {
+                    float hill = Mathf.Asin(Mathf.Clamp(body.InverseTransformDirection(Vector3.up).x, -1f, 1f)) * Mathf.Rad2Deg;
+                    p.SkiRollL = OnEdge(p.SkiRollL, hill);
+                    p.SkiRollR = OnEdge(p.SkiRollR, hill);
+                }
                 skiL.Shape(body, p.FootL, p.SkiYawL, p.SkiRollL, p.SkiBendL, snow);
                 skiR.Shape(body, p.FootR, p.SkiYawR, p.SkiRollR, p.SkiBendR, snow);
                 float liftL = 0f, liftR = 0f;
@@ -722,8 +768,12 @@ namespace Mountain
                 // Bones have a fixed length. If the snow takes a foot further off than the leg
                 // can reach, the hips come down to it: the leg never stretches.
                 RiderPoser.Reachable(ref p, footL, footR);
-                p.KneeL = RiderPoser.SolveJoint(p.HipL, footL, RiderPoser.Thigh, RiderPoser.Shin, p.KneeHint);
-                p.KneeR = RiderPoser.SolveJoint(p.HipR, footR, RiderPoser.Thigh, RiderPoser.Shin, p.KneeHint);
+                // A ski boot holds the shin: with the ski on edge the knee goes the same way, so the
+                // leg stays in the boot instead of the boot tipping away under it.
+                var hintL = skiing ? KneeOverEdge(p.KneeHint, p.SkiYawL, p.SkiRollL) : p.KneeHint;
+                var hintR = skiing ? KneeOverEdge(p.KneeHint, p.SkiYawR, p.SkiRollR) : p.KneeHint;
+                p.KneeL = RiderPoser.SolveJoint(p.HipL, footL, RiderPoser.Thigh, RiderPoser.Shin, hintL);
+                p.KneeR = RiderPoser.SolveJoint(p.HipR, footR, RiderPoser.Thigh, RiderPoser.Shin, hintR);
                 lastDrawn = p;
                 lastDrawn.FootL = footL;
                 lastDrawn.FootR = footR;
@@ -806,12 +856,15 @@ namespace Mountain
             }
 
             bool ownEyes = motor && ((motor.Sitting && CasinoStation.Active) || FollowCamera.InFirstPerson);
+            heldIn = p.HandR;
             if (skins != null)
                 foreach (var skin in skins)
                     if (skin && skin.gameObject.activeInHierarchy)
                     {
                         if (motor) skin.EnsureHeadlamp();
-                        skin.Follow(p, footL, footR, stance, chestStance, head, bootL, bootR, shoulderL, shoulderR, ownEyes && !(motor && motor.Sitting && CasinoStation.Active));
+                        // At a casino seat the camera is at your own eyes (FollowCamera): the head is
+                        // hidden on this screen only, remote copies of you keep theirs.
+                        skin.Follow(p, footL, footR, stance, chestStance, head, bootL, bootR, shoulderL, shoulderR, ownEyes);
                         // The gloves go on the body's own forearms, not the pose's.
                         if (skin.GlovesSolved && gloveL && gloveR && gloveL.parent == skin.body)
                         {
@@ -820,6 +873,9 @@ namespace Mountain
                             gloveL.localPosition = skin.GloveAtL;
                             gloveR.localPosition = skin.GloveAtR;
                         }
+                        // What is held goes in the hand as the body drew it: its arm is not the
+                        // pose's length, and a cup put at the pose's hand hung beside the fingers.
+                        if (skin.GlovesSolved && skin.body == body) heldIn = skin.GloveAtR;
                     }
 
             ShowProp(p);
@@ -985,6 +1041,28 @@ namespace Mountain
             var centre = new Vector3(0f, 0.027f, ski.mountOffset);
             ski.transform.localRotation = rotation;
             ski.transform.localPosition = middle - rotation * centre;
+        }
+
+        /// <summary>
+        /// A ski's edge angle with the slope's own pull added: standing or running across a
+        /// hill the ski is tipped onto its uphill edge (its base turned most of the way back
+        /// to level); a turn that already tips it further keeps its own angle.
+        /// </summary>
+        static float OnEdge(float roll, float hill)
+        {
+            float hold = Mathf.Clamp(hill * 0.85f, -42f, 42f);
+            if (Mathf.Abs(hold) < 0.5f) return roll;
+            if (roll * hold >= 0f) return Mathf.Sign(hold) * Mathf.Max(Mathf.Abs(roll), Mathf.Abs(hold));
+            // Turning the other way (down the hill): the slope's tip fades as the turn's grows.
+            return roll + hold * Mathf.Clamp01(1f - Mathf.Abs(roll) / 25f);
+        }
+
+        /// <summary>Which way a knee bends when its boot is tipped onto an edge: out over it.</summary>
+        static Vector3 KneeOverEdge(Vector3 hint, float yaw, float roll)
+        {
+            var side = Quaternion.Euler(0f, yaw, 0f) * Vector3.right;
+            var bent = hint.normalized + side * (Mathf.Sin(roll * Mathf.Deg2Rad) * 1.6f);
+            return bent.sqrMagnitude > 1e-6f ? bent.normalized : hint;
         }
 
         /// <summary>An ankle moved onto the deck under it, with the tilt its boot needs to lie flat there.</summary>

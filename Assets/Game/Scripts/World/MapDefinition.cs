@@ -261,7 +261,41 @@ namespace Mountain
         public override Vector2 SummitOf(float x, float z) => PeakAt(x, z) switch { 1 => AkPeak, 2 => KaPeak, _ => Vector2.zero };
 
         public override bool InResort(Vector2 at) =>
-            at.magnitude < Boundary || (at - AkPeak).magnitude < Boundary || (at - KaPeak).magnitude < Boundary;
+            at.magnitude < Boundary || (at - AkPeak).magnitude < Boundary || (at - KaPeak).magnitude < Boundary
+            || MiddleEdge(at.x, at.y) < Boundary;
+
+        /// <summary>
+        /// The valley held between the three peaks belongs to the resort too: as round fields
+        /// alone, a hole was left in the middle that the net shut off. Measured like the rounds'
+        /// distance (less than the boundary is inside): deep inside the triangle of the summits,
+        /// rising to the boundary a short way past its sides.
+        /// </summary>
+        float MiddleEdge(float x, float z)
+        {
+            var p = new Vector2(x, z);
+            float inside = float.MaxValue;
+            bool outside = false;
+            float beyond = 0f;
+            for (int i = 0; i < 3; i++)
+            {
+                var a = Peaks[i];
+                var b = Peaks[(i + 1) % 3];
+                var c = Peaks[(i + 2) % 3];
+                var side = b - a;
+                var normal = new Vector2(side.y, -side.x).normalized;
+                if (Vector2.Dot(c - a, normal) > 0f) normal = -normal;      // outward
+                float off = Vector2.Dot(p - a, normal);
+                if (off > 0f)
+                {
+                    outside = true;
+                    float t = Mathf.Clamp01(Vector2.Dot(p - a, side) / side.sqrMagnitude);
+                    beyond = Mathf.Max(beyond, (p - (a + side * t)).magnitude);
+                }
+                else inside = Mathf.Min(inside, -off);
+            }
+            const float Reach = 150f;   // how far past the summits' lines the middle reaches
+            return outside ? Boundary - Reach + beyond * 2f : Mathf.Max(0f, Boundary - Reach - inside);
+        }
 
         /// <summary>Whose flank makes the ground here: 0 Zirve, 1 Akdoruk, 2 Karadoruk.</summary>
         public static int PeakAt(float x, float z)
@@ -284,6 +318,15 @@ namespace Mountain
         {
             if (EdgeDistance(at.x, at.y) <= Boundary) return at;
             var resort = InRound(at, Vector2.zero);
+            // Just past the middle valley's edge: stepped back toward the middle of the peaks.
+            var middle = (Peaks[0] + Peaks[1] + Peaks[2]) / 3f;
+            if (MiddleEdge(at.x, at.y) < Boundary + 200f)
+            {
+                var back = at;
+                for (int i = 0; i < 40 && MiddleEdge(back.x, back.y) > Boundary - 1f; i++)
+                    back = Vector2.MoveTowards(back, middle, 5f);
+                if ((at - back).sqrMagnitude < (at - resort).sqrMagnitude) resort = back;
+            }
             foreach (var peak in WestPeaks)
             {
                 var west = InRound(at, peak);
@@ -545,6 +588,7 @@ namespace Mountain
         public override float EdgeDistance(float x, float z)
         {
             float resort = Mathf.Min(Mathf.Sqrt(x * x + z * z), Mathf.Min(From(AkPeak, x, z), From(KaPeak, x, z)));
+            resort = Mathf.Min(resort, MiddleEdge(x, z));
             return Heli != null ? Mathf.Min(resort, Heli.EdgeDistance(x, z, Boundary)) : resort;
         }
 

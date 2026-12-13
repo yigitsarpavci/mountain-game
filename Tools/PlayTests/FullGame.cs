@@ -574,7 +574,7 @@ public static class FullGame
                 end = Time.time + 12f;
                 while (!menu.Ready && Time.time < end) await Task.Delay(10);
                 bool started = station.game == CasinoGame.Slot ? menu.SpinSlot()
-                    : station.game == CasinoGame.Roulette ? menu.SpinRoulette((CasinoGames.Bet)round)
+                    : station.game == CasinoGame.Roulette ? menu.SpinRoulette(new RouletteBet((RouletteKind)(round + 1)))
                     : station.game == CasinoGame.Blackjack ? menu.DealBlackjack() : menu.DealPoker();
                 if (!started) break;
                 played++;

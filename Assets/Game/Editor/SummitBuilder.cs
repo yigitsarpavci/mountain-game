@@ -514,9 +514,12 @@ namespace Mountain.EditorTools
         static void BuildWesternStations(Transform root, NpcCrowd crowd, int seed)
         {
             int n = 0;
-            bool Place(Vector2 at, float radius)
+            bool Place(Vector2 at, float radius, bool rigid = false)
             {
                 if (LiftLayout.OnRunCentre(at, radius + 6f) || !Occupancy.Free(at, radius + 1f)) return false;
+                // A bench, a rack or a hut stands on one level: on a steep bit of hill one end of
+                // it hung in the air. Those go only where the snow under them is fairly even.
+                if (rigid && Uneven(at, radius) > 0.22f + radius * 0.12f) return false;
                 Occupancy.Claim(at, radius + 1.2f);
                 return true;
             }
@@ -538,8 +541,21 @@ namespace Mountain.EditorTools
                         float yaw = Mathf.Atan2(-sgn * flatSide.x, -sgn * flatSide.y) * Mathf.Rad2Deg;
                         void Try(string kind, float across, float along, float radius, Action<Vector2, Vector3> build)
                         {
+                            // Something that stands on one level is moved about the station a little
+                            // until the snow under it is even enough, instead of being left out.
+                            bool rigid = kind is "rack" or "bench" or "groomer" or "mast";      // a hut has its stone base
                             var at = At(across, along);
-                            if (!Place(at, radius)) return;
+                            bool placed = false;
+                            foreach (var (dx, dy) in rigid
+                                         ? new[] { (0f, 0f), (0f, 6f), (0f, -6f), (5f, 0f), (-5f, 0f), (5f, 8f), (5f, -8f), (-5f, 8f), (-5f, -8f), (0f, 12f), (0f, -12f), (10f, 0f) }
+                                         : new[] { (0f, 0f) })
+                            {
+                                var tried = At(across + dx, along + dy);
+                                if (rigid && Uneven(tried, radius) > 0.22f + radius * 0.12f) continue;
+                                if (!Place(tried, radius)) continue;
+                                at = tried; placed = true; break;
+                            }
+                            if (!placed) return;
                             build(at, MountainShape.OnSnow(at));
                             seed += 11; n++;
                         }
@@ -1302,28 +1318,56 @@ namespace Mountain.EditorTools
 
         // ---------------------------------------------------------------- 7. Snow Banks
 
+        /// <summary>How far the snow rises and falls within a circle (m, highest less lowest).</summary>
+        static float Uneven(Vector2 at, float radius)
+        {
+            float low = float.MaxValue, high = float.MinValue;
+            for (int i = 0; i < 9; i++)
+            {
+                var p = i == 8 ? at : at + new Vector2(Mathf.Cos(i * Mathf.PI / 4f), Mathf.Sin(i * Mathf.PI / 4f)) * radius;
+                float h = MountainShape.Height(p.x, p.y);
+                low = Mathf.Min(low, h); high = Mathf.Max(high, h);
+            }
+            return high - low;
+        }
+
         static void BuildSnowBank(Transform parent, string name, Vector3 foot, float yaw, int variant)
         {
             var bank = Child(parent, name, foot, yaw);
             // Layered overlapping sculpted snow domes sunk 0.22 m into snow so edges blend softly.
+            // Each lies on the snow under itself, tipped with the slope: laid level from the
+            // bank's foot, on a steep hill their downhill sides stood out over thin air.
             if (variant == 0)
             {
-                Shape(bank, snow, snowDome, new Vector3(0f, -0.22f, 0f), Quaternion.identity, new Vector3(1.9f, 0.92f, 1.25f));
-                Shape(bank, snow, snowDome, new Vector3(1.1f, -0.24f, 0.25f), Quaternion.Euler(0f, 24f, 0f), new Vector3(1.25f, 0.68f, 0.95f));
-                Shape(bank, snow, snowDome, new Vector3(-1.05f, -0.24f, -0.2f), Quaternion.Euler(0f, -18f, 0f), new Vector3(1.15f, 0.6f, 0.9f));
+                Lump(bank, new Vector3(0f, -0.22f, 0f), Quaternion.identity, new Vector3(1.9f, 0.92f, 1.25f));
+                Lump(bank, new Vector3(1.1f, -0.24f, 0.25f), Quaternion.Euler(0f, 24f, 0f), new Vector3(1.25f, 0.68f, 0.95f));
+                Lump(bank, new Vector3(-1.05f, -0.24f, -0.2f), Quaternion.Euler(0f, -18f, 0f), new Vector3(1.15f, 0.6f, 0.9f));
             }
             else if (variant == 1)
             {
-                Shape(bank, snow, snowDome, new Vector3(0f, -0.22f, 0f), Quaternion.identity, new Vector3(1.55f, 0.72f, 1.1f));
-                Shape(bank, snow, snowDome, new Vector3(-0.85f, -0.24f, 0.25f), Quaternion.Euler(0f, 35f, 0f), new Vector3(1.05f, 0.52f, 0.85f));
+                Lump(bank, new Vector3(0f, -0.22f, 0f), Quaternion.identity, new Vector3(1.55f, 0.72f, 1.1f));
+                Lump(bank, new Vector3(-0.85f, -0.24f, 0.25f), Quaternion.Euler(0f, 35f, 0f), new Vector3(1.05f, 0.52f, 0.85f));
             }
             else
             {
                 // Groomer-pushed wide berm ridge.
-                Shape(bank, snow, snowDome, new Vector3(0f, -0.22f, 0f), Quaternion.identity, new Vector3(2.25f, 0.85f, 1.05f));
-                Shape(bank, snow, snowDome, new Vector3(-1.35f, -0.24f, -0.1f), Quaternion.Euler(0f, -12f, 0f), new Vector3(1.2f, 0.62f, 0.9f));
-                Shape(bank, snow, snowDome, new Vector3(1.35f, -0.24f, -0.1f), Quaternion.Euler(0f, 12f, 0f), new Vector3(1.2f, 0.62f, 0.9f));
+                Lump(bank, new Vector3(0f, -0.22f, 0f), Quaternion.identity, new Vector3(2.25f, 0.85f, 1.05f));
+                Lump(bank, new Vector3(-1.35f, -0.24f, -0.1f), Quaternion.Euler(0f, -12f, 0f), new Vector3(1.2f, 0.62f, 0.9f));
+                Lump(bank, new Vector3(1.35f, -0.24f, -0.1f), Quaternion.Euler(0f, 12f, 0f), new Vector3(1.2f, 0.62f, 0.9f));
             }
+        }
+
+        /// <summary>One dome of a bank, on the snow right under it and tipped to lie along it.</summary>
+        static void Lump(Transform bank, Vector3 local, Quaternion turn, Vector3 size)
+        {
+            var world = bank.TransformPoint(new Vector3(local.x, 0f, local.z));
+            var normal = MountainShape.Normal(world.x, world.z);
+            float steep = Mathf.Sqrt(Mathf.Max(0f, 1f - normal.y * normal.y)) / Mathf.Max(0.3f, normal.y);
+            // Sunk a little deeper the steeper it is: the rim follows the snow only so closely.
+            float ground = MountainShape.Height(world.x, world.z) - bank.position.y;
+            local.y += ground - Mathf.Min(0.35f, steep * Mathf.Max(size.x, size.z) * 0.12f);
+            var lean = Quaternion.Inverse(bank.rotation) * Quaternion.FromToRotation(Vector3.up, normal) * bank.rotation;
+            Shape(bank, snow, snowDome, local, lean * turn, size);
         }
 
         // ---------------------------------------------------------------- 8. Parked Piste Groomer

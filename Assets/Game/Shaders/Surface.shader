@@ -456,8 +456,10 @@ Shader "Mountain/Surface"
                 if (_MountainRoomSize.x > 0.0)
                 {
                     float3 roomPoint = mul(_MountainRoomToLocal, float4(i.positionWS, 1.0)).xyz;
-                    bool inRoom = abs(roomPoint.x) < _MountainRoomSize.x * 0.5 && abs(roomPoint.z) < _MountainRoomSize.z * 0.5
-                                  && roomPoint.y > -1.0 && roomPoint.y < _MountainRoomSize.y;
+                    // 15 cm over the room's box takes in the walls' and ceiling's inner faces
+                    // (the walls are 30 cm thick, so their outer faces stay out of it).
+                    bool inRoom = abs(roomPoint.x) < _MountainRoomSize.x * 0.5 + 0.15 && abs(roomPoint.z) < _MountainRoomSize.z * 0.5 + 0.15
+                                  && roomPoint.y > -1.0 && roomPoint.y < _MountainRoomSize.y + 0.15;
                     if (inRoom) mainLight.distanceAttenuation = 0.0h;
                 }
 

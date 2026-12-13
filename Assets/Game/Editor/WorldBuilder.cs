@@ -112,6 +112,8 @@ namespace Mountain.EditorTools
                 for (int other = 0; other < rounds.Length; other++)
                     if (other != n && (p0 - rounds[other]).magnitude < map.Boundary && (p1 - rounds[other]).magnitude < map.Boundary)
                         across = true;
+                // Nor round the valley in the middle of the peaks, which is open ground too.
+                if (map.EdgeDistance(p0.x, p0.y) < map.Boundary && map.EdgeDistance(p1.x, p1.y) < map.Boundary) across = true;
                 if (across) continue;
                 AddSegment(p0, p1);
             }

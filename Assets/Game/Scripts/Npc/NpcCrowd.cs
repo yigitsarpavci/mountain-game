@@ -29,7 +29,10 @@ namespace Mountain
         }
 
         // How far off people are still drawn, and how near they must be to cast shadows, m.
-        const float SkierSeen = 420f, AfootSeen = 260f, ShadowWithin = 32f;
+        const float SkierSeen = 420f, AfootSeen = 260f;
+        // People's shadows: out to where one is still plain to see (at 32 m they came and went
+        // in plain view, from a lift or the helicopter above all), let go a little further out.
+        const float ShadowWithin = 70f, ShadowLetGo = 78f;
         // Beyond these a skier no longer looks out for obstacles, or only every few frames.
         const float SteerWithin = 420f, SteerOftenWithin = 120f;
         // Skiers further off than this (past where any is drawn) are moved only every few frames.
@@ -120,6 +123,7 @@ namespace Mountain
             public bool arrived;
             public float errandLeft, sat;        // sat: 0 on their feet, 1 settled on a seat
             public Emote holding;                // food or a drink they are carrying about
+            public Vector3? cupRest;             // sitting at a table: where their cup stands on it
             public float holdLeft, greeted, waving;
             public Person leader, friend, follower;     // walking beside; skiing after
             public float reaching, waited, lingered;    // skiing: getting to the edge, since waiting, at the foot
@@ -321,6 +325,11 @@ namespace Mountain
             {
                 var p = Spawn(Role.Sitter);
                 p.body.SetPositionAndRotation(seat.position, seat.rotation);
+                // At a café table their cup stands on it in front of them and is lifted from there.
+                var onTable = seat.position + seat.forward * 0.5f;
+                if (Physics.Raycast(onTable + Vector3.up * 1.5f, Vector3.down, out var top, 1.2f, ~0, QueryTriggerInteraction.Ignore)
+                    && top.collider.name == "Table")
+                    p.cupRest = new Vector3(onTable.x, seat.position.y + 0.775f + 0.053f, onTable.z) + seat.right * (p.seed % 2 == 0 ? 0.1f : -0.1f);
                 p.at = Flat(seat.position);
                 var hips = seat.position - seat.forward * 0.1f;
                 obstacles.Add(Footprint.Circle(Flat(hips), 0.4f));
@@ -606,7 +615,8 @@ namespace Mountain
                     continue;
                 }
                 float range = (p.body.position - eye).sqrMagnitude;
-                var shadows = range < ShadowWithin * ShadowWithin ? ShadowCastingMode.On : ShadowCastingMode.Off;
+                float shadowReach = p.renderer.shadowCastingMode == ShadowCastingMode.On ? ShadowLetGo : ShadowWithin;
+                var shadows = range < shadowReach * shadowReach ? ShadowCastingMode.On : ShadowCastingMode.Off;
                 if (p.renderer.shadowCastingMode != shadows) p.renderer.shadowCastingMode = shadows;
                 if (p.away) continue;
                 float reach = p.live != null ? FadeBack : ComeAlive;
@@ -861,17 +871,21 @@ namespace Mountain
                     pose.Sit = 1f;
                     pose.Look = (Mathf.PerlinNoise(p.phase, clock * 0.19f) - 0.5f) * 46f;
                     float beat = Sipping(p, clock);
+                    // Their own cup all along: on the table in front of them, lifted from it and put
+                    // back; on a bench or by the fire, kept in the hand. It never comes out of nowhere.
+                    prop = Emote.HotDrink;
                     if (beat >= 0f)
                     {
                         pose.Hold = 1f;
                         pose.Sip = EmoteInfo.Raise(beat);
-                        prop = Emote.HotDrink;
                     }
+                    else if (p.cupRest == null) pose.Hold = 1f;
                     else if (!Notice(p, ref pose, dt, true)) pose.Gesture = Fidget(p, clock, Sitting, 0.4f, out pose.Act);
                     break;
                 }
             }
             p.live.figure.Hold(carry, true, prop);
+            p.live.figure.RestProp(p.role == Role.Sitter ? p.cupRest : null);
             p.live.figure.Pose(pose, kind, dt, ease);
         }
 

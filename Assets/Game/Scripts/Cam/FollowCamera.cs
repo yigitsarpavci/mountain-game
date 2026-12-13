@@ -178,6 +178,34 @@ namespace Mountain
             }
         }
 
+        SkinBody[] ownSkins;
+        RiderMotor ownSkinsOf;
+
+        /// <summary>
+        /// At a casino table the view is from the rider's own eyes, turned on the game: the
+        /// head is hidden on this screen only (RiderAnimator), so no skull is in the way, and
+        /// others still see it, helmet and all. Null without a skinned body to look from.
+        /// </summary>
+        Vector3? TableEyes(Vector3 lookAt)
+        {
+            if (!target) return null;
+            // Looked up again when the rider or their outfit changes.
+            if (ownSkins == null || ownSkins.Length == 0 || !ownSkins[0] || ownSkinsOf != target)
+            {
+                ownSkins = target.GetComponentsInChildren<SkinBody>(true);
+                ownSkinsOf = target;
+            }
+            foreach (var skin in ownSkins)
+            {
+                if (!skin || !skin.gameObject.activeInHierarchy || !skin.HeadSphere(out var centre, out float radius)) continue;
+                var ahead = Vector3.ProjectOnPlane(lookAt - centre, Vector3.up);
+                ahead = ahead.sqrMagnitude > 1e-6f ? ahead.normalized : target.transform.forward;
+                // The eyes: a little forward of and level with the skull's middle.
+                return centre + ahead * (radius * 0.35f) + Vector3.up * (radius * 0.08f);
+            }
+            return null;
+        }
+
         void LateUpdate()
         {
             InFirstPerson = false;
@@ -209,8 +237,20 @@ namespace Mountain
                 // and wider, so the table sits in the half still in view.
                 bool panel = CasinoStation.Active && InteractionSystem.MenuOpen;
                 float tableFov = panel ? 60f : 52f;
-                var look = Quaternion.LookRotation(fixedFocus.position - at);
-                if (panel) look *= Quaternion.Euler(Mathf.Atan(0.5f * Mathf.Tan(tableFov * 0.5f * Mathf.Deg2Rad)) * Mathf.Rad2Deg, 0f, 0f);
+                bool ownEyesAtTable = false;
+                if (CasinoStation.Active && TableEyes(fixedFocus.position) is Vector3 eyes)
+                {
+                    at = Vector3.Lerp(transform.position, eyes, (transform.position - eyes).sqrMagnitude > 4f ? 1f : k);
+                    // Sat at the table the eyes are close to it: take in the whole game, the
+                    // dealer and the players round it, as your own eyes would.
+                    tableFov = panel ? 78f : 70f;
+                    ownEyesAtTable = true;
+                }
+                // From your own eyes, look a little above the table's middle: the dealer, the
+                // wheel and the players across it are in view as well as the cloth.
+                var aim = fixedFocus.position + (ownEyesAtTable ? Vector3.up * 0.2f : Vector3.zero);
+                var look = Quaternion.LookRotation(aim - at);
+                if (panel) look *= Quaternion.Euler(Mathf.Atan((ownEyesAtTable ? 0.25f : 0.5f) * Mathf.Tan(tableFov * 0.5f * Mathf.Deg2Rad)) * Mathf.Rad2Deg, 0f, 0f);
                 transform.SetPositionAndRotation(at, Quaternion.Slerp(transform.rotation, look, k));
                 cam.fieldOfView = Mathf.Lerp(cam.fieldOfView, tableFov, k);
                 speedFeel = roll = groundLift = 0f; wallReach = 1f;

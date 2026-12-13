@@ -11,7 +11,10 @@ namespace Mountain
         public Transform[] carriers;        // cabins, chairs, bars or rope grips, evenly spaced in time
 
         // How far off passengers are drawn, and how near they must be to cast shadows, m.
-        const float ShowPeopleWithin = 300f, PassengerShadowsWithin = 30f;
+        const float ShowPeopleWithin = 300f;
+        // Riders' shadows on the snow below: out to where they are plain to see, let go a little
+        // further on, so they neither pop in close by nor flicker at the edge.
+        const float PassengerShadowsWithin = 70f, PassengerShadowsLetGo = 78f;
         // Beyond these a cabin, or a chair or drag, is a speck: not drawn, and only now and then moved, m.
         const float CabinsSeen = 850f, ChairsSeen = 520f;
         const int FarMovedEvery = 8;            // frames
@@ -292,7 +295,8 @@ namespace Mountain
                 }
                 if (seatHidden != null) seatHidden[carrier] = any;
             }
-            bool shadows = range < PassengerShadowsWithin * PassengerShadowsWithin;
+            float shadowReach = peopleShadows[carrier] ? PassengerShadowsLetGo : PassengerShadowsWithin;
+            bool shadows = range < shadowReach * shadowReach;
             if (shadows != peopleShadows[carrier]) CastShadows(carrier, peopleShadows[carrier] = shadows);
             if (!show || !drag) return;
             // Towed riders stay on the snow and tilt with the slope however the rope sags.

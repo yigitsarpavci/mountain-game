@@ -814,15 +814,18 @@ namespace Mountain.EditorTools
                 Box(cafe, post, centre + Vector3.up * 0.37f, new Vector3(0.09f, 0.74f, 0.09f));
                 Solid(cafe, "Table", centre + Vector3.up * 0.4f, new Vector3(0.95f, 0.8f, 0.95f));
                 Rod(cafe, iron, centre + Vector3.up * 0.04f, 0.55f, 0.06f, Quaternion.identity);
-                Mug(cafe, centre + new Vector3(0.2f, 0.775f, 0.1f));
-                Mug(cafe, centre + new Vector3(-0.22f, 0.775f, -0.14f));
+                // A cup on each side, unless someone sits there already: theirs is their own, set
+                // down and lifted again (NpcCrowd), not a second one standing beside it.
+                bool Taken(float side) => (table * 2 + (side > 0f ? 1 : 0)) % 3 == 1;
+                if (!Taken(1f)) Mug(cafe, centre + new Vector3(0.2f, 0.775f, 0.1f));
+                if (!Taken(-1f)) Mug(cafe, centre + new Vector3(-0.22f, 0.775f, -0.14f));
                 Box(cafe, lampGlow, centre + new Vector3(0f, 0.85f, 0.04f), new Vector3(0.09f, 0.13f, 0.09f));
                 foreach (float side in new[] { -1f, 1f })
                 {
                     var feet = centre + new Vector3(side * 0.72f, 0f, 0f);
                     float yaw = side < 0f ? 90f : -90f;
                     Chair(cafe, feet, yaw);
-                    bool taken = (table * 2 + (side > 0f ? 1 : 0)) % 3 == 1;
+                    bool taken = Taken(side);
                     Seat(cafe, feet, yaw, PlaceKind.CafeSeat, "Kar Kafe masası", taken);
                 }
                 table++;

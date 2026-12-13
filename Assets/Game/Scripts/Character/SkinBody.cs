@@ -107,6 +107,20 @@ namespace Mountain
             lamp = root;
         }
 
+        /// <summary>
+        /// The middle of this body's head, and how far round it a camera must stay to see none of
+        /// it from inside (helmet included); false while the body is not set up.
+        /// </summary>
+        public bool HeadSphere(out Vector3 centre, out float radius)
+        {
+            centre = default; radius = 0f;
+            if (bones == null || bones.Length <= (int)Bone.Head || !B(Bone.Head) || !body) return false;
+            float scale = body.lossyScale.y;
+            centre = B(Bone.Head).position + body.up * (0.1f * scale);     // the skull's middle, above the bone
+            radius = 0.26f * scale;
+            return true;
+        }
+
         /// <summary>Hides the skull, neck, eyes and brows when looking through the rider's own eyes, keeping body and limbs.</summary>
         public void SetFirstPerson(bool ownEyes)
         {

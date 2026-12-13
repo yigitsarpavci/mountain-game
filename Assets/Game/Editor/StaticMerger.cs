@@ -134,9 +134,11 @@ namespace Mountain.EditorTools
                         var key = (materials[sub], cx, cz, shadow);
                         var matrix = renderer.transform.localToWorldMatrix;
                         if (!instanced) Group(groups, key).Add(new CombineInstance { mesh = mesh, subMeshIndex = sub, transform = matrix });
-                        // The stand-ins are only ever seen beyond the reach of the shadows.
+                        // The stand-ins cast shadows too. A cell switches to them while much of it is
+                        // still inside the shadows' reach (from the air above all), and whole woods'
+                        // shadows went out and came back as cells changed over.
                         if (far && sub < far.subMeshCount && far.GetIndexCount(sub) > 0)
-                            Group(plain, (materials[sub], cx, cz, ShadowCastingMode.Off))
+                            Group(plain, (materials[sub], cx, cz, shadow))
                                 .Add(new CombineInstance { mesh = far, subMeshIndex = sub, transform = matrix });
                     }
                     done.Add(renderer);
