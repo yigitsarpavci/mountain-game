@@ -269,7 +269,8 @@ namespace Mountain
 
         bool wasIndoors;
         float indoorAmount;
-        static readonly int IndoorId = Shader.PropertyToID("_MountainIndoor");
+        static readonly int IndoorId = Shader.PropertyToID("_MountainIndoor"),
+                            RoomToLocalId = Shader.PropertyToID("_MountainRoomToLocal"), RoomSizeId = Shader.PropertyToID("_MountainRoomSize");
 
         Color SnowParticleTint() =>
             Color.Lerp(Color.Lerp(Color.white, Current.Sky, 0.24f), new Color(0.45f, 0.52f, 0.7f), Current.Night);
@@ -286,7 +287,15 @@ namespace Mountain
                 headlamp.transform.rotation = Quaternion.Euler(17f, yaw, 0f);
             }
             // Under a roof nothing falls and nothing glitters.
-            bool indoors = view && IndoorArea.At(view.transform.position, 0.3f);
+            var room = view ? IndoorArea.At(view.transform.position, 0.3f) : null;
+            bool indoors = room;
+            // The room the camera is in keeps the sun out (Surface shader).
+            if (room)
+            {
+                Shader.SetGlobalMatrix(RoomToLocalId, room.transform.worldToLocalMatrix);
+                Shader.SetGlobalVector(RoomSizeId, room.size);
+            }
+            else Shader.SetGlobalVector(RoomSizeId, Vector4.zero);
             if (indoors && !wasIndoors)
             {
                 snowfall.Clear();

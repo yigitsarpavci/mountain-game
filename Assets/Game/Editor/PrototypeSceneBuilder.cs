@@ -515,7 +515,7 @@ namespace Mountain.EditorTools
         }
 
         /// <summary>Clear glass for drinks, and drink colours, made once per map.</summary>
-        internal static Material DrinkGlass => Tableware(MakeGlass("DrinkGlass", new Color(0.88f, 0.93f, 0.95f, 0.1f)));
+        internal static Material DrinkGlass => Tableware(MakeGlass("DrinkGlass", new Color(0.06f, 0.065f, 0.07f, 0.08f)));
 
         /// <summary>
         /// Glass for drinks shows what is in it: no sky mirrored all over it (it turned every
@@ -525,13 +525,23 @@ namespace Mountain.EditorTools
         {
             glass.EnableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
             glass.SetFloat("_EnvironmentReflections", 0f);
+            // Plain alpha blending: with URP's "preserve specular" the stand-in for the missing
+            // reflection was added at full strength over the whole glass and greyed it white.
+            glass.SetFloat("_BlendModePreserveSpecular", 0f);
+            glass.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+            glass.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+            glass.SetFloat("_SrcBlendAlpha", (float)BlendMode.One);
+            glass.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+            // A glass or bottle is closed, so only its outside is drawn. Its inside faces were lit
+            // as if seen edge-on, which painted the full sky colour over the drink.
+            glass.SetFloat("_Cull", (float)CullMode.Back);
             return glass;
         }
 
         /// <summary>A pint of beer under its head, foot at a point.</summary>
         internal static bool Beer(Transform parent, Vector3 foot, float scale = 1f) =>
             Placed(parent, foot, Vector3.one * scale, ("DrinkBeerGlass", DrinkGlass),
-                   ("DrinkBeerLiquid", MakeMaterial("BeerLiquid", new Color(0.78f, 0.45f, 0.05f), 0.85f)),
+                   ("DrinkBeerLiquid", MakeMaterial("BeerLiquid", new Color(0.9f, 0.55f, 0.08f), 0.7f)),
                    ("DrinkBeerFoam", MakeMaterial("BeerFoam", new Color(0.96f, 0.93f, 0.85f), 0.25f)));
 
         /// <summary>A mug with coffee in it, foot at a point, handle to +x.</summary>
@@ -542,7 +552,10 @@ namespace Mountain.EditorTools
         /// <summary>A bottle filled to the shoulder: tinted glass, its drink, a label and a cap.</summary>
         internal static bool Bottle(Transform parent, Vector3 foot, float scale, int kind)
         {
-            Color[] tints = { new(0.1f, 0.38f, 0.16f, 0.4f), new(0.5f, 0.28f, 0.06f, 0.38f), new(0.28f, 0.05f, 0.07f, 0.45f), new(0.8f, 0.88f, 0.92f, 0.1f) };
+            // Thin glass hardly hides what is in it: the drink gives a bottle most of its colour.
+            // Glass itself is nearly black to diffuse light (it lets it through): a light colour
+            // here glowed white wherever the sun reached it.
+            Color[] tints = { new(0.02f, 0.08f, 0.03f, 0.3f), new(0.1f, 0.05f, 0.01f, 0.28f), new(0.06f, 0.01f, 0.015f, 0.32f), new(0.06f, 0.065f, 0.07f, 0.08f) };
             Color[] drinks = { new(0.25f, 0.3f, 0.06f), new(0.6f, 0.3f, 0.04f), new(0.28f, 0.02f, 0.05f), new(0.82f, 0.84f, 0.8f) };
             Color[] labels = { new(0.92f, 0.88f, 0.75f), new(0.12f, 0.12f, 0.14f), new(0.85f, 0.8f, 0.62f), new(0.9f, 0.9f, 0.92f) };
             int k = ((kind % 4) + 4) % 4;

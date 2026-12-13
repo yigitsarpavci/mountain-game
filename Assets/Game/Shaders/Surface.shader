@@ -141,6 +141,8 @@ Shader "Mountain/Surface"
 
             float _MountainNight;       // set globally by the environment
             float _MountainIndoor;      // 0 out of doors, 1 with the camera inside a building
+            float4x4 _MountainRoomToLocal;  // that building's room: world to its own space
+            float4 _MountainRoomSize;       // width, height, depth; zero when there is none
 
             struct SurfaceAttributes
             {
@@ -449,6 +451,15 @@ Shader "Mountain/Surface"
                 Light mainLight = GetMainLight(inputData, shadowMask, aoFactor);
                 MixRealtimeAndBakedGI(mainLight, inputData.normalWS, inputData.bakedGI);
                 mainLight.distanceAttenuation *= terrain.x;
+                // Inside the room the camera is in, no sun: its shadow map is too coarse to keep it
+                // out through walls and roof, and it lit patches of tables and people glaring white.
+                if (_MountainRoomSize.x > 0.0)
+                {
+                    float3 roomPoint = mul(_MountainRoomToLocal, float4(i.positionWS, 1.0)).xyz;
+                    bool inRoom = abs(roomPoint.x) < _MountainRoomSize.x * 0.5 && abs(roomPoint.z) < _MountainRoomSize.z * 0.5
+                                  && roomPoint.y > -1.0 && roomPoint.y < _MountainRoomSize.y;
+                    if (inRoom) mainLight.distanceAttenuation = 0.0h;
+                }
 
                 half3 colour = GlobalIllumination(giBrdf, noCoat, 0.0, inputData.bakedGI, aoFactor.indirectAmbientOcclusion,
                                                   inputData.positionWS, inputData.normalWS, inputData.viewDirectionWS,

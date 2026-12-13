@@ -19,7 +19,7 @@ namespace Mountain.EditorTools
         {
             var s = new Vector3(Mathf.Abs(size.x), Mathf.Abs(size.y), Mathf.Abs(size.z));
             float least = Mathf.Min(s.x, Mathf.Min(s.y, s.z));
-            if (least < 0.012f) return null;
+            if (least < 0.02f) return null;        // a rounding this small is never seen
             // Millimetre steps: the same few sizes come up again and again.
             var key = new Vector3Int(Mathf.RoundToInt(s.x * 1000f), Mathf.RoundToInt(s.y * 1000f), Mathf.RoundToInt(s.z * 1000f));
             if (made.TryGetValue(key, out var mesh) && mesh) return mesh;
@@ -38,8 +38,10 @@ namespace Mountain.EditorTools
             var half = size * 0.5f;
             var inner = half - Vector3.one * radius;
 
-            // Each face is a grid whose lines bunch up in the rounded bands at its edges.
-            float[] steps = { -1f, -0.7f, -0.38f, 0.38f, 0.7f, 1f };
+            // Each face: one flat middle and a single strip across each rounded band. The strip's
+            // normals turn from the face's to the corner's, so it shades round; more rows only cost
+            // triangles (a village of boxes at 300 each came to 35 million on screen).
+            float[] steps = { -1f, -0.38f, 0.38f, 1f };
             float Line(float h, float k)
             {
                 float band = radius;

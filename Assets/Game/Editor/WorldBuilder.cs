@@ -376,7 +376,10 @@ namespace Mountain.EditorTools
             {
                 var model = modelled ? SpruceModels.Load(modelName) : null;
                 var full = SaveMesh(folder, name, model ? model : MakePineMesh(girth, tallness, shape));
-                plainPines[full] = MakePineMesh(girth, tallness, shape, true);
+                // Far off, the Blender spruce's own sparse version (same sub-meshes and look);
+                // the built-in cones only when it is missing.
+                var farModel = model ? SpruceModels.Load(modelName + "Far") : null;
+                plainPines[full] = farModel ? SaveMesh(folder, name + "Far", farModel) : MakePineMesh(girth, tallness, shape, true);
                 if (model) instancedTrees.Add(full);
                 return full;
             }

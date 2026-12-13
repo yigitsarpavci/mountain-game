@@ -7,6 +7,11 @@ namespace Mountain.Tests
     {
         static Renderer Picture(string name) => new GameObject(name).AddComponent<MeshRenderer>();
 
+        // The graphics setting stretches every distance; a game played in the editor leaves it set.
+        float savedScale;
+        [SetUp] public void PlainDistances() { savedScale = DistanceCuller.DetailScale; DistanceCuller.DetailScale = 1f; }
+        [TearDown] public void PutScaleBack() => DistanceCuller.DetailScale = savedScale;
+
         [Test]
         public void AZoneLeftMustBeLeftALittleFurther()
         {
