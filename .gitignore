@@ -27,3 +27,7 @@
 /Assets/Readme.asset
 /Assets/Readme.asset.meta
 
+
+# Helper scripts are kept; their screenshots are not
+/devir/goruntuler/
+/devir/*.log
