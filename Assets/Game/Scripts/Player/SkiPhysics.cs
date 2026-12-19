@@ -115,7 +115,7 @@ namespace Mountain
         public static float PowderFloat(float speed, float powder, float skiWidth)
         {
             float effectiveSpeed = Mathf.Max(0f, speed) * WidthFloat(skiWidth);
-            return Mathf.Clamp01(powder) * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(4f, 17.5f, effectiveSpeed));
+            return Mathf.Clamp01(powder) * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(1f, 11f, effectiveSpeed));
         }
 
         /// <summary>Powder friction multiplier: boggy when slow, eased once the skis rise onto plane.</summary>
@@ -126,7 +126,7 @@ namespace Mountain
         public static float PowderDragScale(float speed, float powder, float skiWidth)
         {
             float p = Mathf.Clamp01(powder);
-            return 1f + p * Mathf.Lerp(1.05f, 0.32f, PowderFloat(speed, p, skiWidth));
+            return 1f + p * Mathf.Lerp(0.2f, 0.02f, PowderFloat(speed, p, skiWidth));
         }
 
         /// <summary>Multiplier on powder plough resistance: planing speed sheds some of the snow pushback.</summary>
@@ -135,7 +135,7 @@ namespace Mountain
 
         /// <summary>Multiplier on powder plough resistance accounting for ski/board width.</summary>
         public static float PowderPloughScale(float speed, float powder, float skiWidth) =>
-            1f - 0.45f * PowderFloat(speed, powder, skiWidth);
+            1f - 0.92f * PowderFloat(speed, powder, skiWidth);
 
         /// <summary>Normalized turn compression pressure (0..1) from centripetal load and edge engagement.</summary>
         public static float PowderTurnPressure(float speed, float yawRateDeg, float edge)
@@ -178,8 +178,8 @@ namespace Mountain
             if (p <= 0f || sinkDepth <= 0.01f) return 0f;
             float sinkNorm = Mathf.Clamp01(sinkDepth / 0.55f);
             float absSpeed = Mathf.Abs(speed);
-            float lowSpeedBog = Mathf.Lerp(0.6f, 0.30f, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(3f, 15f, absSpeed)));
-            return p * sinkNorm * (lowSpeedBog + 0.045f * absSpeed);
+            float lowSpeedBog = Mathf.Lerp(0.16f, 0.04f, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(2f, 9f, absSpeed)));
+            return p * sinkNorm * (lowSpeedBog + 0.006f * absSpeed);
         }
 
         /// <summary>Poling and skating efficiency (0.35..1) when sunk in deep snow; 1 on groomed pistes.</summary>

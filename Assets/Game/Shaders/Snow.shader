@@ -441,6 +441,8 @@ Shader "Mountain/Snow"
                 // snow there is lies on its ledges. Flat ground never gets in here.
                 float ragged = ((float)macroS.r - 0.5) * 0.10 + ((float)midS.r - 0.5) * 0.16;
                 half bare = (half)smoothstep(0.66, 0.50, baseN.y + ragged) * (1.0h - groomed);
+                // The wall of a track is cut in snow, however steep.
+                bare *= 1.0h - (half)saturate(abs(deformOffset) * 25.0);
                 UNITY_BRANCH
                 if (bare > 0.003h)
                 {
@@ -460,7 +462,9 @@ Shader "Mountain/Snow"
                     float3 lump = float3(nB.x * side.z, nA.y * side.x + nB.y * side.z, nA.x * side.x);
                     float3 rockN = normalize(baseN + lump * 1.1);
                     half mean = dot(broad, half3(0.333h, 0.333h, 0.333h));
-                    rock *= half3(0.98h, 0.99h, 1.03h) * saturate(0.55h + mean * 2.2h);
+                    // The same grey as the boulders that stand in front of it.
+                    rock = lerp(rock, dot(rock, half3(0.30h, 0.59h, 0.11h)).xxx, 0.78h);
+                    rock *= half3(0.96h, 0.99h, 1.06h) * saturate(0.55h + mean * 2.2h);
                     // Ledges, and hollows the wind has packed, keep their snow.
                     half ledge = (half)smoothstep(0.50, 0.74, rockN.y + ragged * 1.4 + (float)mean * 0.15);
                     half face = bare * (1.0h - ledge);
@@ -568,7 +572,7 @@ Shader "Mountain/Snow"
                 half moonVis = sun.shadowAttenuation * sun.distanceAttenuation * night * terrain.x
                              * saturate((half)_TerrainShadowStrength * 5.5h) * 0.28h;
                 half sparkleVis = sunVis + moonVis;
-                if (_Glitter > 0.001h && distanceToEye < sparkleDist && sparkleVis > 0.02h && rawNdotL > 0.02h)
+                if (_Glitter > 0.001h && distanceToEye < sparkleDist && sparkleVis > 0.02h && rawNdotL > 0.02h && bare < 0.5h)
                 {
                     float footprint = max(length(fwidth(wp)), 1e-4);
                     float3 halfVec = normalize(sun.direction + viewDir);

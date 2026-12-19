@@ -14,8 +14,11 @@ namespace Mountain
         /// <summary>The station being played at (the camera looks at its table), or null.</summary>
         public static CasinoStation Active { get; set; }
 
+        /// <summary>A friend's table being looked on at (the camera goes to it, the game is theirs), or null.</summary>
+        public static CasinoStation Watched { get; set; }
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        static void ResetStatics() => Active = null;
+        static void ResetStatics() => Active = Watched = null;
 
         /// <summary>True while its animation is still running: the result is not shown yet.</summary>
         public virtual bool Busy => false;

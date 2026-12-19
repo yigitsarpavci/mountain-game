@@ -122,6 +122,7 @@ namespace Mountain
             return true;
         }
         Quaternion torsoTurn = Quaternion.identity;
+        bool skatesOn;
         float lean;
 
         void LateUpdate()
@@ -144,9 +145,12 @@ namespace Mountain
 
             bool onFoot = motor.Kind == MoveKind.Walk && !crashed && !motor.Sitting
                           && ((grounded && !motor.Carried) || (motor.Boarding && !motor.Seated));
-            float walking = onFoot ? Mathf.InverseLerp(0.12f, 1.4f, speed) : 0f;
+            float walking = onFoot && !motor.Skating ? Mathf.InverseLerp(0.12f, 1.4f, speed) : 0f;
 
-            pose.Skiing = skiing;
+            // On skates the body works as on skis without poles: strokes to the side, arms swinging.
+            bool skating = motor.Skating && !crashed;
+            if (skating != skatesOn) Skates.Show(this, skatesOn = skating);
+            pose.Skiing = skiing || skating;
             pose.Board = motor.Kind == MoveKind.Snowboard;
             pose.Atv = motor.IsDriving;
             pose.Mounted = motor.Kind == MoveKind.Horse;
@@ -165,7 +169,7 @@ namespace Mountain
                 wantedTuck = Mathf.InverseLerp(6f, 11f, speed) * 0.8f + (grounded ? 0f : 0.6f);
             }
             // Turning on the spot takes small steps.
-            if (motor.Kind == MoveKind.Walk && grounded && !crashed && !motor.Carried && !motor.Sitting)
+            if (motor.Kind == MoveKind.Walk && !skating && grounded && !crashed && !motor.Carried && !motor.Sitting)
                 walking = Mathf.Max(walking, Mathf.InverseLerp(15f, 90f, Mathf.Abs(motor.YawRate)) * 0.45f);
             pose.Walk = Blend(pose.Walk, walking, 10f);
             pose.Run = Blend(pose.Run, walking > 0f ? Mathf.InverseLerp(2.2f, 4.2f, speed) : 0f, 7f);     // a full run at the 4.5 m/s sprint
@@ -199,10 +203,10 @@ namespace Mountain
             float between = Mathf.Clamp01((Time.time - Time.fixedTime) / Mathf.Max(1e-4f, Time.fixedDeltaTime));
             // Under an open wing there is no skating: the wing pulls, the skis run straight.
             bool stroking = sliding && grounded && !motor.WingOpen && (motor.Stroker.Active || motor.Stroker.Weight > 0f);
-            pose.Push = stroking ? motor.Stroker.WeightAt(between) : Blend(pose.Push, 0f, 9f);
+            pose.Push = stroking ? motor.Stroker.WeightAt(between) : skating ? motor.Skate.Push : Blend(pose.Push, 0f, 9f);
             pose.Herringbone = Blend(pose.Herringbone, skiing && grounded && !motor.WingOpen && motor.Herringbone && !motor.PolesStowed ? 1f : 0f, 10f);
             pose.SideStep = Blend(pose.SideStep, skiing && grounded && motor.SideStepping ? 1f : 0f, 8f);
-            pose.Poleless = Blend(pose.Poleless, motor.PolesStowed ? 1f : 0f, 8f);
+            pose.Poleless = skating ? 1f : Blend(pose.Poleless, motor.PolesStowed ? 1f : 0f, 8f);
             // What the legs feel: the push of the ground, worked out from how the body is
             // being accelerated. Flying, there is none; in a hollow or on landing, plenty.
             var velocity = motor.Body.linearVelocity;
@@ -337,6 +341,7 @@ namespace Mountain
             }
             float prevPushPhase = pose.PushPhase;
             if (stroking) pose.PushPhase = Mathf.Repeat(motor.Stroker.PhaseAt(between), 1f);
+            else if (skating) pose.PushPhase = motor.Skate.Phase;
             else if (pose.Push < 0.05f) pose.PushPhase = 0f;
             int skiPlanted = TrackGeometry.HerringbonePlant(prevPushPhase, pose.PushPhase,
                                                             skiing && grounded && !crashed && (pose.Herringbone > 0.3f || pose.SideStep > 0.3f || motor.Herringbone));
@@ -871,6 +876,12 @@ namespace Mountain
 
         int inView = -1;    // the prop held up before your own eyes this frame, placed once the camera has moved
 
+        void Start()
+        {
+            foreach (var boot in new[] { bootL, bootR })
+                if (boot) foreach (var part in boot.GetComponentsInChildren<SkinnedMeshRenderer>(true)) part.sharedMesh = BootFit.UnderTrousers(part.sharedMesh);
+        }
+
         void OnEnable() => UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering += InView;
         void OnDisable() => UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering -= InView;
 
@@ -1382,8 +1393,30 @@ namespace Mountain
                 Bone(poleR, handB, tipB, 0.025f);
                 return;
             }
+            if (skiing && !p.Free && pose.Sit < 0.3f)
+            {
+                p.PoleTipL = PastBody(p.HandL, p.PoleTipL, -1f, ref swungL);
+                p.PoleTipR = PastBody(p.HandR, p.PoleTipR, 1f, ref swungR);
+            }
             Bone(poleL, p.HandL, p.PoleTipL, 0.025f);
             Bone(poleR, p.HandR, p.PoleTipR, 0.025f);
+        }
+
+        Quaternion swungL = Quaternion.identity, swungR = Quaternion.identity;
+        readonly PoleClear.Rod[] rods = new PoleClear.Rod[6];
+
+        /// <summary>The pole swung clear of the body as it is drawn, clothes and all; the swing itself is eased, so it never jumps.</summary>
+        Vector3 PastBody(Vector3 hand, Vector3 tip, float side, ref Quaternion swung)
+        {
+            SkinBody skin = null;
+            if (skins != null) foreach (var s in skins) if (s && s.gameObject.activeInHierarchy && s.body == body) skin = s;
+            if (!skin) return tip;
+            int count = skin.PoleRods(side, rods);
+            float length = Vector3.Distance(hand, tip);
+            var clear = PoleClear.Swing(hand, tip, side, rods, count, Mathf.Min(tip.y, RiderPoser.SnowLine));
+            var wanted = Quaternion.FromToRotation(tip - hand, clear - hand);
+            swung = Quaternion.Slerp(swung, wanted, 1f - Mathf.Exp(-22f * Time.deltaTime));
+            return hand + swung * (tip - hand).normalized * length;
         }
 
         /// <summary>

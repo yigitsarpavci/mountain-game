@@ -772,9 +772,11 @@ namespace Mountain
                         {
                             // Each ski ploughs its own slot; once they sink, the two run together into
                             // one trench, as they do in real deep snow.
-                            trackL.Break();
-                            trackR.Break();
                             float skiHalf = halfW * 0.6f + 0.035f + 0.2f * sink;
+                            // The trench is kept near the rider only. The line laid along with it is not drawn
+                            // where the trench is, and carries the track on beyond it.
+                            RideLine(trackL, skiL, anchorL, up, FarTrackHalf(skiHalf), speed, ref rideLiftL, ref rideKnownL, ref rideLastL);
+                            RideLine(trackR, skiR, anchorR, up, FarTrackHalf(skiHalf), speed, ref rideLiftR, ref rideKnownR, ref rideLastR);
                             if (skiL.Lift < SkiLiftThreshold) PressSki(StrokeSkiL, skiL, skiHalf, sink);
                             if (skiR.Lift < SkiLiftThreshold) PressSki(StrokeSkiR, skiR, skiHalf, sink);
                             if (sink > TrenchMergeSink)
@@ -802,8 +804,8 @@ namespace Mountain
                         Vector3 boardTail = sink > 0.005f ? OnSnow(board.Tail) : board.Tail;
                         if (sink > DeformMinSink && DeepHere(transform.position))
                         {
-                            trackL.Break();
                             float half = 0.13f + 0.18f * sink + 0.12f * skid;
+                            trackL.Add(boardAt, up, FarTrackHalf(half), softSnow);
                             Sweep(StrokeMid, board.Contact, half, sink);
                             // The whole deck, tail to nose, lies in the slot.
                             deform.Deform.Stamp(board.Tail, board.Contact * 2f - board.Tail, 0.12f, sink);
@@ -929,6 +931,9 @@ namespace Mountain
                 frontTrackR.Break();
             }
         }
+
+        /// <summary>Half width of the flat line that goes on where a trench of this half width is no longer kept (inside its walls).</summary>
+        static float FarTrackHalf(float trenchHalf) => trenchHalf * 0.8f / TrackGeometry.TrackVisualScale;
 
         /// <summary>Whether the snow here is deep enough to deform (not a groomed run, not indoors).</summary>
         bool DeepHere(Vector3 at)

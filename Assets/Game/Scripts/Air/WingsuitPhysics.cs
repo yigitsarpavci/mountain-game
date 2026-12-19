@@ -86,12 +86,12 @@ namespace Mountain
         /// <summary>The body rolling toward a bank: a quick, damped throw of the arms with a little weight in it.</summary>
         public static void Roll(ref float bank, ref float rate, float wanted, float dt)
         {
-            const float Stiff = 95f, Damp = 17.5f;
+            const float Stiff = 46f, Damp = 12.2f;
             // Two small steps, steady at any frame length the game runs at.
             for (int i = 0; i < 2; i++)
             {
                 rate += ((wanted - bank) * Stiff - rate * Damp) * dt * 0.5f;
-                rate = Mathf.Clamp(rate, -420f, 420f);
+                rate = Mathf.Clamp(rate, -260f, 260f);
                 bank = Mathf.Clamp(bank + rate * dt * 0.5f, -MostBank - 6f, MostBank + 6f);
             }
         }

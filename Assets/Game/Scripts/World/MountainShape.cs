@@ -70,6 +70,7 @@ namespace Mountain
             villageHeight = map.Sites[0].Height;
             BuildCuttings();
             BuildCorridors();
+            NaturalJumps.Bind(map);
         }
 
         // ----- station cuttings -----
@@ -594,6 +595,8 @@ namespace Mountain
             // Jumpable off-piste cliff bands (masked completely off pistes, lift corridors and village).
             if (cliffOffset != 0f)
                 y += cliffOffset * (1f - onPiste) * (1f - lift) * (1f - village);
+
+            y += NaturalJumps.Offset(x, z);
 
             foreach (var pipe in m.Pipes) y += HalfPipe(x, z, pipe.piste, pipe.start, pipe.end);
 

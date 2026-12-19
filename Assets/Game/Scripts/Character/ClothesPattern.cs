@@ -78,6 +78,23 @@ namespace Mountain
         /// The mesh for one figure. pick says which submesh a part goes to (below zero leaves it off); boneIndex maps the
         /// pattern's bones to the renderer's. The width of the body moves the cloth out at chest and hips, not the sleeves.
         /// </summary>
+        /// <summary>How far a sleeve may stand off the middle of the arm before it is gathered in, at the shoulder and the wrist (m).</summary>
+        const float SleeveTop = 0.085f, SleeveEnd = 0.055f;
+
+        /// <summary>A point of a sleeve with most of its slack taken up.</summary>
+        public static Vector3 Gathered(Vector3 p, Vector3 shoulder, Vector3 elbow, Vector3 wrist, float share)
+        {
+            Vector3 On(Vector3 a, Vector3 b, out float t) { var d = b - a; t = Mathf.Clamp01(Vector3.Dot(p - a, d) / Mathf.Max(1e-6f, d.sqrMagnitude)); return a + d * t; }
+            var upper = On(shoulder, elbow, out float tu);
+            var lower = On(elbow, wrist, out float tl);
+            bool below = (p - lower).sqrMagnitude < (p - upper).sqrMagnitude;
+            var middle = below ? lower : upper;
+            float most = Mathf.Lerp(SleeveTop, SleeveEnd, below ? 0.5f + 0.5f * tl : 0.5f * tu);
+            var off = p - middle;
+            float r = off.magnitude;
+            return r <= most ? p : Vector3.Lerp(p, middle + off * ((most + (r - most) * 0.4f) / r), share);
+        }
+
         public Mesh Make(string name, int submeshes, System.Func<Part, int> pick, Matrix4x4 bodyToMesh, int[] boneIndex, Matrix4x4[] bindposes,
                          float build = 1f, float halfWidth = 0.2f, float midZ = -0.03f, Room under = null, bool skin = false, PackFit pack = null)
         {
@@ -114,17 +131,33 @@ namespace Mountain
                 return p;
             }
             pack?.Measure(this, Built);
+            // The garments were hung on a body with its arms held out: under them the sleeves sag as a bag. Once the arm comes
+            // down and forward that bag stands out sideways, a wing in every hard turn, so it is gathered round the arm.
+            var toBody = bodyToMesh.inverse;
+            Vector3 Joint(SkinBody.Bone bone) => toBody.MultiplyPoint3x4(bindposes[boneIndex[(int)bone]].inverse.MultiplyPoint3x4(Vector3.zero));
+            bool sleeves = !skin && !trousers;
+            Vector3 shoulderL = default, elbowL = default, wristL = default, shoulderR = default, elbowR = default, wristR = default;
+            if (sleeves)
+            {
+                shoulderL = Joint(SkinBody.Bone.UpperArmL); elbowL = Joint(SkinBody.Bone.LowerArmL); wristL = Joint(SkinBody.Bone.HandL);
+                shoulderR = Joint(SkinBody.Bone.UpperArmR); elbowR = Joint(SkinBody.Bone.LowerArmR); wristR = Joint(SkinBody.Bone.HandR);
+            }
             for (int i = 0; i < n; i++)
             {
                 int v = kept[i];
                 var p = Built(Vertices[v]);
                 if (under != null) p = under.Inside(p);
+                float sleeve = sleeves ? Sleeve(v) : 0f;
+                if (sleeve > 0.01f)
+                    p = p.x * shoulderL.x > 0f ? Gathered(p, shoulderL, elbowL, wristL, sleeve) : Gathered(p, shoulderR, elbowR, wristR, sleeve);
                 float held = 0f;
                 if (pack != null) p = pack.Press(p, out held);
                 vertices[i] = bodyToMesh.MultiplyPoint3x4(p);
                 normals[i] = bodyToMesh.MultiplyVector(Normals[v]).normalized;
                 uv[i] = Uv[v];
                 worn[i] = skin ? Vector4.zero : Worn[v];
+                worn[i].y *= 1f - 0.75f * sleeve;
+                if (trousers && !skin) worn[i].y *= Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.2f, 0.45f, Vertices[v].y));    // the leg's end rests on the boot
                 int b = v * 4;
                 if (place != null) place[i] = new Vector4(Vertices[v].x, trousers ? Vertices[v].y / 1.03f : (Vertices[v].y - 0.945f) / 0.56f, Vertices[v].z - midZ, trousers ? -1f : Sleeve(v));
                 weights[i] = new BoneWeight

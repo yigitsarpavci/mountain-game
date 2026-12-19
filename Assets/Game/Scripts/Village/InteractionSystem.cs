@@ -75,7 +75,7 @@ namespace Mountain
             if (active == this) active = null;
             MenuOpen = false;
             ClosedByStartFrame = -1;
-            CasinoStation.Active = null;
+            CasinoStation.Active = CasinoStation.Watched = null;
             CashierStation.Watching = null;
         }
 
@@ -199,6 +199,7 @@ namespace Mountain
                 return;
             }
 
+            if (Watching(use)) return;
             if (rider.Sitting)
             {
                 var seat = Nearby;
@@ -225,6 +226,7 @@ namespace Mountain
             if (!Nearby)
             {
                 Prompt = heli && heli.Prompt.Length > 0 ? heli.Prompt : GetOffPrompt();
+                if (Prompt.Length == 0) RinkHere(use);
                 if (Prompt.Length == 0) IceHere(use);
                 return;
             }
@@ -245,10 +247,20 @@ namespace Mountain
         /// <summary>F means the ice now (its foot or its top, or on it), so the flight wheel leaves the key alone.</summary>
         public bool AtIce { get; private set; }
 
+        /// <summary>On the village rink: skates on, and off again.</summary>
+        void RinkHere(bool use)
+        {
+            if (rider.Crashed || rider.Carried || !IceRink.At(rider.transform.position, rider.Skating ? 0.4f : 0f)) return;
+            if (rider.Kind != MoveKind.Walk) { if (rider.Kind == MoveKind.Ski) Prompt = ControlHints.RinkOnSkis; return; }
+            AtIce = true;
+            Prompt = rider.Skating ? ControlHints.Skating : ControlHints.RinkOnFoot;
+            if (!use) return;
+            if (rider.Skating) rider.TakeOffSkates(); else rider.PutOnSkates();
+        }
+
         /// <summary>Standing at an ice wall: up it from the foot, or down the rope from the top.</summary>
         void IceHere(bool use)
         {
-            AtIce = false;
             if (rider.Crashed || rider.Carried || !rider.Grounded || (rider.Kind != MoveKind.Walk && rider.Kind != MoveKind.Ski)) return;
             if (rider.Body.linearVelocity.sqrMagnitude > 25f) return;
             var wall = IceWall.Near(rider.transform.position, 3.2f, out float across, out bool top);
@@ -326,6 +338,33 @@ namespace Mountain
             return offPrompt;
         }
 
+        Vector3 watchFrom;
+        float emptySince;
+
+        /// <summary>Somebody plays there: look on at their table.</summary>
+        void Watch(CasinoStation station)
+        {
+            CasinoStation.Watched = station;
+            watchFrom = rider.transform.position;
+            emptySince = 0f;
+        }
+
+        /// <summary>While looking on: until F, walking off, or the table standing empty for a while.</summary>
+        bool Watching(bool use)
+        {
+            var station = CasinoStation.Watched;
+            if (!station) return false;
+            emptySince = PokerNet.StationTaken(station) ? 0f : emptySince + Time.unscaledDeltaTime;
+            bool walked = (rider.transform.position - watchFrom).sqrMagnitude > 0.36f;
+            if (use || walked || emptySince > 4f || rider.Sitting || rider.Carried || rider.Crashed || Open != Screen_.None)
+            {
+                CasinoStation.Watched = null;
+                return use;
+            }
+            Prompt = ControlHints.StopWatching;
+            return true;
+        }
+
         public void Use(Interactable place)
         {
             Nearby = place;
@@ -333,8 +372,10 @@ namespace Mountain
             {
                 if (!place.station) return;
                 bool sharedPoker = place.station.game == CasinoGame.Poker;
-                if (!sharedPoker && (NetSession.SomeoneAt(place.transform.position, 0.65f) || PokerNet.StationTaken(place.station)))
+                if (sharedPoker ? PokerNet.Friends(PokerNet.TableId(place.station)).Count >= PokerTable.Seats
+                                : NetSession.SomeoneAt(place.transform.position, 0.65f) || PokerNet.StationTaken(place.station))
                 {
+                    if (PokerNet.StationTaken(place.station)) { Watch(place.station); return; }
                     Say(GameSettings.T("Bu masa dolu", "This table is full"));
                     return;
                 }

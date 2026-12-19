@@ -370,6 +370,16 @@ namespace Mountain
             set { value = Mathf.Clamp(value, 0.5f, 1f); if (Mathf.Approximately(adaptive, value)) return; adaptive = value; ApplyGraphics(); }
         }
 
+        /// <summary>Steps of far detail the governor may take away, dearest and least missed first.</summary>
+        public const int MostRelief = 3;
+        static int relief;
+        /// <summary>How many of those steps are taken: far shadows, then how far full models reach.</summary>
+        public static int Relief
+        {
+            get => relief;
+            set { value = Mathf.Clamp(value, 0, MostRelief); if (relief == value) return; relief = value; ApplyGraphics(); }
+        }
+
         /// <summary>The frame time the player asked for when it is slower than the screen's, ms (0 if none).</summary>
         public static float FrameCapMs => frames == FrameLimit.Fps30 ? 1000f / 30f : 0f;
 
@@ -430,6 +440,13 @@ namespace Mountain
                 copy.shadowDistance = 220f;
                 copy.shadowCascadeCount = 3;
                 copy.cascade3Split = new Vector2(0.085f, 0.27f);
+                if (relief > 0)
+                {
+                    // Under load: the same shadows near the rider, fewer far off.
+                    copy.shadowDistance = relief switch { 1 => 150f, 2 => 110f, _ => 80f };
+                    copy.shadowCascadeCount = 2;
+                    copy.cascade2Split = relief switch { 1 => 0.16f, 2 => 0.2f, _ => 0.25f };
+                }
             }
             else
             {
@@ -447,8 +464,9 @@ namespace Mountain
                                      : AntialiasingMode.SubpixelMorphologicalAntiAliasing;
                 camData.antialiasingQuality = graphics == Graphics.High ? AntialiasingQuality.High : AntialiasingQuality.Medium;
             }
-            QualitySettings.lodBias = originalLodBias * lod;
-            DistanceCuller.DetailScale = graphics switch { Graphics.High => 1.3f, Graphics.Medium => 1.1f, _ => 1f };
+            float reach = relief switch { 0 => 1f, 1 => 0.88f, 2 => 0.74f, _ => 0.6f };
+            QualitySettings.lodBias = originalLodBias * lod * reach;
+            DistanceCuller.DetailScale = (graphics switch { Graphics.High => 1.3f, Graphics.Medium => 1.1f, _ => 1f }) * reach;
             screenRows = Screen.height;
         }
 
@@ -466,6 +484,8 @@ namespace Mountain
             loaded = false;
             Changed = null;
             copy = null;
+            relief = 0;
+            adaptive = 1f;
             Application.quitting -= PutBack;
             Application.quitting += PutBack;
             Apply();

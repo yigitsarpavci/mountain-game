@@ -611,6 +611,7 @@ namespace Mountain
 
             Transform fixedEye = null, fixedFocus = null;
             if (CasinoStation.Active) (fixedEye, fixedFocus) = (CasinoStation.Active.eye, CasinoStation.Active.focus);
+            else if (CasinoStation.Watched) (fixedEye, fixedFocus) = (CasinoStation.Watched.eye, CasinoStation.Watched.focus);
             else if (CashierStation.Watching) (fixedEye, fixedFocus) = (CashierStation.Watching.eye, CashierStation.Watching.focus);
             if (fixedEye && fixedFocus)
             {
@@ -959,7 +960,7 @@ namespace Mountain
             float path = suit && speed3D > 2f ? Mathf.Asin(Mathf.Clamp(target.Body.linearVelocity.y / speed3D, -1f, 1f)) * Mathf.Rad2Deg : 0f;
             suitPath = eyeKnown ? Mathf.Lerp(suitPath, path, 1f - Mathf.Exp(-8f * dt)) : path;
             suitView = Mathf.MoveTowards(suitView, suit ? 1f : 0f, dt / 0.35f);
-            if (suitView > 0f) look = Quaternion.Slerp(look, face * Quaternion.Euler(4f - suitPath * 0.85f, 0f, fpvBank) * Quaternion.Euler(OrbitPitch, OrbitYaw, 0f), Mathf.SmoothStep(0f, 1f, suitView));
+            if (suitView > 0f) look = Quaternion.Slerp(look, face * Quaternion.Euler(4f - suitPath * 0.85f, target.FlightBank * 0.28f, fpvBank) * Quaternion.Euler(OrbitPitch, OrbitYaw, 0f), Mathf.SmoothStep(0f, 1f, suitView));
 
             // Falling, you stay behind your own eyes: they go where the head goes, and most of its tumbling shows.
             bool down = target.Crashed || (target.Fall != null && target.Fall.GettingUp);

@@ -5,7 +5,7 @@
 // offset in metres, + up (rim of pushed-out snow), - down (pressed hollow), faded to 0 at the edge.
 //
 // No z-fighting with the terrain mesh: the patch rebuilds its undisturbed surface from the very same
-// 4 m terrain triangles (_SnowDeformBase holds their corner heights, normals and groom), so where
+// terrain triangles (_SnowDeformBase holds their heights, normals and groom), so where
 // nothing is moved it lies on the terrain exactly. The terrain discards where the snow moved more than
 // SNOW_DEFORM_CUT_TERRAIN; the patch draws only triangles with moved snow in or beside them. The terrain's
 // shadow, depth and depth-normals passes discard the same way, so it casts no shadow into a trench.
@@ -41,7 +41,7 @@ float3 SnowDeformNodeNormal(float4 node)
     return float3(node.y, sqrt(saturate(1.0 - node.y * node.y - node.z * node.z)), node.z);
 }
 
-// The undisturbed surface exactly as the terrain mesh draws it: its 4 m triangles (diagonal from
+// The undisturbed surface exactly as the terrain mesh draws it: its triangles on a 1 m grid (diagonal from
 // (x0, z1) to (x1, z0), as WorldBuilder lays them), linearly interpolated like the mesh does.
 void SnowDeformBaseAt(float2 xz, out float height, out float3 normal, out float groom)
 {

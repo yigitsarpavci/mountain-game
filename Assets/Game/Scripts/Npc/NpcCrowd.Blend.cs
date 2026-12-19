@@ -22,6 +22,28 @@ namespace Mountain
             public Person person;
             public Mesh shape;      // whose triangles the mesh carries
             public int usedAt;
+            // The glide under way on another core, and the two poses it reads until it is done.
+            public bool gliding;
+            public JobHandle job;
+            public Mesh.MeshDataArray from, to;
+        }
+
+        const MeshUpdateFlags Quiet = MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontNotifyMeshUsers;
+
+        /// <summary>Waits for a glide under way and, if wanted, hands its vertices to the mesh that is drawn.</summary>
+        static void Settle(Blend one, bool show)
+        {
+            if (!one.gliding) return;
+            one.job.Complete();
+            one.from.Dispose();
+            one.to.Dispose();
+            one.gliding = false;
+            if (show && one.mesh) one.mesh.SetVertexBufferData(one.shown, 0, 0, one.shown.Length, 0, Quiet);
+        }
+
+        void SettleBlends()
+        {
+            foreach (var one in blends) Settle(one, true);
         }
 
         readonly List<Blend> blends = new();
@@ -81,17 +103,15 @@ namespace Mountain
                     dt *= 2f;
                 }
             }
-            using (var dataA = Mesh.AcquireReadOnlyMeshData(a))
-            using (var dataB = Mesh.AcquireReadOnlyMeshData(b))
+            Settle(blend, false);
+            blend.from = Mesh.AcquireReadOnlyMeshData(a);
+            blend.to = Mesh.AcquireReadOnlyMeshData(b);
+            blend.job = new Glide
             {
-                new Glide
-                {
-                    a = dataA[0].GetVertexData<float>(0), b = dataB[0].GetVertexData<float>(0), shown = blend.shown,
-                    mix = mix, follow = fresh ? 1f : 1f - Mathf.Exp(-quickness * dt)
-                }.Run();
-            }
-            const MeshUpdateFlags Quiet = MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontNotifyMeshUsers;
-            blend.mesh.SetVertexBufferData(blend.shown, 0, 0, blend.shown.Length, 0, Quiet);
+                a = blend.from[0].GetVertexData<float>(0), b = blend.to[0].GetVertexData<float>(0), shown = blend.shown,
+                mix = mix, follow = fresh ? 1f : 1f - Mathf.Exp(-quickness * dt)
+            }.Schedule();
+            blend.gliding = true;
             if (p.filter.sharedMesh != blend.mesh) p.filter.sharedMesh = blend.mesh;
             if (fresh) p.renderer.sharedMaterials = from.materials;
             p.current = null;       // a fixed pose worn next must put its own mesh back
@@ -130,6 +150,7 @@ namespace Mountain
 
         static void Fit(Blend blend, Mesh shape)
         {
+            Settle(blend, false);
             if (blend.mesh) Destroy(blend.mesh);
             blend.mesh = Instantiate(shape);
             blend.mesh.name = "Bot between poses";
@@ -148,6 +169,7 @@ namespace Mountain
         {
             foreach (var one in blends)
             {
+                Settle(one, false);
                 if (one.shown.IsCreated) one.shown.Dispose();
                 if (one.mesh) Destroy(one.mesh);
             }

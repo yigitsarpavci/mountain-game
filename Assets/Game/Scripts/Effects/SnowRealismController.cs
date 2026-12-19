@@ -343,14 +343,16 @@ namespace Mountain
                     rider.SinkDepth = Mathf.MoveTowards(rider.SinkDepth, targetWellSink, 3.8f * dt);
 
                 // Heavy loose-snow drag + gentle funnel pull toward the trunk hollow.
-                float wellDrag = (3.4f + 5.2f * treeWell) * dt;
+                // Going slowly it is only heavy wading: at full strength it held a horse where it stood.
+                float wellDrag = (3.4f + 5.2f * treeWell) * Mathf.InverseLerp(0.6f, 3.5f, speed) * dt;
                 float nextSpeed = Mathf.MoveTowards(speed, 0f, wellDrag * Mathf.Max(1f, speed * 0.45f));
                 if (speed > 0.05f)
                 {
                     var scaled = planar * (nextSpeed / speed);
                     var toTrunk = wellCenter - pos;
                     toTrunk.y = 0f;
-                    if (toTrunk.sqrMagnitude > 0.16f)
+                    // Only sliding in does it draw you on: a slow step out must not be pulled back.
+                    if (toTrunk.sqrMagnitude > 0.16f && speed > 1.5f)
                         scaled += toTrunk.normalized * (treeWell * 1.15f * dt);
                     body.linearVelocity = scaled + Vector3.Project(vel, normal);
                 }

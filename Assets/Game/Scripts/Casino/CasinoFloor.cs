@@ -471,6 +471,9 @@ namespace Mountain
             }
             for (int i = 0; i < guests.Length; i++)
             {
+                bool away = PokerChairs.Taken(i);
+                if (guests[i].gameObject.activeSelf == away) guests[i].gameObject.SetActive(!away);
+                if (away) continue;
                 var pose = GuestPose(i, now, out bool drinking);
                 guests[i].Hold(MoveKind.Walk, false, drinking && i % 2 == 0 ? Emote.Beer : Emote.None);
                 guests[i].Pose(pose, MoveKind.Walk, dt, 6f);

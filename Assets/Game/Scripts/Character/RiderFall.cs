@@ -220,8 +220,8 @@ namespace Mountain
 
             FallRagdoll.Read(pose, joints);
             Throw(joints, speeds, start, flat, speed);
-            float tone = Cause == FallCause.LostBalance ? 0.9f : Mathf.Lerp(0.8f, 0.12f, Severity);
-            if (Cause == FallCause.HardLanding) tone *= 0.4f;
+            float tone = Cause == FallCause.LostBalance ? 0.9f : Mathf.Lerp(0.85f, 0.4f, Severity);
+            if (Cause == FallCause.HardLanding) tone *= 0.7f;
             Ragdoll.Begin(start.Position, joints, speeds, tone, ground);
             Equip(start);
             Follow();

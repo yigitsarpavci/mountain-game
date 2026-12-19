@@ -4,8 +4,8 @@
 #   /Applications/Blender.app/Contents/MacOS/Blender -b -P Tools/Blender/rider_gear.py -- [outFolder] [preview.png]
 #
 # Defaults when arguments are omitted:
-#   outFolder   = <repo>/Assets/Game/Models/Blender
-#   preview.png = <repo>/devir/ajan/ref/gear.png  (pass "none" to skip preview)
+#   outFolder   = <repo>/Assets/Game/Models/Blender/Gear
+#   preview.png = <repo>/devir/goruntuler/gear.png  (pass "none" to skip preview)
 #
 # Models exported (12 models, 40 FBX files):
 #   GearBootL / GearBootR  {Shell,Dark,Accent,Metal}  origin at ankle pivot (sole y=-0.070), +z toe
@@ -41,7 +41,7 @@ def parse_args():
     if len(raw) >= 2:
         shot = None if raw[1].lower() == "none" else raw[1]
     else:
-        shot = os.path.join(REPO_ROOT, "devir", "ajan", "ref", "gear.png")
+        shot = os.path.join(REPO_ROOT, "devir", "goruntuler", "gear.png")
     os.makedirs(folder, exist_ok=True)
     if shot:
         parent = os.path.dirname(os.path.abspath(shot))

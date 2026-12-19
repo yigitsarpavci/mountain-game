@@ -141,7 +141,7 @@ namespace Mountain
 
         static string ModeNameEn(string name) => name switch
         {
-            "Kayak" => "Skiing", "Yürüyüş" => "Walking", "Araba" => "Car", "Kar motoru" => "Snowmobile", "Kızak" => "Sled", "At" => "Horse", _ => name
+            "Kayak" => "Skiing", "Buz pateni" => "Ice skating", "Yürüyüş" => "Walking", "Araba" => "Car", "Kar motoru" => "Snowmobile", "Kızak" => "Sled", "At" => "Horse", _ => name
         };
         public float SpeedKmh => Body.linearVelocity.magnitude * 3.6f;
         public float LastAirTime { get; private set; }
@@ -264,6 +264,7 @@ namespace Mountain
         readonly Collider[] overlaps = new Collider[16];
         KeyboardInputReader reader;
         CapsuleCollider capsule;
+        readonly SkateMode skateMode = new();
         ILocomotionMode walkMode, skiMode, boardMode, atvMode, carMode, sledMode, sledgeMode, horseMode, mode, modeBeforeLift;
         float bodyRadius;
         Vector3 spawnPoint, lastVelocity, fallFrom, fallTarget;
@@ -419,7 +420,9 @@ namespace Mountain
                     // Space in the suit pulls the canopy: the wing opens and lands you on your skis.
                     else if (Wingsuit && !Grounded && input.JumpPressed) { Wingsuit = false; WingOpen = true; input.JumpPressed = false; }
                 }
+                if (Skating && !IceRink.At(Body.position, 0.4f)) TakeOffSkates();        // off the ice
                 mode.Tick(this, input, dt);
+                GetClear(input, dt);
                 if (!IsSliding) UpdateNonSlideSink(dt);
                 if (!Wingsuit) Rocketing = false;
                 if (Grounded) RocketFuel = WingsuitPhysics.RocketSeconds;
@@ -678,9 +681,28 @@ namespace Mountain
             LastTrickAt = Time.time;
             Awards++;
             Score += trick.Points;
+            RiderLevel.Add(trick.Points);
         }
 
         void ResetSlideState() => Edge = YawRate = Tuck = SlipSpeed = BrakeAmount = SinkDepth = SinkVelocity = EdgeSkid = BumpShock = 0f;
+
+        /// <summary>On ice skates at the rink (still on foot for everything else).</summary>
+        public bool Skating => mode == skateMode;
+        public SkateMode Skate => skateMode;
+
+        public void PutOnSkates()
+        {
+            if (Kind != MoveKind.Walk || Skating || Crashed || Carried || Sitting) return;
+            skateMode.Rest();
+            StopEmote();
+            SetMode(skateMode);
+        }
+
+        public void TakeOffSkates()
+        {
+            if (!Skating) return;
+            SetMode(walkMode);
+        }
 
         /// <summary>Puts skis on straight away, e.g. stepping out of the helicopter.</summary>
         public void PutOnSkis()
@@ -821,6 +843,7 @@ namespace Mountain
         public void RestoreScore(int points)
         {
             Score = Mathf.Max(0, points);
+            RiderLevel.Found(Score);
             PaidScore = Score;          // those points were paid for when they were won
         }
 
@@ -1016,7 +1039,7 @@ namespace Mountain
             return true;
         }
 
-                void SetMode(ILocomotionMode next)
+        void SetMode(ILocomotionMode next)
         {
             // Whatever was under the feet comes along; putting gear on empties the hands.
             if (next.Kind is MoveKind.Ski or MoveKind.Snowboard) StoredGear = MoveKind.Walk;
@@ -1081,7 +1104,15 @@ namespace Mountain
                 {
                     float leaving = Vector3.Dot(Body.linearVelocity, found);
                     float powder = IsSliding ? MountainShape.Powder(Body.position.x, Body.position.z) : 0f;
-                    if (GroundContact.Counts(Kind, gap, leaving, sinceTouch, wasGrounded, settling, powder))
+                    bool on = GroundContact.Counts(Kind, gap, leaving, sinceTouch, wasGrounded, settling, powder);
+                    if (!on && wasGrounded && IsSliding && !Crashed && !WingOpen && !Wingsuit
+                        && GroundContact.Hugs(gap, leaving, sinceTouch, DropSoon(0.16f)))
+                    {
+                        // A ripple in the piste: the legs stretch and keep the skis on the snow.
+                        on = true;
+                        Body.linearVelocity -= found * (Mathf.Max(0f, leaving) * 0.5f + 9f * dt);
+                    }
+                    if (on)
                     {
                         putDown = false;
                         GroundNormal = found;
@@ -1133,6 +1164,15 @@ namespace Mountain
             }
             airTime = 0f;
             Jumped = false;
+        }
+
+        /// <summary>How far above the snow the feet would be after this long, going on as they are, m.</summary>
+        float DropSoon(float after)
+        {
+            var at = Body.position;
+            var v = Body.linearVelocity;
+            var next = at + v * after;
+            return next.y - 4.9f * after * after - at.y - (MountainShape.Height(next.x, next.z) - MountainShape.Height(at.x, at.z));
         }
 
         void Land()
@@ -1373,6 +1413,26 @@ namespace Mountain
             }
         }
 
+        ObstacleEscape escape;
+
+        void OnCollisionStay(Collision collision)
+        {
+            if (Crashed || Carried || !collision.collider.GetComponentInParent<Obstacle>()) return;
+            escape.Touch(collision.GetContact(0).normal);
+        }
+
+        /// <summary>Held by a tree or a rock for a moment: round it, whatever the slope or the hollow at its foot.</summary>
+        void GetClear(RiderInput input, float dt)
+        {
+            if (Crashed || !Grounded || Sitting || Skating) { escape.Reset(); return; }
+            var v = Body.linearVelocity;
+            bool wants = Mathf.Abs(input.Throttle) > 0.2f || Mathf.Abs(input.Steer) > 0.3f || input.JumpPressed;
+            var way = escape.Step(wants, input.Throttle < -0.2f, input.Steer, new Vector2(v.x, v.z).magnitude, ForwardOn(Vector3.up), dt);
+            if (way == Vector3.zero) return;
+            SinkDepth = Mathf.MoveTowards(SinkDepth, 0f, 1.5f * dt);
+            Body.linearVelocity = Vector3.ProjectOnPlane(way, GroundNormal) + Vector3.Project(v, GroundNormal);
+        }
+
         void OnCollisionEnter(Collision collision)
         {
             if (Crashed || Kind == MoveKind.Walk || !collision.collider.GetComponentInParent<Obstacle>()) return;
@@ -1410,6 +1470,14 @@ namespace Mountain
         public static Vector3 BodyUp(MoveKind kind, Vector3 ground, bool climbing, bool crashed) =>
             kind == MoveKind.Walk && !crashed ? Vector3.Slerp(Vector3.up, ground, climbing ? 0.4f : 0.12f) : ground;
 
+        /// <summary>
+        /// Lying on the air, rolled about the line of flight as an aircraft is: the wing on the inside of the
+        /// turn goes down and the other comes up. (Rolled about the body's own front, lying down, it would
+        /// only swing round flat like a compass needle.)
+        /// </summary>
+        public static Quaternion SuitAttitude(float prone, float heading, float bank) =>
+            Quaternion.Euler(0f, heading, 0f) * Quaternion.AngleAxis(-bank, Vector3.forward) * Quaternion.Euler(prone, 0f, 0f);
+
         void LateUpdate()
         {
             if (!visual) return;
@@ -1427,7 +1495,7 @@ namespace Mountain
                 if (Wingsuit)
                 {
                     float prone = Mathf.Clamp(80f - pitch * 0.9f, 46f, 146f);
-                    target = Quaternion.Euler(prone, Heading, -FlightBank);
+                    target = SuitAttitude(prone, Heading, FlightBank);
                 }
             }
             sideOn = Mathf.MoveTowards(sideOn, SideStepping && Grounded && !Crashed ? 1f : 0f, Time.deltaTime * 3.2f);

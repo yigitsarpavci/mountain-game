@@ -42,6 +42,7 @@ namespace Mountain
         public RiderMotor rider;
 
         Gate[][] gates;
+        RaceRivals rivals;
         CourseRun[] runs;
         int active = -1;
         Vector2 last;
@@ -105,6 +106,8 @@ namespace Mountain
                 runs[i] = new CourseRun(gates[i]);
             }
             if (!rider) rider = FindAnyObjectByType<RiderMotor>();
+            rivals = new GameObject("Race Rivals").AddComponent<RaceRivals>();
+            rivals.Set(rider, gates);
         }
 
         void OnEnable() => NetSession.PeerHere += FriendRace.ResendActive;
@@ -153,6 +156,7 @@ namespace Mountain
                         ActiveElapsed = 0f;
                         UpdateActiveGateState();
                         FriendRace.LocalStarted(sceneName, i);
+                        if (rivals) rivals.Started(i);
                         CourseStarted?.Invoke(MountainShape.Map.Courses[i]);
                         break;
                     }
@@ -205,9 +209,16 @@ namespace Mountain
             Title = SignTranslations.Localize(course.Name);
             Line = record ? GameSettings.T($"Bitiş {Clock(total)}  •  YENİ REKOR", $"Finish {Clock(total)}  •  NEW RECORD") + (best > 0f ? GameSettings.T($" ({Clock(best - total)} daha hızlı)", $" ({Clock(best - total)} faster)") : "")
                           : GameSettings.T($"Bitiş {Clock(total)}  •  En iyi {Clock(best)}", $"Finish {Clock(total)}  •  Best {Clock(best)}");
+            if (RaceRivals.Racing)
+            {
+                int place = rivals.PlaceOf(total), of = rivals.Count + 1;
+                Line = GameSettings.T($"{place}. oldun  •  {Clock(total)}", $"{Ordinal(place)} of {of}  •  {Clock(total)}")
+                       + (record ? GameSettings.T("  •  YENİ REKOR", "  •  NEW RECORD") : GameSettings.T($"  •  En iyi {Clock(best)}", $"  •  Best {Clock(best)}"));
+            }
+            if (rivals) rivals.Ended(true);
             if (run.Missed > 0) Line += GameSettings.T($"  •  {run.Missed} kapı cezası", $"  •  {run.Missed} gate penalties");
             FriendRace.LocalFinished(run.Missed, total);
-            ShownUntil = Time.time + (FriendRace.HasRunningFriends() ? FriendRace.ResultLinger : 6f);
+            ShownUntil = Time.time + (FriendRace.HasRunningFriends() || RaceRivals.Racing ? FriendRace.ResultLinger : 6f);
             Live = false;
             active = -1;
             ActiveCourseIndex = -1;
@@ -221,6 +232,7 @@ namespace Mountain
         {
             if (active >= 0) runs[active].Cancel();
             FriendRace.LocalAbandoned();
+            if (rivals) rivals.Ended(false);
             Title = active >= 0 ? MountainShape.Map.Courses[active].Name : Title;
             Line = why;
             ShownUntil = Time.time + 3f;
@@ -258,6 +270,7 @@ namespace Mountain
 
         void RefreshFriendRace()
         {
+            if (RaceRivals.Racing && Title != null && (active >= 0 || ShownUntil > Time.time)) { RankWithRivals(); return; }
             if (!NetSession.Online || Title == null)
             {
                 StandingCount = 0;
@@ -342,6 +355,82 @@ namespace Mountain
                 };
             }
         }
+
+        // ----- the list with the rivals in it -----
+        struct Placed
+        {
+            public ulong Id;
+            public string Name;
+            public bool Local, Done, Out;
+            public float Time, Along;
+        }
+
+        static readonly List<Placed> placed = new(MaxStandingRows + 4);
+        static readonly System.Comparison<Placed> InOrder = (a, b) =>
+        {
+            int A(in Placed p) => p.Done ? 0 : p.Out ? 2 : 1;
+            int order = A(a).CompareTo(A(b));
+            return order != 0 ? order : a.Done ? a.Time.CompareTo(b.Time) : b.Along.CompareTo(a.Along);
+        };
+        readonly Dictionary<ulong, int> friendHints = new();
+        float localTotal;
+        const ulong RivalIds = 1000;
+
+        /// <summary>English places: 1st, 2nd, 3rd, 4th.</summary>
+        public static string Ordinal(int place) => place + (place switch { 1 => "st", 2 => "nd", 3 => "rd", _ => "th" });
+
+        /// <summary>You, the friends in your heat and the rivals: first those who are down, by time, then the rest by who leads.</summary>
+        void RankWithRivals()
+        {
+            int stamp = unchecked(Mathf.FloorToInt(Time.time * 5f) * 31 ^ (active >= 0 ? 1 : 0) ^ (int)GameSettings.Lang << 20);
+            if (stamp == lastStandingsStamp) return;
+            lastStandingsStamp = stamp;
+            placed.Clear();
+            if (active >= 0) localTotal = runs[active].Total;
+            float mine = rivals.RiderAlong, pace = Mathf.Max(6f, rider.Body.linearVelocity.magnitude);
+            placed.Add(new Placed { Id = NetSession.LocalId, Local = true, Name = NetSession.Online ? NetSession.OwnName : GameSettings.T("Sen", "You"),
+                                    Done = active < 0, Time = localTotal, Along = mine });
+            for (int i = 0; i < rivals.Count; i++)
+            {
+                var row = rivals.RowAt(i);
+                placed.Add(new Placed { Id = RivalIds + (ulong)i, Name = row.Name, Done = row.Finished, Time = row.Time, Along = row.Along });
+            }
+            if (NetSession.Online)
+            {
+                FriendRace.Prune();
+                FriendRace.FillStandings(active >= 0 ? localTotal : -1f, standingBuffer);
+                foreach (var row in standingBuffer)
+                {
+                    if (row.IsLocal) continue;
+                    float along = 0f;
+                    if (NetSession.Instance.Others.TryGetValue(row.Id, out var friend) && friend.Figure)
+                    {
+                        friendHints.TryGetValue(row.Id, out int hint);
+                        along = rivals.AlongOf(friend.Figure.transform.position, ref hint);
+                        friendHints[row.Id] = hint;
+                    }
+                    placed.Add(new Placed { Id = row.Id, Name = NetSession.NameOf(row.Id), Done = row.Status == RacerStatus.Finished,
+                                            Out = row.Status == RacerStatus.Abandoned, Time = row.TimeSeconds, Along = along });
+                }
+            }
+            placed.Sort(InOrder);
+            StandingCount = Mathf.Min(placed.Count, MaxStandingRows);
+            for (int i = 0; i < StandingCount; i++)
+            {
+                var p = placed[i];
+                // Those on the hill show how far ahead or behind you they are, in seconds.
+                string time = p.Out ? GameSettings.T("Bıraktı", "DNF") : p.Done ? Clock(p.Time) : p.Local ? ClockTenth(Mathf.FloorToInt(p.Time * 10f))
+                            : active < 0 ? "" : Gap((mine - p.Along) / pace);
+                standingViews[i] = new StandingView
+                {
+                    Id = p.Id, IsLocal = p.Local, Status = p.Out ? RacerStatus.Abandoned : p.Done ? RacerStatus.Finished : RacerStatus.Racing,
+                    Rank = p.Out ? 0 : i + 1, RankText = p.Out ? "" : RankLabels[i + 1], NameText = p.Name, TimeText = time
+                };
+            }
+        }
+
+        /// <summary>Seconds behind you (+) or ahead of you (-), to a tenth.</summary>
+        static string Gap(float seconds) => (seconds < 0f ? "-" : "+") + Mathf.Min(99f, Mathf.Abs(seconds)).ToString("0.0");
 
         static string ClockTenth(int tenths)
         {

@@ -1,3 +1,4 @@
+using Unity.Jobs;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -961,6 +962,7 @@ namespace Mountain
 
         void LateUpdate()
         {
+            SettleBlends();
             if (!viewer) return;
             float dt = Mathf.Min(Time.deltaTime, 0.05f);
             for (int i = 0; i < lives.Count; i++)
@@ -1087,6 +1089,7 @@ namespace Mountain
             }
             npcTracks?.Flush();
             skiLines?.Flush();
+            JobHandle.ScheduleBatchedJobs();
         }
 
         /// <summary>Stamps twin ski tracks behind nearby NPCs gliding up drag lifts.</summary>

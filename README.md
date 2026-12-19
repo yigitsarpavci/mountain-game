@@ -143,10 +143,10 @@ Left stick steer, `RT`/`LT` throttle/brake, `LB` sprint/flip/lift boost, `RB` gr
 | `Assets/Game/Scripts/Net` | Online play: invite codes, remote riders, pings |
 | `Assets/Game/Scripts/Npc` | Autonomous NPC skiers, pedestrians, and lift riders |
 | `Assets/Game/Scripts/Effects`, `UI`, `Input`, `Cam` | Tracks, audio, IMGUI HUD/map, input, camera |
-| `Assets/Game/Editor` | Procedural scene builders and build pipelines |
+| `Assets/Game/Editor` | Builds the map from code: `World` (snow, rocks, ice, lifts, parks, signs), `Village`, `People`, `Shared` helpers |
 | `Assets/Game/Shaders` | Custom HLSL/URP shaders (`Snow`, `SnowCap`, `SnowTrack`, `SnowParticle`, `Surface`, `MountainSky`, `DistantPeaks`, `SunShafts`, `Flag`, `LampGlow`, `SignText`) |
-| `Assets/Game/Tests` | EditMode unit tests |
-| `Tools/PlayTests` | Automated Unity PlayMode script runners |
+| `Assets/Game/Tests` | EditMode unit tests by topic: `Rider`, `Riding`, `Snow`, `World`, `Village`, `People`, `Interface`, `SoundAndSpeed`, `FixedBugs` |
+| `Tools/PlayTests` | Checks run in Play mode ([what is where](Tools/PlayTests/README.md)) |
 | `Tools/Blender` | Python scripts that model trees, chalet details, lift parts, vehicles and furniture |
 | `devir` | Shell helpers for tests, screenshots and performance runs |
 

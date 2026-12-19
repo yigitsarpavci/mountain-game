@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Mountain
@@ -94,6 +95,39 @@ namespace Mountain
             var off = at - middle;
             float r = off.magnitude;
             return r < most && r > 1e-4f ? middle + off * (most / r) : at;
+        }
+
+        /// <summary>The boot's shaft ends this far above the ankle, well inside the trouser leg: what nobody sees cannot come through it.</summary>
+        public const float ShaftTop = HemLow + 0.055f;
+        static readonly Dictionary<Mesh, Mesh> cut = new();
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void Forget() => cut.Clear();
+
+        /// <summary>Whether a point of the boot is hidden up the trouser leg.</summary>
+        public static bool Covered(Vector3 at) => (Quaternion.Inverse(Quaternion.Euler(Lean, 0f, 0f)) * (at - Ankle)).y > ShaftTop;
+
+        /// <summary>The boot without the part the trouser leg covers; made once for each model.</summary>
+        public static Mesh UnderTrousers(Mesh boot)
+        {
+            if (!boot || !boot.isReadable) return boot;
+            if (cut.TryGetValue(boot, out var done) && done) return done;
+            done = Object.Instantiate(boot);
+            done.name = boot.name + " Cut";
+            done.hideFlags = HideFlags.DontSave;
+            var points = boot.vertices;
+            var kept = new List<int>();
+            for (int s = 0; s < boot.subMeshCount; s++)
+            {
+                var t = boot.GetTriangles(s);
+                kept.Clear();
+                for (int i = 0; i < t.Length; i += 3)
+                    if (!(Covered(points[t[i]]) && Covered(points[t[i + 1]]) && Covered(points[t[i + 2]]))) { kept.Add(t[i]); kept.Add(t[i + 1]); kept.Add(t[i + 2]); }
+                done.SetTriangles(kept, s, false);
+            }
+            cut[boot] = done;
+            cut[done] = done;
+            return done;
         }
 
         /// <summary>How much a point of the boot belongs to the cuff, 0 (shell) .. 1.</summary>

@@ -64,28 +64,28 @@ namespace Mountain
             switch (kind)
             {
                 case SkiKind.Piste:
-                    s.hardPace = 1.11f; s.softPace = 0.76f;
+                    s.hardPace = 1.11f; s.softPace = 0.995f;
                     s.edgeGrip *= 1.2f; s.brakeGrip *= 1.08f; s.carveAccel *= 1.16f; s.edgeEngageRate *= 1.22f;
                     s.sidecutRadius = 13.5f; s.skiWidth = 0.074f; s.powderFloat = 0.8f; s.jumpSpeed *= 0.95f;
                     break;
                 case SkiKind.Powder:
-                    s.hardPace = 0.86f; s.softPace = 1.22f;
+                    s.hardPace = 0.86f; s.softPace = 1.14f;
                     s.edgeGrip *= 0.8f; s.carveAccel *= 0.86f; s.edgeEngageRate *= 0.8f; s.turnRateSlow *= 0.93f;
                     s.sidecutRadius = 21f; s.skiWidth = 0.120f; s.powderFloat = 1.3f;
                     break;
                 case SkiKind.Race:
-                    s.hardPace = 1.2f; s.softPace = 0.68f;
+                    s.hardPace = 1.2f; s.softPace = 1.04f;
                     s.edgeGrip *= 1.32f; s.brakeGrip *= 1.12f; s.carveAccel *= 1.2f; s.edgeEngageRate *= 1.08f;
                     s.turnRateSlow *= 0.84f; s.turnRateFast *= 0.9f; s.sidecutRadius = 24f;
                     s.skiWidth = 0.068f; s.powderFloat = 0.72f; s.jumpSpeed *= 0.85f; s.airSpinRate *= 0.8f; s.flipRate *= 0.85f;
                     break;
                 case SkiKind.Park:
-                    s.hardPace = 0.94f; s.softPace = 0.95f;
+                    s.hardPace = 0.94f; s.softPace = 0.88f;
                     s.edgeGrip *= 0.92f; s.jumpSpeed *= 1.24f; s.airSpinRate *= 1.25f; s.flipRate *= 1.18f;
                     s.flipTolerance += 9f; s.crashImpact += 2f; s.crashAngle += 8f; s.sidecutRadius = 17f; s.skiWidth = 0.09f;
                     break;
                 case SkiKind.Touring:
-                    s.hardPace = 0.93f; s.softPace = 1.03f;
+                    s.hardPace = 0.93f; s.softPace = 0.94f;
                     s.edgeGrip *= 0.92f; s.pushAccel *= 1.5f; s.pushMaxSpeed *= 1.3f; s.jumpSpeed *= 0.92f; s.skiWidth = 0.089f; s.powderFloat = 1.06f;
                     break;
             }

@@ -63,7 +63,8 @@ namespace Mountain
         VisualElement root, hudLayer;
         // Top-left: score + combo + coins + race card.
         VisualElement scoreCard, comboBarFill, raceCard, raceRowsHost;
-        Label scoreTitleLbl, scoreValLbl, comboMulLbl, coinsValLbl, raceTitleLbl, raceLineLbl;
+        VisualElement levelFill;
+        Label levelLbl, scoreTitleLbl, scoreValLbl, comboMulLbl, coinsValLbl, raceTitleLbl, raceLineLbl;
         readonly List<(VisualElement row, Label rank, VisualElement dot, Label name, Label time)> raceRowPool = new();
 
         // Top-center: piste pill + trick/alert banner + toast stack.
@@ -384,15 +385,32 @@ namespace Mountain
 
             scoreValLbl = UiToolkitHost.UseDisplayFont(new Label("0"), extraBold: true);
             scoreValLbl.AddToClassList("hud-big-num");
-            scoreValLbl.style.fontSize = 52;
+            scoreValLbl.style.fontSize = 34;
             numRow.Add(scoreValLbl);
 
             comboMulLbl = UiToolkitHost.UseDisplayFont(new Label(""), extraBold: true);
-            comboMulLbl.style.fontSize = 32;
+            comboMulLbl.style.fontSize = 22;
             comboMulLbl.style.color = AlpinePalette.Orange;
             comboMulLbl.style.marginLeft = 14;
-            comboMulLbl.style.marginBottom = 6;
+            comboMulLbl.style.marginBottom = 4;
             numRow.Add(comboMulLbl);
+
+            // The level, and how far it is to the next.
+            levelLbl = UiToolkitHost.UseDisplayFont(new Label(""));
+            levelLbl.AddToClassList("hud-label");
+            levelLbl.style.marginTop = 2;
+            scoreCard.Add(levelLbl);
+            var levelBar = new VisualElement { pickingMode = PickingMode.Ignore };
+            levelBar.style.height = 4;
+            levelBar.style.marginTop = 4;
+            levelBar.style.overflow = Overflow.Hidden;
+            levelBar.style.backgroundColor = new Color(1f, 1f, 1f, 0.16f);
+            UiToolkitHost.SetRadius(levelBar, 2);
+            scoreCard.Add(levelBar);
+            levelFill = new VisualElement { pickingMode = PickingMode.Ignore };
+            levelFill.style.height = Length.Percent(100);
+            levelFill.style.backgroundColor = AlpinePalette.Ice;
+            levelBar.Add(levelFill);
 
             // Combo progress bar.
             var barBg = new VisualElement { pickingMode = PickingMode.Ignore };
@@ -970,6 +988,13 @@ namespace Mountain
                 scoreText.Text = rider.Score.ToString("N0", Turkish);
                 scoreValLbl.text = scoreText.Text;
             }
+            int levelKey = RiderLevel.Points * 2 + (GameSettings.Lang == GameSettings.Language.English ? 1 : 0);      // the word changes with the language
+            if (levelShown != levelKey)
+            {
+                levelShown = levelKey;
+                levelLbl.text = GameSettings.T("SEVİYE ", "LEVEL ") + RiderLevel.Level;
+                levelFill.style.width = Length.Percent(RiderLevel.Progress * 100f);
+            }
             int money = Wallet.Coins;
             if (coinsText.Stale(money))
             {
@@ -993,7 +1018,7 @@ namespace Mountain
         }
 
         Gain pointsGain, coinsGain;
-        int coinsBefore = -1;
+        int coinsBefore = -1, levelShown = -1;
         float trickShownAt = -1f, wheelFade;
 
         /// <summary>One thing just earned, as a small line under the score: "+250 Backflip", "+25 coins". Points and coins look the same.</summary>
@@ -1283,6 +1308,14 @@ namespace Mountain
                     slot.dot.style.display = DisplayStyle.None;
                     slot.rank.text = data.RankText;
                     slot.rank.style.color = data.Rank == 1 ? GoldRank : data.Rank == 2 ? SilverRank : data.Rank == 3 ? BronzeRank : Color.white;
+                }
+                else if (data.Status == RacerStatus.Racing && data.Rank > 0)
+                {
+                    // Racing the rivals: the place held at this moment.
+                    slot.rank.style.display = DisplayStyle.Flex;
+                    slot.dot.style.display = DisplayStyle.None;
+                    slot.rank.text = data.RankText;
+                    slot.rank.style.color = data.IsLocal ? AlpinePalette.Orange : AlpinePalette.Snow;
                 }
                 else if (data.Status == RacerStatus.Racing)
                 {

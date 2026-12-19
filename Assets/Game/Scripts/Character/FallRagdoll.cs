@@ -29,8 +29,10 @@ namespace Mountain
                          HandL = 7, HandR = 8, HipL = 9, HipR = 10, KneeL = 11, KneeR = 12, FootL = 13, FootR = 14;
         public const int Count = 15;
 
-        const int Substeps = 4, Iterations = 5, MostImpacts = 6;
+        const int Substeps = 4, Iterations = 7, MostImpacts = 6;
         const float Gravity = 9.81f, Bounce = 0.1f, BouncesFrom = 2.2f, MostSpeed = 40f;
+        /// <summary>How fast a part may move against the rest of the body, m/s: past this a limb whips round like a broken one.</summary>
+        const float MostFlail = 6.5f;
         public const float DigInAfter = 1.4f;      // s of sliding before the body manages to dig in
 
         static readonly float[] Mass = { 12f, 16f, 5f, 5f, 5f, 2.5f, 2.5f, 1.6f, 1.6f, 7f, 7f, 5f, 5f, 4.6f, 4.6f };
@@ -226,7 +228,7 @@ namespace Mountain
             lastStep = dt;
             // Muscles damp the flailing; the longer it slides, the better the heels and elbows dig in.
             float digging = Mathf.Max(0f, Time - DigInAfter);
-            float inner = 0.5f + 1.8f * Tone + digging * 0.5f;
+            float inner = 1.5f + 2.4f * Tone + digging * 0.5f;
             int contacts = 0;
             for (int s = 0; s < Substeps; s++)
             {
@@ -244,7 +246,10 @@ namespace Mountain
                 for (int i = 0; i < Count; i++)
                 {
                     float limbFactor = Mathf.Lerp(LimbDamp[i], 1f, Mathf.Clamp01(Tone * 0.7f + digging * 0.45f));
-                    var v = mean + (incoming[i] - mean) * Mathf.Max(0f, 1f - inner * limbFactor * h);
+                    var own = incoming[i] - mean;
+                    float flail = own.magnitude;
+                    if (flail > MostFlail) own *= Mathf.Lerp(1f, MostFlail / flail, 0.35f);
+                    var v = mean + own * Mathf.Max(0f, 1f - inner * limbFactor * h);
                     v *= 1f - 0.04f * h;                    // the air
                     v.y -= Gravity * h;
                     if (v.sqrMagnitude > MostSpeed * MostSpeed) v = v.normalized * MostSpeed;
@@ -387,15 +392,18 @@ namespace Mountain
             {
                 int root = side == 0 ? HipL : HipR, knee = side == 0 ? KneeL : KneeR;
                 var outward = side == 0 ? -right : right;
-                Cone(root, knee, forward, -0.4f);
-                Cone(root, knee, -up, -0.55f);
-                Cone(root, knee, -outward, -0.75f);
-                Cone(root, knee, outward, -0.3f);
+                Cone(root, knee, forward, -0.24f);
+                Cone(root, knee, -up, -0.45f);
+                Cone(root, knee, -outward, -0.62f);
+                Cone(root, knee, outward, -0.26f);
             }
-            Cone(ShoulderL, ElbowL, forward, -0.65f);
-            Cone(ShoulderR, ElbowR, forward, -0.65f);
-            Cone(ShoulderL, ElbowL, -right, -0.45f);
-            Cone(ShoulderR, ElbowR, right, -0.45f);
+            Cone(ShoulderL, ElbowL, forward, -0.5f);
+            Cone(ShoulderR, ElbowR, forward, -0.5f);
+            Cone(ShoulderL, ElbowL, -right, -0.3f);
+            Cone(ShoulderR, ElbowR, right, -0.3f);
+            // The head nods and tips, but never lies on a shoulder blade.
+            Cone(Chest, Head, up, 0.62f);
+            Cone(Chest, Head, forward, -0.38f);
         }
 
         /// <summary>Keeps the middle of a limb on its proper side of the line from end to end.</summary>

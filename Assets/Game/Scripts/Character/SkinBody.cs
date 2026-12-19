@@ -118,7 +118,7 @@ namespace Mountain
             dark.SetFloat("_Smoothness", 0.42f);
             lampDark = dark; lampLens = lens;
             lampTrim = new Material(dark);
-            lampTrim.SetColor("_BaseColor", new Color(0.86f, 0.30f, 0.05f));
+            lampTrim.SetColor("_BaseColor", new Color(0.10f, 0.105f, 0.115f));
             lamp = root;
             HeadStrap.Put(root, headwear, Rest(Bone.Head) + restHeadCentre, name.Contains("Kad"), dark, lampTrim, lens);
         }
@@ -309,6 +309,22 @@ namespace Mountain
             f.rotation = body.rotation * (bootRotation * restRotation[(int)foot]);
             f.localScale = Vector3.one * footScale;
         }
+
+        /// <summary>What a ski pole on one side has to pass (body space), as thick as the clothes on it: trunk, both legs, its own upper arm.</summary>
+        public int PoleRods(float side, PoleClear.Rod[] into)
+        {
+            Vector3 pelvis = Local(Bone.Pelvis), chest = Local(Bone.Spine3);
+            bool left = side < 0f;
+            into[0] = new PoleClear.Rod(pelvis, chest, 0.2f + cloth * 0.05f);
+            into[1] = new PoleClear.Rod(Local(left ? Bone.ThighL : Bone.ThighR), Local(left ? Bone.CalfL : Bone.CalfR), 0.115f + cloth * 0.035f);
+            into[2] = new PoleClear.Rod(Local(left ? Bone.CalfL : Bone.CalfR), Local(left ? Bone.FootL : Bone.FootR), 0.105f + cloth * 0.025f);
+            into[3] = new PoleClear.Rod(Local(left ? Bone.ThighR : Bone.ThighL), Local(left ? Bone.CalfR : Bone.CalfL), 0.115f + cloth * 0.035f);
+            into[4] = new PoleClear.Rod(Local(left ? Bone.CalfR : Bone.CalfL), Local(left ? Bone.FootR : Bone.FootL), 0.105f + cloth * 0.025f);
+            into[5] = new PoleClear.Rod(Local(left ? Bone.UpperArmL : Bone.UpperArmR), Local(left ? Bone.LowerArmL : Bone.LowerArmR), 0.06f + cloth * 0.025f, false);
+            return 6;
+        }
+        /// <summary>How roomy the clothes are, 0 tight .. 1 (RiderLook).</summary>
+        [System.NonSerialized] public float cloth = 0.35f;
 
         static Vector3 SolveTwoBone(Vector3 root, Vector3 target, float lenA, float lenB, Vector3 bendDir)
         {

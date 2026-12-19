@@ -10,7 +10,7 @@ CUR=$($U --no-banner command --project-path "$PWD" console status | grep -E '^cu
 $U --no-banner command --project-path "$PWD" editor.playmode start >/dev/null
 $U --no-banner status --until-ready --project-path "$PWD" --timeout 200 >/dev/null
 shift
-for t in "$@"; do echo "== $t"; $U --no-banner command --project-path "$PWD" script run --file Tools/PlayTests/FullGame.cs --entry FullGame.$t --timeout 560 --format json | python3 -c 'import sys,json; d=json.loads(sys.stdin.read()); print(d.get("result") or str(d.get("error") or d.get("errors"))[:900])'; done
+for t in "$@"; do echo "== $t"; $U --no-banner command --project-path "$PWD" script run --file Tools/PlayTests/Whole/FullGame.cs --entry FullGame.$t --timeout 560 --format json | python3 -c 'import sys,json; d=json.loads(sys.stdin.read()); print(d.get("result") or str(d.get("error") or d.get("errors"))[:900])'; done
 $U --no-banner command --project-path "$PWD" console get -- --since $CUR --level error --format json | python3 -c '
 import sys,re,collections
 t=sys.stdin.read()

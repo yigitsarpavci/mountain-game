@@ -339,7 +339,7 @@ namespace Mountain
                 motor.FlipRate = 0f;
                 motor.Tuck = 0f;
                 motor.Grabbing = false;
-                motor.Edge = Mathf.MoveTowards(motor.Edge, input.Steer, 12f * dt);
+                motor.Edge = Mathf.MoveTowards(motor.Edge, input.Steer, 5.5f * dt);
                 motor.Throttle = Mathf.MoveTowards(motor.Throttle, input.Throttle, 8f * dt);
                 float bank = motor.FlightBank, bankRate = motor.FlightBankRate;
                 WingsuitPhysics.Roll(ref bank, ref bankRate, motor.Edge * WingsuitPhysics.MostBank, dt);

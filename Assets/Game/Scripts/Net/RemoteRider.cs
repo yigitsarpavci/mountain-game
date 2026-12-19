@@ -34,7 +34,7 @@ namespace Mountain
         bool extrapolating;
         float gearWait;
         float easing;
-        bool known, fallShown, worn;
+        bool known, fallShown, worn, skates;
         Puppet puppet;
         NameTag tag;
         Transform holder, craft, mainRotor, tailRotor;
@@ -152,6 +152,7 @@ namespace Mountain
             // New states after a guess: glide back onto the real path rather than jump to it.
             if (extrapolating && !guessed) easing = EaseBack;
             extrapolating = guessed;
+            if (shown.Pose.Sit > 0.5f && PokerChairs.Place(Id, shown.Position, out var chair, out var turned)) { shown.Position = chair; shown.Rotation = turned; }
             last = shown;
             if (!holder && !Build()) return;
             if (!holder.gameObject.activeSelf) { holder.gameObject.SetActive(true); easing = 0f; extrapolating = false; puppet.Snap(); worn = false; BreakTracks(); }
@@ -190,6 +191,8 @@ namespace Mountain
 
             var animator = puppet.animator;
             animator.ShowMount(last.Kind);
+            bool onSkates = last.Kind == MoveKind.Walk && last.Pose.Skiing && !last.Crashed;
+            if (onSkates != skates) Skates.Show(animator, skates = onSkates);
             animator.puppetWingsuit = last.Wingsuit;
             sounds ??= new RemoteSounds(puppet.transform, horse);
             sounds.Tick(last);

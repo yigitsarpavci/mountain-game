@@ -75,6 +75,7 @@ namespace Mountain.EditorTools
             VisualBuilder.BuildDistantPeaks(Folder, peaks);
             VisualBuilder.SetUpQuality();
             WorldBuilder.BuildTerrain(Folder, snow, SnowTileMetres);
+            Bedding.Begin();
             TerrainLightBaker.Build(Folder);
             Occupancy.Clear();
             foreach (var (foot, _) in posts) Occupancy.Claim(foot, 1.3f);
@@ -104,6 +105,7 @@ namespace Mountain.EditorTools
             BuildCamera(rider, flake);
             CourseBuilder.Build(MakeMaterial);
             rider.gameObject.AddComponent<RaceCourses>().rider = rider;
+            Bedding.Fit(0.5f, "Flags", "Piste Markers");       // before their places are read
             MakePolesBendable(rider, "Flags", "Piste Markers", CourseBuilder.Group);
             BuildEnvironment(rider, sun, flake);
             VisualBuilder.SetUpPicture(Folder, Camera.main);
@@ -170,6 +172,9 @@ namespace Mountain.EditorTools
             BeyondBuilder.Build(Folder, snow, SnowTileMetres, bark, pine, snowCap);
             WorldBuilder.BuildBoundary(MakeMaterial("Net", new Color(0.9f, 0.36f, 0.03f), 0.1f),
                                        MakeMaterial("SignPost", new Color(0.24f, 0.17f, 0.1f), 0.1f));
+
+            int fitted = Bedding.Fit(1.2f, "Trees", "Signs", "Summit", "Piste Kit", "Boundary", "Floodlights");
+            Debug.Log($"Set down on the drawn snow: {fitted} things. Natural jumps: {NaturalJumps.All.Count}.");
 
             // Fuse everything that stands still, so thousands of objects draw as a few hundred.
             int meshes = 0;

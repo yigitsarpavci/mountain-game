@@ -86,6 +86,33 @@ namespace Mountain
         /// <summary>Where a rein is buckled to the bit, in the world; side -1 left, +1 right.</summary>
         public Vector3 Bit(float side) => skull.TransformPoint(new Vector3(side * 0.09f, -0.045f, 0.47f));
 
+        /// <summary>
+        /// How far through a leap the horse is: 0 pushing off, 0.5 at the top, 1 about to land. Told from its climb
+        /// and the height left to fall, so a long drop only folds out its legs when the snow is near.
+        /// </summary>
+        public static float LeapAt(float climb, float pushedOff, float height)
+        {
+            if (climb > 0f) return 0.5f * (1f - Mathf.Clamp01(climb / Mathf.Max(0.1f, pushedOff)));
+            float atLanding = Mathf.Sqrt(climb * climb + 2f * 9.81f * Mathf.Max(0f, height));
+            return 0.5f + 0.5f * Mathf.Clamp01(-climb / Mathf.Max(0.1f, atLanding));
+        }
+
+        /// <summary>
+        /// Where a hoof is in a leap, from its resting place (z) and the ground (y). Forelegs: lifted, folded tight to the
+        /// chest, reached out to land. Hind legs: thrust out behind, drawn up, carried through.
+        /// </summary>
+        public static Vector3 LeapHoof(bool front, float leap, float uneven)
+        {
+            Vector3 push = front ? new Vector3(0f, 0.46f, 0.26f) : new Vector3(0f, 0.04f, -0.62f);
+            Vector3 over = front ? new Vector3(0f, 0.7f, 0.12f) : new Vector3(0f, 0.5f, -0.34f);
+            Vector3 land = front ? new Vector3(0f, 0.1f, 0.42f) : new Vector3(0f, 0.56f, -0.06f);
+            var at = leap < 0.5f ? Vector3.Lerp(push, over, Mathf.SmoothStep(0f, 1f, leap * 2f))
+                                 : Vector3.Lerp(over, land, Mathf.SmoothStep(0f, 1f, leap * 2f - 1f));
+            return at + new Vector3(0f, uneven, uneven * 2.2f);          // never two legs exactly together
+        }
+
+        float aloftHind, leap, leapUp = 4f;
+
         /// <summary>How the rider should rise and fall with the back, metres.</summary>
         public float SeatBounce { get; private set; }
 
@@ -116,6 +143,15 @@ namespace Mountain
             gaits.Step(speed, Time.deltaTime);
             bool airborne = !loose && !feed.Grounded;
             aloft = Mathf.Lerp(aloft, airborne ? 1f : 0f, 1f - Mathf.Exp(-12f * Time.deltaTime));
+            // The forelegs meet the snow first; the hind legs follow through under the belly.
+            aloftHind = Mathf.Lerp(aloftHind, airborne ? 1f : 0f, 1f - Mathf.Exp(-(airborne ? 14f : 6.5f) * Time.deltaTime));
+            if (airborne)
+            {
+                if (!wasAirborne) { leapUp = Mathf.Max(1.5f, v.y); leap = 0f; }
+                var feet = transform.position;
+                leap = Mathf.Max(leap, LeapAt(v.y, leapUp, feet.y - MountainShape.Height(feet.x, feet.z)));
+            }
+            else if (wasAirborne) phase = LandsAt(Gait.Canter, 0);       // canters on from the landing foreleg
             // Standing is drawn as a walk that has stopped. Everything that differs between two
             // gaits is mixed while the one passes into the other.
             Gait was = gaits.From == Gait.Halt ? Gait.Walk : gaits.From, now = gaits.To == Gait.Halt ? Gait.Walk : gaits.To;
@@ -142,7 +178,8 @@ namespace Mountain
             wasAirborne = airborne;
             landing = Mathf.Lerp(landing, 0f, 1f - Mathf.Exp(-6f * Time.deltaTime));
             bounce -= landing;
-            SeatBounce = loose ? 0f : bounce;
+            float arch = Mathf.Sin(leap * Mathf.PI) * aloft;             // the back rounds over the top of the leap
+            SeatBounce = loose ? 0f : bounce + arch * 0.06f;
 
             stood = !airborne && moving < 0.05f ? stood + Time.deltaTime : 0f;
             var fidget = FidgetAt(stood, seed, out float busy, out float since);
@@ -154,7 +191,7 @@ namespace Mountain
             float round = fidget == Fidget.LookRound ? busy * (Rhythm.Hash(seed, 12) < 0.5f ? -1f : 1f) : 0f;
             float blow = fidget == Fidget.Snort ? busy * Mathf.Sin(since * 11f) * Mathf.Exp(-since) : 0f;
             // Rocking along its length at the canter and gallop; nose up leaping, down landing.
-            float wantedPitch = airborne ? Mathf.Clamp(-v.y * 3.2f, -18f, 14f)
+            float wantedPitch = airborne ? Mathf.Lerp(-21f, 17f, Mathf.SmoothStep(0f, 1f, leap))
                 : Mathf.Cos(phase * Mathf.PI * 2f) * Mixed(Rock(was), Rock(now)) * moving;
             pitch = Mathf.Lerp(pitch, wantedPitch, 1f - Mathf.Exp(-12f * Time.deltaTime));
             var tilt = Quaternion.Euler(pitch, 0f, 0f);
@@ -162,7 +199,8 @@ namespace Mountain
             Vector3 On(Vector3 p) => pivot + tilt * (p - pivot) + Vector3.up * bounce;
 
             var rump = On(new Vector3(0f, 1.24f, -0.72f));
-            var belly = On(new Vector3(0f, 1.11f, -0.05f));
+            rump += Vector3.down * (arch * 0.05f);
+            var belly = On(new Vector3(0f, 1.11f + arch * 0.07f, -0.05f));
             var chest = On(new Vector3(0f, 1.22f, 0.66f));
             barrel.Shape(rump, belly, chest, Vector3.right);
             if (saddle)
@@ -180,6 +218,9 @@ namespace Mountain
             var withers = On(new Vector3(0f, 1.38f, 0.54f));
             var crest = On(Vector3.Lerp(new Vector3(idle * 0.5f, 1.88f, 0.86f), new Vector3(0f, 1.7f, 1.08f), stretch) + Vector3.up * (nod * 0.5f));
             var poll = On(Vector3.Lerp(new Vector3(idle * 0.85f, 2.1f, 1.1f), new Vector3(0f, 1.74f, 1.5f), stretch) + Vector3.up * nod);
+            // Over a leap the neck comes up to lift the forehand, reaches out and down over the top, and up again to land.
+            crest = Vector3.Lerp(crest, On(Vector3.Lerp(new Vector3(0f, 1.84f, 0.92f), new Vector3(0f, 1.6f, 1.12f), arch)), aloft);
+            poll = Vector3.Lerp(poll, On(Vector3.Lerp(new Vector3(0f, 2.02f, 1.22f), new Vector3(0f, 1.58f, 1.56f), arch)), aloft);
             // Nosing down at the snow.
             crest += new Vector3(0f, -0.36f, 0.14f) * graze;
             poll += new Vector3(0f, -0.95f, 0.26f) * graze;
@@ -226,12 +267,11 @@ namespace Mountain
                 float restHind = stood > 4f && i == 2 + ((int)(stood / 17f) + seed) % 2
                     ? Mathf.SmoothStep(0f, 1f, Mathf.Min(stood % 17f, 17f - stood % 17f) - 1f) : 0f;
                 hoof += new Vector3(0f, 0.05f, 0.1f) * restHind;
-                if (aloft > 0.001f)
+                float up = front ? aloft : aloftHind;
+                if (up > 0.001f)
                 {
-                    // Leaping: forelegs tucked, hind legs trailing. Folded and stretched out again
-                    // over a moment, not in one frame as the hooves leave and meet the snow.
-                    var tucked = On(front ? new Vector3(x, 0.55f, rest + 0.18f) : new Vector3(x, 0.32f, rest - 0.4f));
-                    hoof = Vector3.Lerp(hoof, tucked, Mathf.SmoothStep(0f, 1f, aloft));
+                    var leaping = On(LeapHoof(front, leap, i % 2 == 0 ? 0.03f : -0.03f) + new Vector3(x, 0f, rest));
+                    hoof = Vector3.Lerp(hoof, leaping, Mathf.SmoothStep(0f, 1f, up));
                 }
                 float upper = front ? ForeUpper : HindUpper, lower = front ? ForeLower : HindLower;
                 // A fore knee bends forward; a hock points backward.

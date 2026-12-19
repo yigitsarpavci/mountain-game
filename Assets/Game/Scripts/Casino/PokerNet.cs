@@ -125,6 +125,23 @@ namespace Mountain
         public static IReadOnlyDictionary<ulong, int> Friends(int table) =>
             seated.TryGetValue(table, out var group) ? group : Empty;
 
+        /// <summary>The station a friend has said they sit at, or 0.</summary>
+        public static int TableOf(ulong friend)
+        {
+            foreach (var pair in seated) if (pair.Value.ContainsKey(friend)) return pair.Key;
+            return 0;
+        }
+
+        /// <summary>The connected friend at this station with the lowest id, if there is one.</summary>
+        public static bool WhoPlays(CasinoStation station, out ulong who)
+        {
+            who = ulong.MaxValue;
+            if (!Online || !station || !NetSession.Instance) return false;
+            foreach (var id in Friends(TableId(station)).Keys)
+                if (id < who && NetSession.Instance.Others.ContainsKey(id)) who = id;
+            return who != ulong.MaxValue;
+        }
+
         /// <summary>Whether any connected friend currently occupies this casino station.</summary>
         public static bool StationTaken(CasinoStation station)
         {

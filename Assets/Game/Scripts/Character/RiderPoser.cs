@@ -579,14 +579,14 @@ namespace Mountain
         /// aimed, and if that is under the snow it swings up until it just rests on it.
         /// </summary>
         /// <param name="floor">The lowest the tip may go: the snow under it.</param>
-        public static Vector3 KeepPole(Vector3 hand, Vector3 tip, float floor = SnowLine)
+        public static Vector3 KeepPole(Vector3 hand, Vector3 tip, float floor = SnowLine, float length = PoleLength)
         {
             var along = tip - hand;
             if (along.sqrMagnitude < 1e-6f) return tip;
-            tip = hand + along.normalized * PoleLength;
+            tip = hand + along.normalized * length;
             if (tip.y >= floor) return tip;
             float drop = hand.y - floor;
-            float reach = Mathf.Sqrt(Mathf.Max(0f, PoleLength * PoleLength - drop * drop));
+            float reach = Mathf.Sqrt(Mathf.Max(0f, length * length - drop * drop));
             var flat = new Vector3(along.x, 0f, along.z);
             flat = flat.sqrMagnitude > 1e-6f ? flat.normalized * reach : Vector3.back * reach;
             return new Vector3(hand.x + flat.x, floor, hand.z + flat.z);
@@ -2086,8 +2086,9 @@ namespace Mountain
             float back = -10f * Mathf.Deg2Rad;
             p.Chest = p.Hip + new Vector3(0f, Mathf.Cos(back), Mathf.Sin(back)) * Torso;
             // The head is held up, chin forward, looking ahead along the flight and a little down.
-            p.Head = p.Chest + new Vector3(0f, 0.19f, -0.05f);
-            p.Gaze = new Vector3(0f, 0.82f, 0.57f).normalized;
+            // and turned into a bend before the body gets there, as a pilot's is.
+            p.Head = p.Chest + new Vector3(0.045f * steer, 0.19f, -0.05f);
+            p.Gaze = new Vector3(0.85f * steer, 0.82f, 0.57f - 0.2f * Mathf.Abs(steer)).normalized;
             p.Twist = 0f;
             p.ShoulderL = p.Chest + new Vector3(-0.23f, -0.05f, 0f);
             p.ShoulderR = p.Chest + new Vector3(0.23f, -0.05f, 0f);
@@ -2101,9 +2102,12 @@ namespace Mountain
             p.KneeL = SolveJoint(p.HipL, footL, Thigh, Shin, p.KneeHint);
             p.KneeR = SolveJoint(p.HipR, footR, Thigh, Shin, p.KneeHint);
             // Arms nearly straight out and swept back toward the hips, stretching the arm wings.
-            // To bank, the arm on the inside of the turn drops toward the ground.
-            Arms(ref p, p.ShoulderL + new Vector3(-0.52f, -0.21f, -0.08f + Mathf.Max(0f, -steer) * 0.12f),
-                        p.ShoulderR + new Vector3(0.52f, -0.21f, -0.08f + Mathf.Max(0f, steer) * 0.12f));
+            // To bank, the arm on the inside of the turn drops toward the ground and draws in a little,
+            // the other rises and reaches out, and the shoulders tip with them.
+            float dip = 0.05f * steer;
+            p.ShoulderL.z -= dip; p.ShoulderR.z += dip;
+            Arms(ref p, p.ShoulderL + new Vector3(-0.52f + 0.07f * Mathf.Max(0f, -steer), -0.21f + 0.08f * steer, -0.06f - 0.2f * steer),
+                        p.ShoulderR + new Vector3(0.52f - 0.07f * Mathf.Max(0f, steer), -0.21f - 0.08f * steer, -0.06f + 0.2f * steer));
             p.PoleTipL = p.HandL;
             p.PoleTipR = p.HandR;
             p.SkiYawL = p.SkiYawR = 0f;
@@ -2860,7 +2864,7 @@ namespace Mountain
             tip = Vector3.Lerp(tip, pushTip, i.Push);
 
             // Tuck: fists together in front of the face, poles flat along the body.
-            var tuckHand = new Vector3(side * 0.09f, p.Chest.y - 0.14f, p.Chest.z + 0.22f);
+            var tuckHand = new Vector3(side * 0.16f, p.Chest.y - 0.14f, p.Chest.z + 0.22f);      // apart, or straight poles would run through the ribs
             hand = Vector3.Lerp(hand, tuckHand, i.Tuck);
             tip = Vector3.Lerp(tip, tuckHand + new Vector3(side * 0.28f, -0.08f, -1.1f), i.Tuck);
 

@@ -9,8 +9,8 @@ namespace Mountain
     /// GPU-displaced grid patch with the terrain's own snow material (Mountain/Snow, _SNOW_PATCH).
     ///
     /// How it avoids fighting the terrain mesh (documented in Snow.shader / SnowDeform.hlsl):
-    /// the patch builds its undisturbed surface from the very same 4 m terrain triangles (heights
-    /// raycast off the snow collider, which is the drawn mesh), so where nothing is pressed it lies
+    /// the patch builds its undisturbed surface from the very same terrain triangles (read off
+    /// the snow collider, which is the drawn mesh), so where nothing is pressed it lies
     /// exactly on the terrain. The terrain discards itself where the snow is moved more than 3 mm; the
     /// patch draws only the triangles with moved snow in or beside them. Shadow, depth and depth-normals passes do the
     /// same, so the terrain casts no shadow over a trench it no longer draws. Deformation fades to 0
@@ -23,9 +23,10 @@ namespace Mountain
         public const float Cell = 0.125f;
         /// <summary>Deformation fades out over this many metres at the window edge.</summary>
         public const float EdgeFade = 5f;
-        // Mirrors WorldBuilder: 96 m chunks of 24 cells (4 m) laid from the map's low corner.
+        // Mirrors WorldBuilder: 96 m chunks laid from the map's low corner, of 4 m squares, or of 1 m ones
+        // round jumps and cliffs. The nodes lie 1 m apart, so both are followed exactly.
         const float ChunkMetres = 96f;
-        const int CellsPerChunk = 24;
+        public const int NodesPerChunk = 96;
 
         public static SnowDeformation Instance { get; private set; }
         /// <summary>The live field, or null when there is no local rider.</summary>
@@ -62,7 +63,6 @@ namespace Mountain
         int[] nodeKeyI, nodeKeyJ;
         Color[] nodes;
         float gridMinX, gridMinZ, gridCellX, gridCellZ;
-        bool nodesDirty;
         int lazyUploads;
 
         /// <summary>The single field, made on first use by the local rider's effects.</summary>
@@ -100,39 +100,7 @@ namespace Mountain
             Shader.SetGlobalVector(WindowId, Vector4.zero);
         }
 
-        float PackDepthAt(float x, float z) => Uneven(x, z) ? 0f : SnowConditions.PackDepth(MountainShape.Powder(x, z), Hardness);
-
-        readonly System.Collections.Generic.Dictionary<int, bool> finelyDrawn = new(), unevenSquare = new();
-
-        /// <summary>
-        /// Where the terrain is drawn finer than the grid the patch is laid on (cliffs, jumps, halfpipes) and the two differ,
-        /// no marks are made: the patch would lie inside the rock, and the terrain cut away for it left holes through the world.
-        /// </summary>
-        bool Uneven(float x, float z)
-        {
-            var map = MountainShape.Map;
-            int i = Mathf.FloorToInt((x - gridMinX) / gridCellX), j = Mathf.FloorToInt((z - gridMinZ) / gridCellZ);
-            int ci = Mathf.FloorToInt(i / (float)CellsPerChunk), cj = Mathf.FloorToInt(j / (float)CellsPerChunk), chunk = cj * 4096 + ci;
-            if (!finelyDrawn.TryGetValue(chunk, out bool fine))
-            {
-                float w = gridCellX * CellsPerChunk, h = gridCellZ * CellsPerChunk;
-                finelyDrawn[chunk] = fine = MountainShape.NeedsFineSnow(new Rect(gridMinX + ci * w, gridMinZ + cj * h, w, h));
-            }
-            if (!fine) return false;
-            int square = j * 65536 + i;
-            if (unevenSquare.TryGetValue(square, out bool uneven)) return uneven;
-            float x0 = gridMinX + i * gridCellX, z0 = gridMinZ + j * gridCellZ;
-            float a = MountainShape.Height(x0, z0), b = MountainShape.Height(x0 + gridCellX, z0),
-                  c = MountainShape.Height(x0, z0 + gridCellZ), d = MountainShape.Height(x0 + gridCellX, z0 + gridCellZ);
-            for (int k = 0; k <= 4 && !uneven; k++)
-            for (int l = 0; l <= 4 && !uneven; l++)
-            {
-                float u = k * 0.25f, v = l * 0.25f;
-                float flat = u + v <= 1f ? a + u * (b - a) + v * (c - a) : d + (1f - u) * (c - d) + (1f - v) * (b - d);
-                uneven = Mathf.Abs(flat - MountainShape.Height(x0 + u * gridCellX, z0 + v * gridCellZ)) > 0.03f;
-            }
-            return unevenSquare[square] = uneven;
-        }
+        float PackDepthAt(float x, float z) => SnowConditions.PackDepth(MountainShape.Powder(x, z), Hardness);
 
         void SetupNodeGrid()
         {
@@ -142,8 +110,8 @@ namespace Mountain
             int chunksZ = Mathf.Max(1, Mathf.RoundToInt(depthZ / ChunkMetres));
             gridMinX = map.MinX;
             gridMinZ = map.MinZ;
-            gridCellX = width / chunksX / CellsPerChunk;
-            gridCellZ = depthZ / chunksZ / CellsPerChunk;
+            gridCellX = width / chunksX / NodesPerChunk;
+            gridCellZ = depthZ / chunksZ / NodesPerChunk;
             float need = Size * Cell / Mathf.Min(gridCellX, gridCellZ) + 4f;
             ring = Mathf.NextPowerOfTwo(Mathf.CeilToInt(need));
             ringMask = ring - 1;
@@ -235,6 +203,8 @@ namespace Mountain
         {
             field.Follow(at.x, at.z);
             followY = at.y;
+            lastAt = at;
+            known = true;
         }
 
         void LateUpdate()
@@ -244,6 +214,7 @@ namespace Mountain
                 qualityCheck = 0;
                 if (WantedStep() != renderStep) BuildPatch();
             }
+            Prefetch();
             if (SnowfallRefillRate > 0f && field.HasMarks)
                 field.StepSnowfallRefill(SnowfallRefillRate, Time.deltaTime);
             if (field.Dirty && (field.Urgent || ++lazyUploads >= 4))
@@ -273,13 +244,18 @@ namespace Mountain
             }
         }
 
-        /// <summary>Fills terrain nodes that came into the window (a row of ~20 every 4 m travelled).</summary>
+        int nodesI = int.MinValue, nodesJ;
+
+        /// <summary>Fills terrain nodes that came into the window (a row of ~70 for every metre travelled).</summary>
         void UpdateNodes()
         {
             var origin = field.Origin;
             float extent = field.Extent;
             int i0 = Mathf.FloorToInt((origin.x - gridMinX) / gridCellX) - 1;
             int j0 = Mathf.FloorToInt((origin.y - gridMinZ) / gridCellZ) - 1;
+            if (i0 == nodesI && j0 == nodesJ) return;
+            nodesI = i0;
+            nodesJ = j0;
             int i1 = Mathf.CeilToInt((origin.x + extent - gridMinX) / gridCellX) + 1;
             int j1 = Mathf.CeilToInt((origin.y + extent - gridMinZ) / gridCellZ) + 1;
             for (int j = j0; j <= j1; j++)
@@ -289,65 +265,111 @@ namespace Mountain
                 if (nodeKeyI[slot] == i && nodeKeyJ[slot] == j) continue;
                 nodeKeyI[slot] = i;
                 nodeKeyJ[slot] = j;
-                nodes[slot] = Node(gridMinX + i * gridCellX, gridMinZ + j * gridCellZ);
-                nodesDirty = true;
+                nodes[slot] = Node(i, j);
             }
-            if (!nodesDirty) return;
-            nodesDirty = false;
             baseTex.SetPixels(nodes);
             baseTex.Apply(false, false);
         }
 
         /// <summary>
-        /// One terrain vertex as drawn: height, normal and groom read off the snow collider's mesh
+        /// One point of the terrain as drawn: height, normal and groom read off the snow collider's mesh
         /// (the same mesh the terrain draws), so a scene baked before the shape code last changed
         /// still matches. Falls back to the shape functions where there is no readable mesh.
         /// </summary>
-        Color Node(float x, float z)
+        Color Node(int i, int j)
         {
-            float h = MountainShape.Height(x, z);
-            var from = new Vector3(x + 0.002f, h + 40f, z + 0.002f);
-            if (SnowSurface.Raycast(from, Vector3.down, out var hit, 80f))
+            float x = gridMinX + i * gridCellX, z = gridMinZ + j * gridCellZ;
+            int ci = Mathf.FloorToInt(i / (float)NodesPerChunk), cj = Mathf.FloorToInt(j / (float)NodesPerChunk);
+            var chunk = ChunkAt(ci, cj);
+            float h;
+            if (chunk != null)
             {
-                h = hit.point.y;
-                if (hit.collider is MeshCollider mc && mc.sharedMesh && TryVertex(mc.sharedMesh, hit.triangleIndex, x, z, out var vn, out float vg))
-                    return new Color(h, vn.x, vn.z, vg);
+                OnMesh(chunk.v, chunk.n, chunk.g, NodesPerChunk / chunk.finer, (i - ci * NodesPerChunk) / (float)chunk.finer,
+                       (j - cj * NodesPerChunk) / (float)chunk.finer, out h, out var vn, out float vg);
+                return new Color(h, vn.x, vn.z, vg);
             }
+            h = MountainShape.Height(x, z);
             var n = MountainShape.Normal(x, z, 1.5f);
             return new Color(h, n.x, n.z, MountainShape.Grooming(x, z).y);
         }
 
-        class MeshData { public Vector3[] v, n; public Vector2[] g; public int[] t; }
-        readonly System.Collections.Generic.Dictionary<Mesh, MeshData> meshes = new();
-
-        /// <summary>Normal and groom of the hit triangle's corner nearest (x, z); mesh arrays are read once per chunk.</summary>
-        bool TryVertex(Mesh mesh, int triangle, float x, float z, out Vector3 normal, out float groom)
+        /// <summary>
+        /// The readable copy of the terrain chunk under (ci, cj). Copying a chunk's mesh out takes a few milliseconds, so
+        /// they are fetched ahead of the rider one frame at a time (see Prefetch) and this mostly finds one ready.
+        /// </summary>
+        MeshData ChunkAt(int ci, int cj)
         {
-            normal = Vector3.up;
-            groom = 0f;
-            if (!meshes.TryGetValue(mesh, out var data))
+            if (chunks.TryGetValue((ci, cj), out var chunk)) return chunk;
+            if (unfit.Contains((ci, cj))) return null;
+            float x = gridMinX + (ci + 0.5f) * NodesPerChunk * gridCellX, z = gridMinZ + (cj + 0.5f) * NodesPerChunk * gridCellZ, h = MountainShape.Height(x, z);
+            // A little inside the chunk, so that its own mesh answers and not the neighbour's.
+            if (SnowSurface.Raycast(new Vector3(x + 0.05f, h + 40f, z + 0.05f), Vector3.down, out var hit, 80f)
+                && hit.collider is MeshCollider mc && mc.sharedMesh && mc.sharedMesh.isReadable)
             {
-                data = null;
-                if (mesh.isReadable)
-                {
-                    data = new MeshData { v = mesh.vertices, n = mesh.normals, g = mesh.uv2, t = mesh.triangles };
-                    if (data.n.Length != data.v.Length) data = null;
-                }
-                meshes[mesh] = data;
+                var mesh = mc.sharedMesh;
+                var data = new MeshData { v = mesh.vertices, n = mesh.normals, g = mesh.uv2 };
+                int cells = Mathf.RoundToInt(Mathf.Sqrt(data.v.Length)) - 1;
+                data.finer = cells > 0 ? NodesPerChunk / cells : 0;
+                // Only a whole chunk lying where this one should (not some other snow in the way).
+                if (data.finer > 0 && cells * data.finer == NodesPerChunk && (cells + 1) * (cells + 1) == data.v.Length && data.n.Length == data.v.Length
+                    && Mathf.Abs(data.v[0].x - (gridMinX + ci * NodesPerChunk * gridCellX)) < 0.05f
+                    && Mathf.Abs(data.v[0].z - (gridMinZ + cj * NodesPerChunk * gridCellZ)) < 0.05f)
+                    return chunks[(ci, cj)] = data;
             }
-            if (data == null || triangle < 0 || triangle * 3 + 2 >= data.t.Length) return false;
-            int best = -1;
-            float bestD = float.MaxValue;
-            for (int k = 0; k < 3; k++)
-            {
-                int vi = data.t[triangle * 3 + k];
-                float dx = data.v[vi].x - x, dz = data.v[vi].z - z, d = dx * dx + dz * dz;
-                if (d < bestD) { bestD = d; best = vi; }
-            }
-            normal = data.n[best];
-            groom = data.g.Length == data.v.Length ? data.g[best].y : 0f;
-            return true;
+            unfit.Add((ci, cj));
+            return null;
         }
+
+        Vector3 lastAt;
+        bool known;
+        readonly System.Collections.Generic.HashSet<(int, int)> unfit = new();
+
+        /// <summary>
+        /// Gets the terrain chunks round the rider ready, one a frame, in the direction they are going: a chunk first met
+        /// at speed cost a frame several times its length.
+        /// </summary>
+        void Prefetch()
+        {
+            if (!known || chunks.Count > 400) return;
+            float chunkX = NodesPerChunk * gridCellX, chunkZ = NodesPerChunk * gridCellZ;
+            int ci = Mathf.FloorToInt((lastAt.x - gridMinX) / chunkX), cj = Mathf.FloorToInt((lastAt.z - gridMinZ) / chunkZ);
+            var ahead = lastAt - lastFetchAt;
+            int di = ahead.x > 0.01f ? 1 : ahead.x < -0.01f ? -1 : 0, dj = ahead.z > 0.01f ? 1 : ahead.z < -0.01f ? -1 : 0;
+            // Nearest first, and the way being travelled before the others.
+            for (int ring = 0; ring <= 2; ring++)
+            for (int b = 0; b < 25; b++)
+            {
+                int oi = b % 5 - 2, oj = b / 5 - 2;
+                if (Mathf.Max(Mathf.Abs(oi), Mathf.Abs(oj)) != ring) continue;
+                if (ring > 0 && (oi * di < 0 || oj * dj < 0) && ring > 1) continue;
+                int i = ci + oi, j = cj + oj;
+                if (chunks.ContainsKey((i, j)) || unfit.Contains((i, j))) continue;
+                ChunkAt(i, j);
+                lastFetchAt = lastAt;
+                return;
+            }
+            lastFetchAt = lastAt;
+        }
+
+        Vector3 lastFetchAt;
+
+        /// <summary>A chunk's surface at a place given in its own grid squares: straight across the triangle drawn there.</summary>
+        public static void OnMesh(Vector3[] v, Vector3[] n, Vector2[] g, int cells, float u, float w, out float height, out Vector3 normal, out float groom)
+        {
+            int side = cells + 1, c = Mathf.Clamp((int)u, 0, cells - 1), r = Mathf.Clamp((int)w, 0, cells - 1);
+            float s = u - c, t = w - r;
+            int a = r * side + c, right = a + 1, up = a + side, far = up + 1;
+            // Each square is cut from its upper left to its lower right corner (WorldBuilder lays them so).
+            bool near = s + t <= 1f;
+            int corner = near ? a : far, p = near ? right : up, q = near ? up : right;
+            float kp = near ? s : 1f - s, kq = near ? t : 1f - t, k = 1f - kp - kq;
+            height = v[corner].y * k + v[p].y * kp + v[q].y * kq;
+            normal = (n[corner] * k + n[p] * kp + n[q] * kq).normalized;
+            groom = g != null && g.Length == v.Length ? g[corner].y * k + g[p].y * kp + g[q].y * kq : 0f;
+        }
+
+        class MeshData { public Vector3[] v, n; public Vector2[] g; public int finer; }
+        readonly System.Collections.Generic.Dictionary<(int, int), MeshData> chunks = new();
 
         /// <summary>Clears every mark (respawn, map change).</summary>
         public void ClearAll()
@@ -366,7 +388,7 @@ namespace Mountain
             if (baseTex) Destroy(baseTex);
             if (patchMesh) Destroy(patchMesh);
             if (patchMaterial) Destroy(patchMaterial);
-            meshes.Clear();
+            chunks.Clear();
         }
     }
 }

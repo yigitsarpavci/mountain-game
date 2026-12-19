@@ -51,7 +51,7 @@ namespace Mountain
 
         public SkiSettings Copy() => (SkiSettings)MemberwiseClone();
 
-        // Physical aerodynamics & carving geometry (devir/ajan/duet/research/fizik.md §2, §3, §8).
+        // Physical aerodynamics & carving geometry (devir/ajan/arastirma/fizik.md §2, §3, §8).
         public float riderMass = 80f;           // kg, reference rider + equipment mass
         public float cdaTuck = 0.24f;           // m^2, full egg tuck (0.23-0.24 measured)
         public float cdaMid = 0.53f;            // m^2, athletic knees-bent carving stance (0.51-0.55 measured)

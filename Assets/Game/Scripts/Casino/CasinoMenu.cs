@@ -8,7 +8,7 @@ namespace Mountain
     /// table itself stays in view above it. Everything is play money.
     /// </summary>
     [RequireComponent(typeof(InteractionSystem))]
-    public class CasinoMenu : MonoBehaviour
+    public partial class CasinoMenu : MonoBehaviour
     {
         const float PanelHeight = 292f, RoulettePanelHeight = 344f, PanelWidth = 1180f;
         const float TurnSeconds = 45f;
@@ -128,7 +128,7 @@ namespace Mountain
                 Kind = PokerMsg.Kinds.Slot,
                 Table = PokerNet.TableId(station),
                 A = paid,
-                Chips = new[] { reels[0], reels[1], reels[2], 0 }
+                Chips = new[] { reels[0], reels[1], reels[2], stake }
             });
             outcome = "";
             Owe(station, paid, paid > 0 ? GameSettings.T($"Kazandın: {paid}", $"You won: {paid}") : GameSettings.T("Kaybettin", "You lost"));
@@ -243,8 +243,19 @@ namespace Mountain
                 return true;
             }
             pendingAsk.Clear();
+            if (PokerNet.Online)
+            {
+                // Alone at the table, but friends may be looking on: they follow the hand from the same shuffle.
+                var alone = new long[] { (long)PokerNet.Me, -1, -1, -1 };
+                var held = new[] { Wallet.Chips, 0, 0, 0 };
+                int shuffle = random.Next();
+                PokerNet.Send(new PokerMsg { Kind = PokerMsg.Kinds.Deal, Table = id, A = stake, B = shuffle, Ids = alone, Chips = held });
+                StartHand(table, shuffle, alone, held);
+                return true;
+            }
             handIds = null;
             played = table;
+            StopWatching(id);
             table.Clear();
             poker.Deal(stake, Wallet.Chips);
             raiseFor = (-1, false);
@@ -302,6 +313,7 @@ namespace Mountain
             for (int i = 0; i < PokerTable.Seats; i++)
                 if (ids[i] >= 0) { bySeat[i] = Mathf.Max(1, chips[i]); names[i] = NetSession.NameOf((ulong)ids[i]); }
             played = table;
+            StopWatching(PokerNet.TableId(table));
             table.Clear();
             poker.DealTable(stake, seed, mine, bySeat, names);
             raiseFor = (-1, false);
@@ -404,6 +416,7 @@ namespace Mountain
                     int sym = slot.Machine.Symbols.Length;
                     var reels = new[] { Mathf.Clamp(m.Chips[0], 0, sym - 1), Mathf.Clamp(m.Chips[1], 0, sym - 1), Mathf.Clamp(m.Chips[2], 0, sym - 1) };
                     slot.Spin(reels, Mathf.Max(0, m.A));
+                    TellSlot(m, slot);
                 }
                 return;
             }
@@ -422,6 +435,7 @@ namespace Mountain
                     };
                     var bet = new RouletteBet(kind, index);
                     roulette.Spin(result, Mathf.Max(0, m.B), bet, Mathf.Max(1, m.Chips[2]));
+                    TellRoulette(m, bet, result);
                     if (roulette.floor) roulette.floor.Gesture(0);
                 }
                 return;
@@ -447,10 +461,12 @@ namespace Mountain
                         table.Trim(2, split && hand1 != null ? hand1.Count : 0);
                     }
                     LayBlackjack(table, hand0, hand1, dealer, split, over, Mathf.Max(0, m.Chips[0]), Mathf.Max(0, m.Chips[1]), Mathf.Max(0, m.Chips[2]), !sync);
+                    TellBlackjack(m, hand0, hand1, dealer, over);
                     if (over) watchedCollect[table] = ((flags & 64L) != 0, (flags & 8L) != 0, (flags & 16L) != 0, (flags & 32L) != 0);
                 }
                 return;
             }
+            if (FollowPoker(m)) return;
             if (!sitAt || m.Table != sitId) return;
             if (m.Kind == PokerMsg.Kinds.Sit)
             {
@@ -526,6 +542,7 @@ namespace Mountain
 
         void OnFriendGone(ulong who)
         {
+            FollowGone(who);
             pendingAsk.Clear();
             if (sitAt && sitAt.game == CasinoGame.Poker && waitingDealer
                 && (who == waitingForDealer || IsDealer(LiveFriends(sitId), stake)))
@@ -545,6 +562,7 @@ namespace Mountain
         /// <summary>When the online session ends, fold every remote human seat so a shared poker hand never hangs.</summary>
         void OnSessionEnded()
         {
+            ForgetWatched();
             pendingAsk.Clear();
             if (waitingDealer) { waitingDealer = false; waitingForDealer = 0; outcome = ""; }
             if (handIds == null || poker == null || poker.Over) { handIds = null; return; }
@@ -593,6 +611,7 @@ namespace Mountain
             NetSession.PeerHere -= OnPeerHere;
             pendingAsk.Clear();
             watchedCollect.Clear();
+            ForgetWatched();
             waitingDealer = false;
             waitingForDealer = 0;
             if (blackjack == null) return;
@@ -617,6 +636,7 @@ namespace Mountain
         void Update()
         {
             KeepSeat();
+            SettleWatched();
             // Track the 45 s turn timer across shared hands; only our own turn auto-folds here.
             if (handIds != null && poker.Shared && !poker.Over && sitAt is CardStation { game: CasinoGame.Poker })
             {
@@ -729,6 +749,7 @@ namespace Mountain
         void OnGUI()
         {
             if (GameMenu.IsOpen) return;
+            if (CasinoStation.Watched && system.Open == InteractionSystem.Screen_.None && !MapView.IsOpen && UiKit.Wanted(Event.current.type)) WatchPanel();
             if (system.Open != InteractionSystem.Screen_.Casino || MapView.IsOpen || !UiKit.Wanted(Event.current.type)) return;
             var station = CasinoStation.Active;
             var counter = system.Counter;
@@ -968,7 +989,7 @@ namespace Mountain
                     PokerNet.PackCards(blackjack.Dealer),
                     flags
                 },
-                Chips = new[] { blackjack.Bets[0], blackjack.Bets[1], blackjack.Insurance, 0 }
+                Chips = new[] { blackjack.Bets[0], blackjack.Bets[1], blackjack.Insurance, blackjack.Over ? blackjack.Payout : 0 }
             });
         }
 

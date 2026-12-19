@@ -173,6 +173,10 @@ namespace Mountain
         /// <summary>True while friends sit at this hand.</summary>
         public bool Shared { get; private set; }
 
+        /// <summary>Followed from outside, by somebody who is not dealt in: nobody at the table is called "you".</summary>
+        public bool Watched { get; set; }
+        int You => Watched ? -1 : me;
+
         int turn, streetBet, lastRaise, raises;
 
         public PokerTable(Random random) => this.random = random;
@@ -182,7 +186,7 @@ namespace Mountain
 
         int Seat(int shown) => (me + shown) % Seats;
         int Shown(int seat) => (seat - me + Seats) % Seats;
-        public string NameAt(int shown) => shown == 0 ? SeatNames[0] : names[Seat(shown)];
+        public string NameAt(int shown) => shown == 0 && !Watched ? SeatNames[0] : names[Seat(shown)];
         public bool IsPlayer(int shown) => human[Seat(shown)];
 
         int Draw()
@@ -385,23 +389,23 @@ namespace Mountain
             {
                 case Act.Bet:
                     if (!(streetBet == 0 && raises < MaxRaises && maxBet >= Stake)) return false;
-                    Aggress(seat, Math.Max(Stake, Math.Min(maxBet, amount)), GameSettings.T(seat == me ? "Bahis açtın" : "Bahis açtı", seat == me ? "You opened" : "Opened"));
+                    Aggress(seat, Math.Max(Stake, Math.Min(maxBet, amount)), GameSettings.T(seat == You ? "Bahis açtın" : "Bahis açtı", seat == You ? "You opened" : "Opened"));
                     break;
                 case Act.Raise:
                     int low = streetBet + Math.Max(lastRaise, Stake);
                     if (!(streetBet > 0 && raises < MaxRaises && maxRaiseTo >= low)) return false;
-                    Aggress(seat, Math.Max(low, Math.Min(maxRaiseTo, amount)), GameSettings.T(seat == me ? "Artırdın" : "Artırdı", seat == me ? "You raised" : "Raised"));
+                    Aggress(seat, Math.Max(low, Math.Min(maxRaiseTo, amount)), GameSettings.T(seat == You ? "Artırdın" : "Artırdı", seat == You ? "You raised" : "Raised"));
                     break;
                 case Act.Check:
                     if (toCall > 0) return false;
                     acted[seat] = true;
-                    said[seat] = seat == me ? GameSettings.T("Bekledin", "You checked") : GameSettings.T("Bekledi", "Checked");
+                    said[seat] = seat == You ? GameSettings.T("Bekledin", "You checked") : GameSettings.T("Bekledi", "Checked");
                     break;
                 default:
                     if (toCall <= 0) return false;
                     Commit(seat, streetBet);
                     acted[seat] = true;
-                    said[seat] = GameSettings.T(seat == me ? "Gördün" : "Gördü", seat == me ? "You called" : "Called");
+                    said[seat] = GameSettings.T(seat == You ? "Gördün" : "Gördü", seat == You ? "You called" : "Called");
                     break;
             }
             turn = (seat + 1) % Seats;
@@ -447,7 +451,7 @@ namespace Mountain
             for (int s = 0; s < Seats; s++)
                 if (human[s] && inHand[s]) return;
             // Nobody who was dealt in is left: what is in the pot stays on the table.
-            Finish(inHand[me] ? "" : (Shared ? GameSettings.T("Eller pas geçti", "All hands folded") : GameSettings.T("Pas geçtin", "You folded")));
+            Finish(inHand[me] ? "" : (Shared || Watched ? GameSettings.T("Eller pas geçti", "All hands folded") : GameSettings.T("Pas geçtin", "You folded")));
         }
 
         // ----- the others -----
@@ -470,7 +474,7 @@ namespace Mountain
                     int last = Array.FindIndex(inHand, x => x);
                     won[last] = Pot;
                     Winner = Shown(last);
-                    string by = GameSettings.T(last == me ? "Herkes pas geçti: pot senin" : $"Herkes pas geçti: {names[last]} aldı", last == me ? "Everyone folded: the pot is yours" : $"Everyone folded: {names[last]} takes it");
+                    string by = GameSettings.T(last == You ? "Herkes pas geçti: pot senin" : $"Herkes pas geçti: {names[last]} aldı", last == You ? "Everyone folded: the pot is yours" : $"Everyone folded: {names[last]} takes it");
                     if (!human[last]) for (int s = 0; s < Seats; s++) won[s] = 0;
                     Finish(by);
                     return;
@@ -574,7 +578,7 @@ namespace Mountain
                 if (!inHand[s] || scores[s] != best) continue;
                 if (first < 0) first = s;
                 if (human[s]) won[s] = Pot / winners;
-                if (s == me) mine = true;
+                if (s == You) mine = true;
             }
             Winner = mine ? 0 : Shown(first);
             if (mine) Finish(GameSettings.T(winners > 1 ? $"Berabere ({name}): pot bölündü" : $"{name} ile kazandın", winners > 1 ? $"Tie ({name}): pot split" : $"You win with {name}"));

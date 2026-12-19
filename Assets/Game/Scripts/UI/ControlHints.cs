@@ -33,6 +33,11 @@ namespace Mountain
             atTable ? T("F: oyun paneli  •  Boşluk: kalk", "F: game panel  •  Space: stand up")
             : atCafe ? T("F: sipariş ver  •  Boşluk: kalk", "F: order  •  Space: stand up") : T("F veya Boşluk: kalk", "F or Space: stand up");
 
+        public static string StopWatching => T("F: izlemeyi bırak", "F: stop watching");
+        public static string WatchTable => T("F: oyunu izle", "F: watch the game");
+        public static string RinkOnFoot => T("F: buz patenlerini giy", "F: put on ice skates");
+        public static string RinkOnSkis => T("Buz pateni sahası  •  E: kayakları çıkar", "Ice rink  •  E: take your skis off");
+        public static string Skating => T("Shift + A/D: dön  •  Boşluk: zıpla  •  F: patenleri çıkar", "Shift + A/D: spin  •  Space: jump  •  F: take off the skates");
         public static string IceFoot => T("F: buza tırman", "F: climb the ice");
         public static string IceTop => T("F: iple aşağı in", "F: rope down");
         public static string IceOnSkis => T("Buz duvarı  •  E: kayakları çıkar", "Ice wall  •  E: take your skis off");

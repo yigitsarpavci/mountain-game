@@ -131,6 +131,13 @@ namespace Mountain
             Show(root, GearBeanieName, beanie);
             Show(root, GearPomBeanieName, pom);
             Show(root, GearGaiterName, gaiter);
+            // Worn round the neck, under the chin: pulled up over the mouth the face came through it.
+            var scarf = FindChild(root, GearGaiterName);
+            if (scarf)
+            {
+                scarf.transform.localPosition = new Vector3(0f, -0.185f, -0.012f);
+                scarf.transform.localScale = new Vector3(1.04f, 0.9f, 1.1f);
+            }
 
             if (FindChild(root, HairName))
             {

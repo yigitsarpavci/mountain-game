@@ -4,7 +4,7 @@ namespace Mountain
 {
     /// <summary>
     /// Dominant snow surface classification across the mountain.
-    /// Physical friction and edge-grip coefficients are calibrated from devir/ajan/duet/research/fizik.md.
+    /// Physical friction and edge-grip coefficients are calibrated from devir/ajan/arastirma/fizik.md.
     /// </summary>
     public enum SnowType
     {
@@ -19,7 +19,7 @@ namespace Mountain
 
     public static partial class SnowConditions
     {
-        // Kinetic sliding friction coefficients (mu) from devir/ajan/duet/research/fizik.md (§1 & §8).
+        // Kinetic sliding friction coefficients (mu) from devir/ajan/arastirma/fizik.md (§1 & §8).
         public const float MuGroomed = 0.045f;      // packed winter piste (-3..-12 C)
         public const float MuIce = 0.030f;          // hard / glazed piste ice (low mu, low edge grip)
         public const float MuSlush = 0.072f;        // wet spring/afternoon snow (suction drag)
@@ -186,7 +186,7 @@ namespace Mountain
             float grip = Mathf.Clamp(gripK / GripGroomed, 0.25f, 1.15f);
 
             float plough = loose * (1f - 0.7f * hardness) * 0.05f
-                         + effPowder * 0.095f
+                         + effPowder * 0.07f
                          + slush * 0.045f
                          + windCrust * 0.032f
                          + mogulIntensity * 0.018f

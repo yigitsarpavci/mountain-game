@@ -312,7 +312,7 @@ namespace Mountain
 
             if (!customColorMode)
             {
-                bool usingPalette = !look.Style.UseCustomColors;
+                bool usingPalette = !look.Style.UseCustomColors && look.Style.JacketPrint == 0 && look.Style.PantsPrint == 0;
                 var grid = WrapGrid(parent);
                 for (int i = 0; i < RiderLook.Palettes.Length; i++)
                 {
@@ -321,7 +321,7 @@ namespace Mountain
                     bool worn = usingPalette && look.Palette == i;
                     var set = i == 0 ? RiderLook.Own[look.Current % 2] : palette;
 
-                    var tile = MakeWardrobeTile(grid, 134, 96, worn, index,
+                    var tile = MakeWardrobeTile(grid, FourAcross, 96, worn, index,
                         () => Choose(index, look.Owns(index), palette.price, () => look.Dress(index)),
                         ref initialFocus);
 
@@ -346,6 +346,7 @@ namespace Mountain
                     tile.Add(nl);
 
                     var tl = new Label(Tag(worn, look.Owns(i), palette.price));
+                    if (!look.Owns(i)) Lock(tile, tl, RiderLevel.ForPrice(palette.price));
                     tl.style.fontSize = 13;
                     tl.style.color = worn ? AlpinePalette.Orange : AlpinePalette.Ice;
                     tl.style.unityTextAlign = TextAnchor.MiddleCenter;
@@ -403,8 +404,9 @@ namespace Mountain
             {
                 int sw = i;
                 var entry = RiderLook.Swatches[i];
-                bool chosen = style.UseCustomColors && currentSwatch == i;
-                var tile = MakeWardrobeTile(swatchGrid, 134, 72, chosen, 700 + sw, () =>
+                bool printed = colorChannel == 0 ? style.JacketPrint > 0 : colorChannel == 1 && style.PantsPrint > 0;
+                bool chosen = style.UseCustomColors && !printed && currentSwatch == i;
+                var tile = MakeWardrobeTile(swatchGrid, FourAcross, 72, chosen, 700 + sw, () =>
                 {
                     var next = look.Style;
                     if (!next.UseCustomColors)
@@ -412,8 +414,9 @@ namespace Mountain
                         SeedSwatchesFromWorn(look, ref next);
                         next.UseCustomColors = true;
                     }
-                    if (colorChannel == 0) next.JacketSwatch = (byte)sw;
-                    else if (colorChannel == 1) next.PantsSwatch = (byte)sw;
+                    // A print hides the colour under it: picking a colour takes the print off.
+                    if (colorChannel == 0) { next.JacketSwatch = (byte)sw; next.JacketPrint = 0; }
+                    else if (colorChannel == 1) { next.PantsSwatch = (byte)sw; next.PantsPrint = 0; }
                     else next.AccentSwatch = (byte)sw;
                     look.SetStyle(next);
                     wardrobeFocus = 700 + sw;
@@ -489,8 +492,10 @@ namespace Mountain
                 int idx = i;
                 var entry = FabricPrints.All[i];
                 bool chosen = activePrint == i;
-                var tile = MakeWardrobeTile(grid, 134, 78, chosen, 740 + idx, () =>
+                int opens = chosen ? 1 : RiderLevel.ForPrint(idx);
+                var tile = MakeWardrobeTile(grid, FourAcross, 78, chosen, 740 + idx, () =>
                 {
+                    if (TooSoon(opens, 740 + idx)) return;
                     var next = look.Style;
                     if (printChannel == 0) next.JacketPrint = (byte)idx;
                     else next.PantsPrint = (byte)idx;
@@ -514,6 +519,7 @@ namespace Mountain
                 tile.Add(preview);
 
                 var lbl = new Label(GameSettings.T(entry.NameTr, entry.NameEn));
+                Lock(tile, lbl, opens);
                 lbl.style.fontSize = 13;
                 lbl.style.color = chosen ? AlpinePalette.Orange : AlpinePalette.Snow;
                 lbl.style.unityTextAlign = TextAnchor.MiddleCenter;
@@ -590,7 +596,7 @@ namespace Mountain
                 int tone = i;
                 var entry = RiderLook.SkinTones[i];
                 bool chosen = activeTone == i;
-                var tile = MakeWardrobeTile(toneGrid, 180, 74, chosen, 850 + tone, () =>
+                var tile = MakeWardrobeTile(toneGrid, ThreeAcross, 74, chosen, 850 + tone, () =>
                 {
                     var next = look.Style;
                     next.SkinTone = tone;
@@ -627,7 +633,8 @@ namespace Mountain
                 for (int i = 0; i < 3; i++) names[i] = SkiKinds.Name((SkiKind)(line * 3 + i));
                 int from = line * 3;
                 WardrobeChoiceRow(parent, line == 0 ? GameSettings.T("Kayak tipi", "Ski type") : "", names, (int)chosen - from, 800 + from,
-                    idx => { var n = look.Style; n.Skis = (SkiKind)(from + idx); look.SetStyle(n); }, ref initialFocus);
+                    idx => { var n = look.Style; n.Skis = (SkiKind)(from + idx); look.SetStyle(n); }, ref initialFocus,
+                    idx => (SkiKind)(from + idx) == chosen ? 1 : RiderLevel.ForSkis((SkiKind)(from + idx)));
             }
 
             var says = new Label(SkiKinds.Says(chosen));
@@ -681,7 +688,7 @@ namespace Mountain
                 bool owned = GearDesigns.Owns(i, board);
                 bool active = worn == i;
 
-                var tile = MakeWardrobeTile(grid, 276, board ? 86 : 68, active, index,
+                var tile = MakeWardrobeTile(grid, ThreeAcross, board ? 86 : 68, active, index,
                     () => Choose(index, owned, design.price, () => look.DressGear(index, board)),
                     ref initialFocus);
 
@@ -712,6 +719,7 @@ namespace Mountain
                 meta.Add(nl);
 
                 var tl = new Label(Tag(active, owned, design.price));
+                if (!owned) Lock(tile, tl, RiderLevel.ForPrice(design.price));
                 tl.style.fontSize = 14;
                 tl.style.color = active ? AlpinePalette.Orange : AlpinePalette.Ice;
                 meta.Add(tl);
@@ -720,7 +728,7 @@ namespace Mountain
 
         // ---------- Wardrobe UI Helpers ----------
 
-        void WardrobeChoiceRow(VisualElement parent, string label, string[] options, int chosen, int focusBase, Action<int> onPick, ref int initialFocus)
+        void WardrobeChoiceRow(VisualElement parent, string label, string[] options, int chosen, int focusBase, Action<int> onPick, ref int initialFocus, Func<int, int> opensAt = null)
         {
             var row = new VisualElement();
             row.style.flexDirection = FlexDirection.Row;
@@ -754,9 +762,17 @@ namespace Mountain
                 bl.AddToClassList("wardrobe-choice__label");
                 bl.pickingMode = PickingMode.Ignore;
                 btn.Add(bl);
+                int opens = opensAt?.Invoke(i) ?? 1;
+                if (RiderLevel.Level < opens)
+                {
+                    btn.style.opacity = 0.5f;
+                    bl.text = options[i] + GameSettings.T($" · sv {opens}", $" · lv {opens}");
+                    bl.style.fontSize = 14;
+                }
 
                 Action click = () =>
                 {
+                    if (TooSoon(opens, fid)) return;
                     wardrobeFocus = fid;
                     onPick(idx);
                     UiAudio.Play(UiAudio.Cue.Click);
@@ -855,6 +871,10 @@ namespace Mountain
             return btn;
         }
 
+        // Widths that leave room for the 8 px after each tile on the page (620 less padding and border):
+        // a pixel too many drops the last tile of every row, and the page grows over its own buttons.
+        const float FourAcross = 132f, ThreeAcross = 178f;
+
         VisualElement WrapGrid(VisualElement parent)
         {
             var grid = new VisualElement();
@@ -890,6 +910,25 @@ namespace Mountain
             parent.Add(b);
         }
 
+        /// <summary>Says so, and returns true, when something only opens at a higher level.</summary>
+        bool TooSoon(int level, int focus)
+        {
+            if (RiderLevel.Level >= level) return false;
+            wardrobeFocus = focus;
+            wardrobeSays = GameSettings.T($"Seviye {level} olunca açılır", $"Opens at level {level}");
+            suppressNextTransition = true;
+            BuildPage();
+            return true;
+        }
+
+        /// <summary>Dims a tile that has not opened yet, with the level it opens at in place of its price.</summary>
+        static void Lock(VisualElement tile, Label tag, int level)
+        {
+            if (RiderLevel.Level >= level) return;
+            tile.style.opacity = 0.5f;
+            tag.text = GameSettings.T($"Seviye {level}", $"Level {level}");
+        }
+
         static string Tag(bool worn, bool owned, int price) =>
             worn ? GameSettings.T("kullanımda", "in use") : owned ? GameSettings.T("senin", "owned")
             : price == 0 ? GameSettings.T("ücretsiz", "free") : UiKit.FormatNumber(price);
@@ -897,6 +936,7 @@ namespace Mountain
         void Choose(int index, bool owned, int price, Action take)
         {
             wardrobeFocus = index;
+            if (!owned && TooSoon(RiderLevel.ForPrice(price), index)) return;
             if (!owned && Wallet.Coins < price)
                 wardrobeSays = GameSettings.T("Paran yetmiyor", "Not enough coins");
             else

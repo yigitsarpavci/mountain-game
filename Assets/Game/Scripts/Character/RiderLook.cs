@@ -204,9 +204,11 @@ namespace Mountain
             Palette = clamped;
             ownedMask = nextOwned;
             EnsureStyleLoaded();
-            if (style.UseCustomColors)
+            // The set as it is sold: colours picked one by one and prints come off.
+            if (style.UseCustomColors || style.JacketPrint > 0 || style.PantsPrint > 0)
             {
                 style.UseCustomColors = false;
+                style.JacketPrint = style.PantsPrint = 0;
                 style.Save();
             }
             PlayerPrefs.SetInt(OwnedKey, ownedMask);
@@ -488,6 +490,7 @@ namespace Mountain
                     if (skinBody)
                     {
                         skinBody.buildScale = build;
+                        skinBody.cloth = Mathf.Max(RiderStyle.FitAmount(style.JacketFit), RiderStyle.FitAmount(style.PantsFit));
                         var cloth = skinBody.EnsureCloth();
                         var origSkin = cloth.OriginalSkinMaterial
                             ? cloth.OriginalSkinMaterial

@@ -59,6 +59,14 @@ namespace Mountain
         public static bool LateJump(bool grounded, float airTime, float jumpLock, bool putDown) =>
             !grounded && !putDown && airTime < 0.14f && jumpLock <= 0f;
 
+        /// <summary>
+        /// Whether skilled legs would keep the skis on the snow over this: a tiny gap off a ripple that the
+        /// snow closes again at once. Off a lip or a real jump the snow drops away and this is never so.
+        /// </summary>
+        /// <param name="soon">How far above the snow the feet would be in a moment, m.</param>
+        public static bool Hugs(float gap, float leaving, float sinceTouch, float soon) =>
+            gap <= 0.3f && leaving < 2.6f && sinceTouch < 0.35f && soon < 0.28f;
+
         /// <param name="gap">Height of the feet above the snow along the check, m.</param>
         /// <param name="leaving">Speed away from the surface, m/s (positive = moving off it).</param>
         /// <param name="sinceTouch">Seconds since the rider last really touched.</param>

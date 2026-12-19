@@ -120,6 +120,147 @@ namespace Mountain
             return mesh;
         }
 
+        // ----- the cloth when it is not flying -----
+        const int Wide = 13, Long = 5;                  // points across the span and from nose to tail
+        readonly Vector3[] cloth = new Vector3[Wide * Long], clothWas = new Vector3[Wide * Long], clothOut = new Vector3[Wide * Long];
+        Vector3[] skin;                                 // each corner of the canopy as (across, along, height above the cloth)
+        Vector3[] soft;
+        Mesh limp;                                      // this wing's own copy, bent to the cloth
+        MeshFilter drawnCanopy;
+        bool loose;
+
+        static float U(int i) => i / (Wide - 1f) * 2f - 1f;
+
+        /// <summary>The point of the wing at (u, v), as it is drawn now, in the world.</summary>
+        Vector3 OnCanopy(float u, float v) => loose ? Sample(cloth, u, v) : canopy.TransformPoint(ClothPoint(u, v, 0f));
+
+        static Vector3 Sample(Vector3[] grid, float u, float v)
+        {
+            float x = Mathf.Clamp01(u * 0.5f + 0.5f) * (Wide - 1), y = Mathf.Clamp01(v) * (Long - 1);
+            int i = Mathf.Min((int)x, Wide - 2), j = Mathf.Min((int)y, Long - 2);
+            x -= i; y -= j;
+            int at = j * Wide + i;
+            return Vector3.Lerp(Vector3.Lerp(grid[at], grid[at + 1], x), Vector3.Lerp(grid[at + Wide], grid[at + Wide + 1], x), y);
+        }
+
+        /// <summary>
+        /// Empty, the wing is a heap of cloth on a string: it is hauled along by its lines, folds where they
+        /// do not pull, drags on the snow, and lifts and flaps at the front as the air gets under it.
+        /// </summary>
+        void Haul(Vector3 harness, float speed, float dt)
+        {
+            bool fresh = !loose;
+            loose = true;
+            if (fresh)
+                for (int j = 0; j < Long; j++)
+                    for (int i = 0; i < Wide; i++)
+                        cloth[j * Wide + i] = clothWas[j * Wide + i] = canopy.TransformPoint(ClothPoint(U(i), j / (Long - 1f), 0f));
+            dt = Mathf.Min(dt, 0.04f);
+            if (dt <= 0f) return;
+            // The snow as one sloping plane under the middle of it, with its own small unevenness.
+            var mid = cloth[(Long / 2) * Wide + Wide / 2];
+            var ground = new Vector3(mid.x, GroundBelow(mid), mid.z);
+            var up = MountainShape.Normal(mid.x, mid.z);
+            float pull = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.25f, 0.95f, filled)), gust = Mathf.Clamp01(speed / 7f);
+            float span = Span / (Wide - 1), chord = Depth / (Long - 1), time = Time.time;
+            for (int n = 0; n < cloth.Length; n++)
+            {
+                int i = n % Wide, j = n / Wide;
+                var p = cloth[n];
+                var v = (p - clothWas[n]) * 0.985f;
+                float above = Vector3.Dot(p - ground, up);
+                if (above < 0.1f) v -= Vector3.ProjectOnPlane(v, up) * Mathf.Min(1f, 5f * dt);      // dragging on the snow
+                clothWas[n] = p;
+                float flap = Mathf.PerlinNoise(i * 0.55f + time * 2.6f, j * 0.8f + time * 1.7f) - 0.42f;
+                float front = 1f - j / (Long - 1f);
+                var push = Vector3.down * 9.81f + up * (gust * (10f + 26f * front) * flap + gust * 5f * front);
+                p += v + push * (dt * dt);
+                // As it fills it is drawn into the shape it flies in.
+                if (pull > 0f) p = Vector3.Lerp(p, canopy.TransformPoint(ClothPoint(U(i), j / (Long - 1f), 0f)), 1f - Mathf.Exp(-(3f + 30f * pull) * pull * dt));
+                cloth[n] = p;
+            }
+            for (int pass = 0; pass < 4; pass++)
+            {
+                for (int n = 0; n < cloth.Length; n++)
+                {
+                    int i = n % Wide, j = n / Wide;
+                    if (i + 1 < Wide) Tie(n, n + 1, span);
+                    if (j + 1 < Long) Tie(n, n + Wide, chord);
+                    if (i + 1 < Wide && j + 1 < Long) Tie(n, n + Wide + 1, Mathf.Sqrt(span * span + chord * chord));
+                }
+                // The lines: they only pull, and only when they are taut.
+                for (int i = 0; i < Wide; i += 2)
+                {
+                    float reach = LineLength + 0.5f + Mathf.Abs(U(i)) * 0.7f;
+                    for (int j = 0; j < 2; j++)
+                    {
+                        var out_ = cloth[j * Wide + i] - harness;
+                        float far = out_.magnitude, most = reach + j * chord;
+                        if (far > most) cloth[j * Wide + i] = harness + out_ * (most / far);
+                    }
+                }
+                for (int n = 0; n < cloth.Length; n++)
+                {
+                    float ridge = 0.05f + 0.1f * Mathf.PerlinNoise((n % Wide) * 0.9f, (n / Wide) * 1.3f);      // crumpled, not ironed flat
+                    float under = ridge - Vector3.Dot(cloth[n] - ground, up);
+                    if (under > 0f) cloth[n] += up * under;
+                }
+            }
+        }
+
+        /// <summary>Cloth does not stretch, but it gathers: shorter than its length it only resists folding right up.</summary>
+        void Tie(int a, int b, float length)
+        {
+            var along = cloth[b] - cloth[a];
+            float now = along.magnitude;
+            if (now < 1e-4f) return;
+            float wanted = Mathf.Clamp(now, length * 0.55f, length);
+            if (wanted == now) return;
+            var move = along * ((now - wanted) / now * 0.5f);
+            cloth[a] += move;
+            cloth[b] -= move;
+        }
+
+        /// <summary>Bends the canopy over the cloth points.</summary>
+        void Drape()
+        {
+            if (!limp)
+            {
+                limp = Instantiate(sharedCanopy);
+                limp.name = "Limp Wing";
+                limp.MarkDynamic();
+                soft = sharedCanopy.vertices;
+                skin = new Vector3[soft.Length];
+                for (int i = 0; i < soft.Length; i++)
+                {
+                    float u = Mathf.Clamp(soft[i].x / (Span * 0.5f), -1f, 1f);
+                    skin[i] = new Vector3(u, Mathf.Clamp01(0.45f - soft[i].z / (Depth * (1f - 0.35f * u * u))), soft[i].y + Arc * u * u);
+                }
+            }
+            for (int j = 0; j < Long; j++)
+                for (int i = 0; i < Wide; i++)
+                {
+                    int n = j * Wide + i;
+                    var across = cloth[j * Wide + Mathf.Min(Wide - 1, i + 1)] - cloth[j * Wide + Mathf.Max(0, i - 1)];
+                    var back = cloth[Mathf.Min(Long - 1, j + 1) * Wide + i] - cloth[Mathf.Max(0, j - 1) * Wide + i];
+                    var normal = Vector3.Cross(back, across);
+                    clothOut[n] = normal.sqrMagnitude > 1e-6f ? normal.normalized : Vector3.up;
+                }
+            // Kept round its own middle, so the vertices stay small numbers wherever on the mountain it is.
+            var middle = cloth[(Long / 2) * Wide + Wide / 2];
+            canopy.SetPositionAndRotation(middle, Quaternion.identity);
+            canopy.localScale = Vector3.one;
+            float plump = Mathf.Lerp(0.16f, 1f, filled);
+            for (int i = 0; i < skin.Length; i++)
+                soft[i] = Sample(cloth, skin[i].x, skin[i].y) + Sample(clothOut, skin[i].x, skin[i].y) * (skin[i].z * plump) - middle;
+            limp.SetVertices(soft);
+            limp.RecalculateNormals();
+            limp.RecalculateBounds();
+            if (drawnCanopy.sharedMesh != limp) drawnCanopy.sharedMesh = limp;
+        }
+
+        void OnDestroy() { if (limp) Destroy(limp); }
+
         static Mesh sharedCanopy;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -131,7 +272,8 @@ namespace Mountain
             canopy = new GameObject("Canopy").transform;
             canopy.SetParent(transform, false);
             if (!sharedCanopy) sharedCanopy = BuildCanopy();
-            canopy.gameObject.AddComponent<MeshFilter>().sharedMesh = sharedCanopy;
+            drawnCanopy = canopy.gameObject.AddComponent<MeshFilter>();
+            drawnCanopy.sharedMesh = sharedCanopy;
             canopy.gameObject.AddComponent<MeshRenderer>().sharedMaterials = new[] { first, second, line };
 
             cords = new Transform[AcrossAt.Length * BackAt.Length];
@@ -200,7 +342,7 @@ namespace Mountain
                 };
             open = Mathf.MoveTowards(open, feed.WingOpen ? 1f : 0f, Time.deltaTime * 2.2f);
             Show(open > 0.02f);
-            if (open <= 0.02f) { filled = 0f; return; }
+            if (open <= 0.02f) { filled = 0f; loose = false; return; }
 
             var air = feed.Velocity - feed.WindVector;
             float speed = new Vector2(air.x, air.z).magnitude;
@@ -241,6 +383,16 @@ namespace Mountain
             flutter += (Mathf.PerlinNoise(Time.time * 11f, 7.2f) - 0.5f) * 9f * Mathf.Max(0f, Mathf.PerlinNoise(Time.time * 0.6f, 3.9f) - 0.5f) * rough;
             canopy.SetPositionAndRotation(centre, rotation * Quaternion.Euler(flutter, 0f, 0f));
             canopy.localScale = new Vector3(open, Mathf.Lerp(0.12f, 1f, filled) * open, open);
+            if (feed.Grounded && filled < 0.97f && open > 0.98f)
+            {
+                Haul(harness, speed, Time.deltaTime);
+                Drape();
+            }
+            else if (loose)
+            {
+                loose = false;
+                drawnCanopy.sharedMesh = sharedCanopy;
+            }
 
             for (int s = 0; s < 2; s++)
             {
@@ -253,7 +405,7 @@ namespace Mountain
             // The load-bearing risers leave the shoulders; the fine lines fan out from their tops.
             for (int s = 0; s < 2; s++)
             {
-                tops[s] = Vector3.Lerp(shoulders[s], canopy.TransformPoint(ClothPoint(s == 0 ? -0.4f : 0.4f, 0.4f, 0f)), 0.2f);
+                tops[s] = Vector3.Lerp(shoulders[s], OnCanopy(s == 0 ? -0.4f : 0.4f, 0.4f), 0.2f);
                 Stretch(risers[s], shoulders[s], tops[s]);
             }
             int index = 0;
@@ -262,7 +414,7 @@ namespace Mountain
                 {
                     int s = u < 0f ? 0 : 1;
                     var from = row == BackAt.Length - 1 ? hands[s] : tops[s];       // the steering (brake) lines run to the hands
-                    Stretch(cords[index++], from, canopy.TransformPoint(ClothPoint(u, BackAt[row], 0f)));
+                    Stretch(cords[index++], from, OnCanopy(u, BackAt[row]));
                 }
         }
     }
