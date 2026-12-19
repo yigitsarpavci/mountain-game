@@ -14,7 +14,8 @@ namespace Mountain
     public class MapView : MonoBehaviour
     {
         const float MinDesignWidth = 1280f;
-        const int MapTextureHeight = 640;
+        public const string PictureName = "ResortMap";      // drawn ahead of time (ResortMapPicture)
+        const int MapTextureHeight = 640;       // should that be missing, a plainer one is drawn on the spot
         const float DragThresholdSqr = 36f;     // 6 design units distinguishes a drag from a click
 
         public RiderMotor rider;
@@ -23,6 +24,7 @@ namespace Mountain
 
         readonly UiKit ui = new();
         Texture2D mapTexture;
+        bool drawnHere;             // not the ready picture, which is not ours to destroy
         MapId builtFor;
         GameSettings.Language builtIn;      // names on the map are in the language it was made in
         MapCatalog catalog;
@@ -54,12 +56,12 @@ namespace Mountain
         readonly GUIContent measureContent = new();
 
         // Palette constants.
-        static readonly Color MapOceanBg = new(0.74f, 0.81f, 0.89f, 1f);
+        static readonly Color MapOceanBg = new(0.86f, 0.895f, 0.945f, 1f);
         static readonly Color BorderCol = new(0.55f, 0.68f, 0.84f, 0.28f);
         static readonly Color DividerCol = new(1f, 1f, 1f, 0.13f);
         static readonly Color PillBg = new(0.05f, 0.08f, 0.13f, 0.84f);
         static readonly Color PillHoverBg = new(0.11f, 0.17f, 0.27f, 0.96f);
-        static readonly Color LiftPillBg = new(0.95f, 0.97f, 0.99f, 0.90f);
+        static readonly Color LiftPillBg = new(0.97f, 0.98f, 1f, 1f);
         static readonly Color LiftPillHoverBg = new(1f, 0.92f, 0.72f, 0.98f);
         static readonly Color DarkInk = new(0.08f, 0.11f, 0.17f, 1f);
         static readonly Color ControlBg = new(0.055f, 0.088f, 0.14f, 0.90f);
@@ -95,7 +97,7 @@ namespace Mountain
 
         void OnDestroy()
         {
-            if (mapTexture) Destroy(mapTexture);
+            if (mapTexture && drawnHere) Destroy(mapTexture);
         }
 
         /// <summary>
@@ -184,18 +186,24 @@ namespace Mountain
         {
             var id = MountainShape.Map.Id;
             if (mapTexture && catalog != null && builtFor == id && builtIn == GameSettings.Lang) return;
-            if (mapTexture) Destroy(mapTexture);
+            if (mapTexture && drawnHere) Destroy(mapTexture);
 
             catalog = MapCatalog.Build();
-            int width = Mathf.RoundToInt(MapTextureHeight * MapData.Aspect);
-            mapTexture = new Texture2D(width, MapTextureHeight, TextureFormat.RGBA32, false)
+            mapTexture = Resources.Load<Texture2D>(PictureName);
+            drawnHere = !mapTexture;
+            if (drawnHere)
             {
-                name = $"ResortMap_{id}",
-                wrapMode = TextureWrapMode.Clamp,
-                filterMode = FilterMode.Bilinear
-            };
-            mapTexture.SetPixels32(MapData.Paint32(width, MapTextureHeight, catalog.LiftTowerWorldPoints));
-            mapTexture.Apply(false, false);
+                int width = Mathf.RoundToInt(MapTextureHeight * MapData.Aspect);
+                mapTexture = new Texture2D(width, MapTextureHeight, TextureFormat.RGBA32, true)
+                {
+                    name = $"ResortMap_{id}",
+                    wrapMode = TextureWrapMode.Clamp,
+                    filterMode = FilterMode.Trilinear,
+                    anisoLevel = 4
+                };
+                mapTexture.SetPixels32(MapData.Paint32(width, MapTextureHeight, catalog.LiftTowerWorldPoints));
+                mapTexture.Apply(true, true);
+            }
             builtFor = id;
             builtIn = GameSettings.Lang;
         }
@@ -205,7 +213,7 @@ namespace Mountain
             if (pillStyle != null) return;
             pillStyle = new GUIStyle
             {
-                fontSize = 13,
+                fontSize = 15,
                 fontStyle = FontStyle.Bold,
                 alignment = TextAnchor.MiddleLeft,
                 clipping = TextClipping.Overflow,
@@ -213,7 +221,7 @@ namespace Mountain
             };
             liftPillStyle = new GUIStyle
             {
-                fontSize = 12,
+                fontSize = 14,
                 fontStyle = FontStyle.Bold,
                 alignment = TextAnchor.MiddleLeft,
                 clipping = TextClipping.Overflow,

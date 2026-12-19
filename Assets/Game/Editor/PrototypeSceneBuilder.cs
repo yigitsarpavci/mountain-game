@@ -40,6 +40,7 @@ namespace Mountain.EditorTools
             Folder = $"Assets/Game/Generated/{map.SceneName}";
             Directory.CreateDirectory(Folder);
             AssetDatabase.Refresh();
+            ResortMapPicture.Draw();
             StaticMerger.Begin(Folder);
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             new GameObject("Map").AddComponent<MapSelector>().map = id;

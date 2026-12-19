@@ -305,7 +305,7 @@ namespace Mountain.EditorTools
 
             var data = camera.GetUniversalAdditionalCameraData();
             data.renderPostProcessing = true;
-            data.antialiasing = AntialiasingMode.None;      // MSAA handles the edges without a second pass
+            data.antialiasing = AntialiasingMode.None;      // GameSettings sets the edge smoothing for the chosen quality
         }
 
         /// <summary>Longer, sharper shadows and smoother edges. The phone and web profile stays lighter.</summary>

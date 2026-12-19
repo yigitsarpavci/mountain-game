@@ -24,7 +24,7 @@ namespace Mountain.EditorTools
         public const float EaveShare = 0.4f, IcicleShare = 0.35f;
         static int houses;
         static readonly Dictionary<Vector3, Mesh> boxMeshes = new();
-        static Mesh cone, pyramid, dome, gem, benchModel, barrelModel, trail;
+        static Mesh cone, pyramid, dome, gem, bulb, benchModel, barrelModel, trail;
         static Mesh[] drifts, icicleClumps;
         // Chalet trimmings modelled in Blender (Tools/Blender/chalet_parts.py); null when missing.
         static Mesh eaveSnow, ridgeSnow, balconyBoard, rafterEnd, chimneyHood, chimneyHoodSnow;
@@ -698,7 +698,7 @@ namespace Mountain.EditorTools
                 Lamp(cafe, new Vector3(x, 0f, front + 6.3f), 2.5f);
                 LightString(cafe, new Vector3(x, 2.55f, front + 6.3f), new Vector3(x, 3.2f, front + 0.3f), 0.35f, 10);
             }
-            LightString(cafe, new Vector3(-5.25f, 2.55f, front + 6.3f), new Vector3(5.25f, 2.55f, front + 6.3f), 0.4f, 20);
+            // None across the front: seen from the street it hung right over the cafe's name.
             int table = 0;
             foreach (float x in new[] { -3.5f, 0f, 3.5f })
             {
@@ -860,7 +860,7 @@ namespace Mountain.EditorTools
                 var at = Vector3.Lerp(from, to, t) + Vector3.down * (Mathf.Sin(t * Mathf.PI) * sag);
                 Rail(parent, iron, last, at, 0.018f);
                 if (i < count)
-                    Shape(parent, i % 5 == 2 ? bulbRed : i % 5 == 4 ? bulbGreen : lampGlow, gem, at + Vector3.down * 0.07f,
+                    Shape(parent, i % 5 == 2 ? bulbRed : i % 5 == 4 ? bulbGreen : lampGlow, bulb, at + Vector3.down * 0.07f,
                           Quaternion.identity, new Vector3(0.085f, 0.12f, 0.085f));
                 last = at;
             }
@@ -1037,6 +1037,7 @@ namespace Mountain.EditorTools
             chimneyHood = SpruceModels.LoadSingle("ChimneyHood");
             chimneyHoodSnow = SpruceModels.LoadSingle("ChimneyHoodSnow");
             gem = Gem();
+            bulb = Bulb();
             lampPlinth = LampPlinthMesh();
             lampBase = LampBaseMesh();
             lampShaft = LampShaftMesh();
@@ -1275,6 +1276,30 @@ namespace Mountain.EditorTools
             for (int i = 0; i < around; i++)
                 faces.Add(j == up - 1 ? new[] { At(i, j), At(i + 1, j), Vector3.up }
                                       : new[] { At(i, j), At(i + 1, j), At(i + 1, j + 1), At(i, j + 1) });
+            var mesh = Faceted(faces);
+            var points = mesh.vertices;
+            var smooth = new Vector3[points.Length];
+            for (int i = 0; i < points.Length; i++) smooth[i] = points[i].normalized;
+            mesh.normals = smooth;
+            return mesh;
+        }
+
+        /// <summary>A pear-shaped light bulb, its neck up: round to the eye for 36 triangles.</summary>
+        static Mesh Bulb()
+        {
+            const int around = 6;
+            var rings = new[] { new Vector2(0f, -0.5f), new Vector2(0.42f, -0.3f), new Vector2(0.48f, 0f), new Vector2(0.2f, 0.5f) };
+            Vector3 At(int i, int j)
+            {
+                float a = i / (float)around * Mathf.PI * 2f;
+                return new Vector3(Mathf.Sin(a) * rings[j].x, rings[j].y, Mathf.Cos(a) * rings[j].x);
+            }
+            var faces = new List<Vector3[]>();
+            for (int i = 0; i < around; i++)
+            {
+                faces.Add(new[] { At(i + 1, 1), At(i, 1), At(0, 0) });
+                for (int j = 1; j < rings.Length - 1; j++) faces.Add(new[] { At(i, j), At(i + 1, j), At(i + 1, j + 1), At(i, j + 1) });
+            }
             var mesh = Faceted(faces);
             var points = mesh.vertices;
             var smooth = new Vector3[points.Length];

@@ -817,11 +817,13 @@ namespace Mountain
 
             // 4. Place visible landmark labels around their icons without overlapping icons or chrome.
             bool showSubLabels = view.Zoom >= 1.65f;
-            for (int i = 0; i < Landmarks.Length; i++)
+            for (int k = 0; k < Landmarks.Length * 2; k++)
             {
+                int i = k % Landmarks.Length;
                 var lm = Landmarks[i];
                 bool isHov = hovered.Kind == MapHoverKind.Landmark && hovered.Index == i;
                 bool major = lm.Kind is MapLandmarkKind.Summit or MapLandmarkKind.Village or MapLandmarkKind.HeliDrop;
+                if (major != k < Landmarks.Length) continue;       // summits and villages are named first
                 var pos = LandmarkLocalPosition(i, localView, mapAspect, view);
                 if (!(major || isHov || showSubLabels) || !InsideRect(pos, localView, 16f, 16f))
                 {
@@ -830,9 +832,9 @@ namespace Mountain
                 }
 
                 float size = isHov ? 30f : major ? 26f : 22f;
-                float textW = landmarkTextWidths != null ? landmarkTextWidths[i] : EstimateTextWidth(lm.ShortLabel, 13f);
+                float textW = landmarkTextWidths != null ? landmarkTextWidths[i] : EstimateTextWidth(lm.ShortLabel, 15f);
                 float pillW = textW + 14f;
-                float pillH = 20f;
+                float pillH = 22f;
                 float halfW = pillW * 0.5f;
                 float halfH = pillH * 0.5f;
                 float gapY = size * 0.5f + 4f + halfH;
@@ -872,6 +874,13 @@ namespace Mountain
                     }
                 }
 
+                // A lesser place with nowhere free for its name shows its icon alone until it is pointed at.
+                if (!foundFree && !major && !isHov)
+                {
+                    LandmarkLabels[i] = default;
+                    continue;
+                }
+
                 LandmarkLabels[i] = new MapLabelPlacement
                 {
                     Visible = true,
@@ -885,13 +894,13 @@ namespace Mountain
             }
 
             // 5. Place visible lift labels along their cable with perpendicular nudge if needed.
-            bool showDragNames = view.Zoom >= 1.45f;
+            bool showDragNames = view.Zoom >= 2.6f;
             for (int l = 0; l < Lifts.Length; l++)
             {
                 var lift = Lifts[l];
                 bool isHov = hovered.Kind == MapHoverKind.Lift && hovered.Index == l;
-                bool showName = isHov || lift.Kind == LiftKind.Gondola
-                    || (lift.Kind == LiftKind.Chair && (view.Zoom >= 1.15f || lift.LengthMetres > 380f))
+                bool showName = isHov || (lift.Kind == LiftKind.Gondola && view.Zoom >= 1.4f)
+                    || (lift.Kind == LiftKind.Chair && (view.Zoom >= 1.8f || lift.LengthMetres > 900f && view.Zoom >= 1.4f))
                     || showDragNames;
                 if (!showName)
                 {
@@ -899,9 +908,9 @@ namespace Mountain
                     continue;
                 }
 
-                float textW = liftTextWidths != null ? liftTextWidths[l] : EstimateTextWidth(lift.Name, 12f);
+                float textW = liftTextWidths != null ? liftTextWidths[l] : EstimateTextWidth(lift.Name, 14f);
                 float pillW = textW + 13f + 14f;
-                float pillH = 19f;
+                float pillH = 21f;
                 var bot = view.UvToLocal(lift.BottomUv, localView, mapAspect);
                 var top = view.UvToLocal(lift.TopUv, localView, mapAspect);
                 var seg = top - bot;
@@ -921,21 +930,21 @@ namespace Mountain
             }
 
             // 6. Place visible piste labels (shortest runs first so short pistes claim space before long ones slide).
-            bool showRoads = view.Zoom >= 1.55f;
+            bool showRoads = view.Zoom >= 2.9f, showRuns = view.Zoom >= 1.4f;      // with every mountain in the frame, only places are named
             for (int idx = 0; idx < pisteOrder.Length; idx++)
             {
                 int p = pisteOrder[idx];
                 var piste = Pistes[p];
                 bool isHov = hovered.Kind == MapHoverKind.Piste && hovered.Index == p;
-                if (piste.Grade == Grade.Road && !showRoads && !isHov)
+                if (!isHov && (!showRuns || piste.Grade == Grade.Road && !showRoads))
                 {
                     PisteLabels[p] = default;
                     continue;
                 }
 
-                float textW = pisteTextWidths != null ? pisteTextWidths[p] : EstimateTextWidth(piste.BadgeText, 13f);
+                float textW = pisteTextWidths != null ? pisteTextWidths[p] : EstimateTextWidth(piste.BadgeText, 15f);
                 float pillW = textW + 10f + 16f;
-                float pillH = 21f;
+                float pillH = 23f;
 
                 if (TryPlaceAlongPiste(piste, pillW, pillH, localView, mapAspect, view, out var placed)
                     && (isHov || CountOverlaps(new MapObb(placed.Center, placed.Width + 2f, placed.Height + 2f, placed.AngleDeg)) == 0))
@@ -1024,7 +1033,7 @@ namespace Mountain
                         float a = Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg;
                         if (a > 90f) a -= 180f;
                         else if (a < -90f) a += 180f;
-                        localAngle = Mathf.Clamp(a, -52f, 52f);
+                        localAngle = Mathf.Clamp(a, -38f, 38f);
                         perp = new Vector2(-dir.y, dir.x).normalized;
                     }
                     float angle = pass == 0 ? localAngle : 0f;

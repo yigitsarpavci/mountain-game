@@ -56,25 +56,24 @@ namespace Mountain
             float stepX = spanX / width, stepZ = spanZ / height;
             float pxPerMetreX = width / spanX;
             float pxPerMetreZ = height / spanZ;
-            float pxScale = height / 640f;
+            float pxScale = height / 640f * 0.62f;     // lines fine enough for the map seen close up
 
             // 1. Sample MountainShape.Height on a terrain grid (capped, so it is quick).
-            int gridH = Mathf.Min(height, 240);
+            int gridH = Mathf.Min(height, 420);
             int gridW = Mathf.Min(width, Mathf.Max(2, Mathf.RoundToInt(gridH * Aspect)));
             float gStepX = spanX / gridW, gStepZ = spanZ / gridH;
             var heights = new float[(gridW + 1) * (gridH + 1)];
             float lowest = float.MaxValue, highest = float.MinValue;
-            for (int gy = 0; gy <= gridH; gy++)
+            System.Threading.Tasks.Parallel.For(0, gridH + 1, gy =>
             {
                 float wz = minZ + gy * gStepZ;
                 int row = gy * (gridW + 1);
-                for (int gx = 0; gx <= gridW; gx++)
-                {
-                    float h = MountainShape.Height(minX + gx * gStepX, wz);
-                    heights[row + gx] = h;
-                    if (h < lowest) lowest = h;
-                    if (h > highest) highest = h;
-                }
+                for (int gx = 0; gx <= gridW; gx++) heights[row + gx] = MountainShape.Height(minX + gx * gStepX, wz);
+            });
+            foreach (float h in heights)
+            {
+                if (h < lowest) lowest = h;
+                if (h > highest) highest = h;
             }
             if (highest - lowest < 1f) highest = lowest + 1f;
 
@@ -96,44 +95,29 @@ namespace Mountain
             float invTwoGStepX = 0.5f / gStepX;
             float invTwoGStepZ = 0.5f / gStepZ;
 
-            for (int y = 0; y < height; y++)
+            // The ground between the points of the grid, so that nothing drawn from it shows the grid.
+            float Ground(float gx, float gy)
+            {
+                gx = Mathf.Clamp(gx, 0f, gridW); gy = Mathf.Clamp(gy, 0f, gridH);
+                int x0 = Mathf.Min((int)gx, gridW - 1), y0 = Mathf.Min((int)gy, gridH - 1);
+                int at = y0 * (gridW + 1) + x0, over = at + gridW + 1;
+                float u = gx - x0, v = gy - y0;
+                return Mathf.Lerp(Mathf.Lerp(heights[at], heights[at + 1], u), Mathf.Lerp(heights[over], heights[over + 1], u), v);
+            }
+
+            System.Threading.Tasks.Parallel.For(0, height, y =>
             {
                 float wz = minZ + (y + 0.5f) * stepZ;
                 float fy = (y + 0.5f) * gyScale;
-                int gy0 = Mathf.Clamp((int)fy, 0, gridH - 1);
-                float ty = fy - gy0;
-                int row0 = gy0 * (gridW + 1);
-                int row1 = row0 + (gridW + 1);
-                int gyPrev = Mathf.Max(0, gy0 - 1);
-                int gyNext = Mathf.Min(gridH, gy0 + 1);
-                int rowPrev = gyPrev * (gridW + 1);
-                int rowNext = gyNext * (gridW + 1);
                 int outRow = y * width;
 
                 for (int x = 0; x < width; x++)
                 {
                     float wx = minX + (x + 0.5f) * stepX;
                     float fx = (x + 0.5f) * gxScale;
-                    int gx0 = Mathf.Clamp((int)fx, 0, gridW - 1);
-                    float tx = fx - gx0;
-
-                    // Bilinear terrain height.
-                    float h00 = heights[row0 + gx0];
-                    float h10 = heights[row0 + gx0 + 1];
-                    float h01 = heights[row1 + gx0];
-                    float h11 = heights[row1 + gx0 + 1];
-                    float h = Mathf.Lerp(Mathf.Lerp(h00, h10, tx), Mathf.Lerp(h01, h11, tx), ty);
-
-                    // Central-difference terrain slope (smooth across grid cells).
-                    int gxPrev = Mathf.Max(0, gx0 - 1);
-                    int gxNext = Mathf.Min(gridW, gx0 + 1);
-                    float dhdx0 = (heights[row0 + gxNext] - heights[row0 + gxPrev]) * invTwoGStepX;
-                    float dhdx1 = (heights[row1 + gxNext] - heights[row1 + gxPrev]) * invTwoGStepX;
-                    float dhdx = Mathf.Lerp(dhdx0, dhdx1, ty);
-
-                    float dhdz0 = (heights[rowNext + gx0] - heights[rowPrev + gx0]) * invTwoGStepZ;
-                    float dhdz1 = (heights[rowNext + gx0 + 1] - heights[rowPrev + gx0 + 1]) * invTwoGStepZ;
-                    float dhdz = Mathf.Lerp(dhdz0, dhdz1, tx);
+                    float h = Ground(fx, fy);
+                    float dhdx = (Ground(fx + 1f, fy) - Ground(fx - 1f, fy)) * invTwoGStepX;
+                    float dhdz = (Ground(fx, fy + 1f) - Ground(fx, fy - 1f)) * invTwoGStepZ;
 
                     // Unit normal.
                     float invLen = 1f / Mathf.Sqrt(dhdx * dhdx + 1f + dhdz * dhdz);
@@ -223,10 +207,8 @@ namespace Mountain
                     {
                         // The same cover the trees were planted by (ForestCover): hollowness from the
                         // height grid about 32 m round, treeline share from four points 55 m out.
-                        float around = 0f;
-                        int ring = Mathf.Max(1, Mathf.RoundToInt(32f / gStepX));
-                        around += heights[row0 + Mathf.Clamp(gx0 - ring, 0, gridW)] + heights[row0 + Mathf.Clamp(gx0 + ring, 0, gridW)];
-                        around += heights[Mathf.Clamp(gy0 - ring, 0, gridH) * (gridW + 1) + gx0] + heights[Mathf.Clamp(gy0 + ring, 0, gridH) * (gridW + 1) + gx0];
+                        float ringX = 32f / gStepX, ringZ = 32f / gStepZ;
+                        float around = Ground(fx - ringX, fy) + Ground(fx + ringX, fy) + Ground(fx, fy - ringZ) + Ground(fx, fy + ringZ);
                         float below = (map.Treeline(wx + 55f, wz) ? 1f : 0f) + (map.Treeline(wx - 55f, wz) ? 1f : 0f)
                                       + (map.Treeline(wx, wz + 55f) ? 1f : 0f) + (map.Treeline(wx, wz - 55f) ? 1f : 0f);
                         float cover = ForestCover.Density(wx, wz, ny, around * 0.25f - h, below * 0.25f);
@@ -261,7 +243,7 @@ namespace Mountain
                         (byte)Mathf.Clamp(Mathf.RoundToInt(b * 255f), 0, 255),
                         255);
                 }
-            }
+            });
 
             Vector2 WorldToPx(Vector2 world) =>
                 new((world.x - minX) * pxPerMetreX, (world.y - minZ) * pxPerMetreZ);
@@ -328,9 +310,13 @@ namespace Mountain
                 var towers = liftTowers != null && l < liftTowers.Length ? liftTowers[l] : ComputeTowers(l);
                 float halfBar = (isGondola ? 4.4f : isDrag ? 2.8f : 3.6f) * pxScale;
                 float barThick = (isDrag ? 0.95f : 1.2f) * pxScale;
+                // As many as can be told apart: set close, the line would read as a ladder.
+                var drawnAt = a;
                 for (int t = 0; t < towers.Length; t++)
                 {
                     var tp = WorldToPx(towers[t]);
+                    if ((tp - drawnAt).magnitude < 17f * pxScale) continue;
+                    drawnAt = tp;
                     DrawSegment(pixels, width, height, tp - perp * (halfBar + 0.8f * pxScale), tp + perp * (halfBar + 0.8f * pxScale),
                                 barThick + 0.9f * pxScale, cableHalo);
                     DrawSegment(pixels, width, height, tp - perp * halfBar, tp + perp * halfBar, barThick, cableDark);

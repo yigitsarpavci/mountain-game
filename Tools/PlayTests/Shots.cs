@@ -651,6 +651,43 @@ public static class Shots
             cam.transform.LookAt(middle + outward * 160f);
             await Wait(0.8f);
         }
+        else if (kind.StartsWith("skis-"))
+        {
+            // skis-<0..5>: the player standing on one kind of ski. The player's own choice is not saved over.
+            var look = m.GetComponent<RiderLook>();
+            var style = look.Style;
+            style.Skis = (SkiKind)int.Parse(kind.Substring(5));
+            m.TravelTo(1);
+            await Wait(0.8f);
+            await Press(new RiderInput { ToggleSkiPressed = true });
+            look.SetStyle(style, false);
+            await Wait(1f);
+            Time.timeScale = 0.01f;
+            cam.enabled = false;
+            var figure = m.GetComponentInChildren<RiderAnimator>() ?? m.transform.root.GetComponentInChildren<RiderAnimator>();
+            var mid = (figure.skiL.transform.position + figure.skiR.transform.position) * 0.5f;
+            var turn = Quaternion.Euler(0f, m.Heading, 0f);
+            cam.transform.position = mid + turn * new Vector3(1.2f, 1.5f, 1.7f);
+            cam.transform.LookAt(mid + turn * new Vector3(0f, 0.2f, 0.1f));
+            cam.GetComponent<Camera>().fieldOfView = 55f;
+            await Task.Delay(300);
+        }
+        else if (kind.StartsWith("shaken-"))
+        {
+            // shaken-<seconds>: that long after a hard fall, close up; says how much snow is still on the clothes.
+            m.TravelTo(1);
+            await Wait(0.7f);
+            await Press(new RiderInput { ToggleSkiPressed = true });
+            m.Heading = MountainShape.PisteHeading(0, 250f);
+            r.Override = new RiderInput { Throttle = 1 };
+            await Wait(6f);
+            m.Crash();
+            r.Override = new RiderInput();
+            await Wait(float.Parse(kind.Substring(7), System.Globalization.CultureInfo.InvariantCulture));
+            cam.distance = 2.6f; cam.height = 1.3f; cam.Orbit(150f, 0f);
+            await Wait(0.3f);
+            return kind + ": snow on clothes " + m.GetComponentInChildren<RiderAnimator>().SnowOnClothes.ToString("F2");
+        }
         else if (kind.StartsWith("char-"))
         {
             // char-<m|f>-<front|side|back|ski|face>: a close look at the player's figure.
@@ -678,6 +715,7 @@ public static class Shots
             }
             cam.GetComponent<Camera>().fieldOfView = 45f;
             await Wait(0.3f);
+ScreenCapture.CaptureScreenshot("devir/goruntuler/ekran.png"); await Task.Delay(500);      // the screen as the player sees it, edge smoothing and all
         }
         else if (kind.StartsWith("air-") || kind.StartsWith("plant-"))
         {
@@ -919,7 +957,17 @@ public static class Shots
                     if (show.Name == "Show" && show.GetParameters().Length == 1 && show.GetParameters()[0].ParameterType == typeof(GameMenu.Page)) show.Invoke(menu, new object[] { page });
             }
             else if (what == "help") PrototypeHud.OpenHelp();
-            else if (what == "map") MapView.OpenIfClosed();
+            else if (what == "map" || what == "mapold" || what == "mapall")
+            {
+                // "mapold" opened from the old town, "mapall" with all of it in the frame.
+                if (what == "mapold") { m.TravelTo(Stations.PlaceNamed(ZirveMap.OldTownName)); await Wait(0.8f); }
+                MapView.OpenIfClosed();
+                if (what == "mapall")
+                {
+                    await Task.Delay(300);
+                    typeof(MapView).GetField("viewport", Any).SetValue(Object.FindAnyObjectByType<MapView>(), MapViewport.CreateDefault());
+                }
+            }
             else if (what == "goals") MetaHubUi.Open(MetaHubUi.Tab.Challenges);
             else if (what == "daily") MetaHubUi.Open(MetaHubUi.Tab.DailyAndGhost);
             else if (what == "pass") MetaHubUi.Open(MetaHubUi.Tab.LiftPass);

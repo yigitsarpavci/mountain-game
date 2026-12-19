@@ -32,6 +32,7 @@ namespace Mountain.Tests
                     var catalog = MapCatalog.Build();
                     var view = new Rect(0f, 0f, 1280f, 840f);
                     var vp = MapViewport.CreateDefault();
+                    vp.FocusOn(new Vector2(0.5f, 0.5f), 2f, view, MapData.Aspect);     // runs and lifts are named once it is seen closer
                     catalog.EnsureLayout(view, MapData.Aspect, vp);
                     int checkedNames = 0;
 

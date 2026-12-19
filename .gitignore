@@ -31,4 +31,6 @@
 # Helper scripts are kept; their screenshots are not
 /devir/goruntuler/
 /devir/*.log
-/devir/tests.json
+/devir/tests*.json
+/devir/ajan/
+__pycache__/

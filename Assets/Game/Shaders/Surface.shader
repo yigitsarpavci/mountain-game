@@ -514,6 +514,10 @@ Shader "Mountain/Surface"
                 }
 
                 SurfaceData surface = (SurfaceData)0;
+                // Nothing is blacker than coal: black rubber, plastic and cloth still send back some 3 % of the light,
+                // enough to show their shape. Paint mixed darker than that looked like holes cut in the picture.
+                half deep = saturate(1.0h - dot(albedo, half3(0.3h, 0.5h, 0.2h)) * 22.0h) * (1.0h - metallic);
+                albedo += deep * half3(0.026h, 0.027h, 0.029h);
                 surface.albedo = saturate(albedo);
                 surface.metallic = metallic;
                 surface.smoothness = saturate(smoothness);
@@ -566,6 +570,12 @@ Shader "Mountain/Surface"
                                   && roomPoint.y > -1.0 && roomPoint.y < _MountainRoomSize.y + 0.15;
                     if (inRoom) mainLight.distanceAttenuation = 0.0h;
                 }
+
+                // Sunlit snow throws most of the day's light back up: it fills undersides, boots and the shaded side of
+                // everything standing on it. Without it dark parts sank to flat black and lost their shape.
+                half below = 0.5h - 0.5h * (half)normal.y;
+                half litSnow = saturate((half)mainLight.direction.y) * terrain.x * lerp(0.6h, 1.0h, mainLight.shadowAttenuation);
+                inputData.bakedGI += mainLight.color * half3(0.97h, 0.99h, 1.0h) * (0.72h * below * litSnow * (1.0h - indoor));
 
                 half3 colour = GlobalIllumination(giBrdf, noCoat, 0.0, inputData.bakedGI, aoFactor.indirectAmbientOcclusion,
                                                   inputData.positionWS, inputData.normalWS, inputData.viewDirectionWS,
