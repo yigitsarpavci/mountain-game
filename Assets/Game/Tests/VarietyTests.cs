@@ -52,13 +52,11 @@ namespace Mountain.Tests
         }
 
         [Test]
-        public void FlagsStreamDownwindAndStayAlmostLevelInACalm()
+        public void FlagsHangLimpInACalmAndStreamLevelInAGale()
         {
-            var blown = FlagFlutter.ClothTurn(new Vector3(0f, 0f, 14f), 3f, 0) * Vector3.right;
-            Assert.Greater(blown.z, 0.7f);
-            var limp = FlagFlutter.ClothTurn(Vector3.zero, 3f, 0) * Vector3.right;
-            Assert.Greater(limp.x, 0.9f, "still pointing the way it was set");
-            Assert.That(limp.y, Is.InRange(-0.3f, 0.05f), "a stiff panel droops only a little");
+            Assert.Greater(FlagFlutter.Hang(0f) * Mathf.Rad2Deg, 60f, "limp");
+            Assert.Less(FlagFlutter.Hang(12f) * Mathf.Rad2Deg, 6f, "streaming");
+            for (float wind = 0f; wind < 14f; wind += 0.5f) Assert.LessOrEqual(FlagFlutter.Hang(wind + 0.5f), FlagFlutter.Hang(wind));
         }
 
         [Test]

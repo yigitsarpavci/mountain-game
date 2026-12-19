@@ -55,14 +55,14 @@ namespace Mountain
         public string Label => Kind switch
         {
             RouletteKind.Straight => $"{Index}",
-            RouletteKind.Red => "Kırmızı",
-            RouletteKind.Black => "Siyah",
-            RouletteKind.Even => "Çift",
-            RouletteKind.Odd => "Tek",
+            RouletteKind.Red => GameSettings.T("Kırmızı", "Red"),
+            RouletteKind.Black => GameSettings.T("Siyah", "Black"),
+            RouletteKind.Even => GameSettings.T("Çift", "Even"),
+            RouletteKind.Odd => GameSettings.T("Tek", "Odd"),
             RouletteKind.Low => "1-18",
             RouletteKind.High => "19-36",
-            RouletteKind.Dozen => $"{Index + 1}. düzine",
-            _ => $"{Index + 1}. sütun"
+            RouletteKind.Dozen => GameSettings.T($"{Index + 1}. düzine", $"Dozen {Index + 1}"),
+            _ => GameSettings.T($"{Index + 1}. sütun", $"Column {Index + 1}")
         };
 
         /// <summary>Which place on the cloth holds the stake: see CasinoRules.SpotCount.</summary>
@@ -107,7 +107,7 @@ namespace Mountain
 
         public static string RouletteWords(int number)
         {
-            string colour = number == 0 ? "yeşil" : CasinoGames.IsRed(number) ? "kırmızı" : "siyah";
+            string colour = number == 0 ? GameSettings.T("yeşil", "green") : CasinoGames.IsRed(number) ? GameSettings.T("kırmızı", "red") : GameSettings.T("siyah", "black");
             return $"{number} {colour}";
         }
 

@@ -9,8 +9,12 @@ namespace Mountain
     /// </summary>
     public static class PokerHand
     {
-        public static readonly string[] Names =
+        public static string[] Names => GameSettings.Lang == GameSettings.Language.English ? NamesEn : NamesTr;
+
+        static readonly string[] NamesTr =
             { "Yüksek kart", "Per", "İki per", "Üçlü", "Kent", "Renk", "Full", "Kare", "Sıralı renk" };
+        static readonly string[] NamesEn =
+            { "High card", "Pair", "Two pair", "Three of a kind", "Straight", "Flush", "Full house", "Four of a kind", "Straight flush" };
 
         const int Shift = 20;
 
@@ -20,10 +24,13 @@ namespace Mountain
 
         public static string RankName(int card) => RankNames[card % 13];
 
-        static int Pack(int category, params int[] ranks)
+        static int Pack(int category, int r0, int r1 = -1, int r2 = -1, int r3 = -1, int r4 = -1)
         {
-            int value = 0;
-            for (int i = 0; i < 5; i++) value = value * 14 + (i < ranks.Length ? ranks[i] + 1 : 0);
+            int value = r0 + 1;
+            value = value * 14 + (r1 + 1);
+            value = value * 14 + (r2 + 1);
+            value = value * 14 + (r3 + 1);
+            value = value * 14 + (r4 + 1);
             return (category << Shift) + value;
         }
 
@@ -42,12 +49,29 @@ namespace Mountain
         /// <summary>The score of the best five cards among those given (five to seven).</summary>
         public static int Evaluate(IReadOnlyList<int> cards)
         {
-            var count = new int[13];
-            var suits = new int[4];
-            var suited = new int[4];
-            int all = 0;
-            foreach (int card in cards)
+            if (cards == null || cards.Count == 0) return 0;
+            if (cards.Count <= 16)
             {
+                Span<int> copy = stackalloc int[cards.Count];
+                for (int i = 0; i < cards.Count; i++) copy[i] = cards[i];
+                return EvaluateSpan(copy);
+            }
+            var fallback = new int[cards.Count];
+            for (int i = 0; i < cards.Count; i++) fallback[i] = cards[i];
+            return EvaluateSpan(fallback);
+        }
+
+        /// <summary>Zero-allocation score of the best five cards among those given (five to seven).</summary>
+        public static int EvaluateSpan(ReadOnlySpan<int> cards)
+        {
+            if (cards.Length == 0) return 0;
+            Span<int> count = stackalloc int[13];
+            Span<int> suits = stackalloc int[4];
+            Span<int> suited = stackalloc int[4];
+            int all = 0;
+            for (int i = 0; i < cards.Length; i++)
+            {
+                int card = cards[i];
                 int rank = card % 13, suit = card / 13;
                 count[rank]++;
                 suits[suit]++;
@@ -64,43 +88,53 @@ namespace Mountain
             }
 
             // Ranks ordered by how many there are, then by height.
-            var ranks = new List<int>();
+            Span<int> ranks = stackalloc int[13];
+            int rankCount = 0;
             for (int r = 12; r >= 0; r--)
-                if (count[r] > 0) ranks.Add(r);
-            ranks.Sort((a, b) => count[a] != count[b] ? count[b] - count[a] : b - a);
-            int Highest(params int[] without)
+            {
+                if (count[r] <= 0) continue;
+                int pos = rankCount++;
+                while (pos > 0 && (count[ranks[pos - 1]] < count[r] || (count[ranks[pos - 1]] == count[r] && ranks[pos - 1] < r)))
+                {
+                    ranks[pos] = ranks[pos - 1];
+                    pos--;
+                }
+                ranks[pos] = r;
+            }
+
+            static int HighestIn(ReadOnlySpan<int> count, int skip0, int skip1 = -1)
             {
                 for (int r = 12; r >= 0; r--)
-                    if (count[r] > 0 && Array.IndexOf(without, r) < 0) return r;
+                    if (count[r] > 0 && r != skip0 && r != skip1) return r;
                 return -1;
             }
 
-            if (count[ranks[0]] == 4) return Pack(7, ranks[0], Highest(ranks[0]));
-            if (count[ranks[0]] == 3 && ranks.Count > 1 && count[ranks[1]] >= 2) return Pack(6, ranks[0], ranks[1]);
+            if (count[ranks[0]] == 4) return Pack(7, ranks[0], HighestIn(count, ranks[0]));
+            if (count[ranks[0]] == 3 && rankCount > 1 && count[ranks[1]] >= 2) return Pack(6, ranks[0], ranks[1]);
             if (flush >= 0)
             {
-                var five = new List<int>();
-                for (int r = 12; r >= 0 && five.Count < 5; r--)
-                    if ((suited[flush] & (1 << r)) != 0) five.Add(r);
-                return Pack(5, five.ToArray());
+                Span<int> five = stackalloc int[5];
+                for (int i = 0; i < 5; i++) five[i] = -1;
+                int f = 0;
+                for (int r = 12; r >= 0 && f < 5; r--)
+                    if ((suited[flush] & (1 << r)) != 0) five[f++] = r;
+                return Pack(5, five[0], five[1], five[2], five[3], five[4]);
             }
             int straight = StraightTop(all);
             if (straight >= 0) return Pack(4, straight);
 
-            var best = new List<int> { ranks[0] };
-            int category;
-            if (count[ranks[0]] == 3) category = 3;
-            else if (count[ranks[0]] == 2 && ranks.Count > 1 && count[ranks[1]] == 2)
-            {
-                best.Add(ranks[1]);
-                best.Add(Highest(ranks[0], ranks[1]));
-                return Pack(2, best.ToArray());
-            }
-            else category = count[ranks[0]] == 2 ? 1 : 0;
+            if (count[ranks[0]] == 2 && rankCount > 1 && count[ranks[1]] == 2)
+                return Pack(2, ranks[0], ranks[1], HighestIn(count, ranks[0], ranks[1]));
+
+            int category = count[ranks[0]] == 3 ? 3 : count[ranks[0]] == 2 ? 1 : 0;
             int kickers = category == 3 ? 2 : category == 1 ? 3 : 4;
+            Span<int> best = stackalloc int[5];
+            for (int i = 0; i < 5; i++) best[i] = -1;
+            best[0] = ranks[0];
+            int b = 1;
             for (int r = 12; r >= 0 && kickers > 0; r--)
-                if (count[r] > 0 && r != ranks[0]) { best.Add(r); kickers--; }
-            return Pack(category, best.ToArray());
+                if (count[r] > 0 && r != ranks[0]) { best[b++] = r; kickers--; }
+            return Pack(category, best[0], best[1], best[2], best[3], best[4]);
         }
     }
 
@@ -112,7 +146,8 @@ namespace Mountain
     public class PokerGame
     {
         public const int Seats = 4;                 // you, then three others
-        public static readonly string[] SeatNames = { "Siz", "Mira", "Kaya", "Deniz" };
+        public static string[] SeatNames => GameSettings.Lang == GameSettings.Language.English ? SeatNamesEn : SeatNamesTr;
+        static readonly string[] SeatNamesTr = { "Sen", "Mira", "Kaya", "Deniz" }, SeatNamesEn = { "You", "Mira", "Kaya", "Deniz" };
         static readonly float[] Boldness = { 0f, 0.5f, 0.35f, 0.65f };
 
         public enum Street { PreFlop, Flop, Turn, River }
@@ -235,8 +270,8 @@ namespace Mountain
             for (int s = 1; s < Seats; s++)
             {
                 if (s == except || !In[s]) continue;
-                if (WillCall(s)) { Pay(s); Said[s] = "Gördü"; }
-                else { In[s] = false; Said[s] = "Pas"; }
+                if (WillCall(s)) { Pay(s); Said[s] = GameSettings.T("Gördü", "Called"); }
+                else { In[s] = false; Said[s] = GameSettings.T("Pas", "Folded"); }
             }
         }
 
@@ -244,13 +279,13 @@ namespace Mountain
         public void Check()
         {
             if (Over || ToCall > 0) return;
-            Said[0] = "Beklediniz";
+            Said[0] = GameSettings.T("Bekledin", "You checked");
             for (int s = 1; s < Seats; s++)
             {
                 if (!In[s]) continue;
-                if (!WillBet(s)) { Said[s] = "Bekledi"; continue; }
+                if (!WillBet(s)) { Said[s] = GameSettings.T("Bekledi", "Checked"); continue; }
                 Pay(s);
-                Said[s] = "Bahis açtı";
+                Said[s] = GameSettings.T("Bahis açtı", "Opened");
                 bettor = s;
                 ToCall = Stake;
                 return;                 // now it is back to you
@@ -262,7 +297,7 @@ namespace Mountain
         {
             if (Over || ToCall > 0) return;
             Pay(0);
-            Said[0] = "Bahis açtınız";
+            Said[0] = GameSettings.T("Bahis açtın", "You opened");
             OthersAnswer(0);
             NextRound();
         }
@@ -271,7 +306,7 @@ namespace Mountain
         {
             if (Over || ToCall <= 0) return;
             Pay(0);
-            Said[0] = "Gördünüz";
+            Said[0] = GameSettings.T("Gördün", "You called");
             ToCall = 0;
             OthersAnswer(bettor);
             NextRound();
@@ -282,8 +317,8 @@ namespace Mountain
             if (Over) return;
             In[0] = false;
             Folded = true;
-            Said[0] = "Pas";
-            Finish(0, "Pas geçtiniz");
+            Said[0] = GameSettings.T("Pas", "Folded");
+            Finish(0, GameSettings.T("Pas geçtin", "You folded"));
         }
 
         void NextRound()
@@ -296,7 +331,7 @@ namespace Mountain
             if (left == 0)
             {
                 Winner = 0;
-                Finish(Pot, "Herkes pas geçti: pot sizin");
+                Finish(Pot, GameSettings.T("Herkes pas geçti: pot senin", "Everyone folded: the pot is yours"));
                 return;
             }
             if (Round == Street.River)
@@ -326,13 +361,13 @@ namespace Mountain
             if (scores[0] == best)
             {
                 Winner = 0;
-                Finish(Pot / winners, winners > 1 ? $"Berabere ({name}): pot bölündü" : $"{name} ile kazandınız");
+                Finish(Pot / winners, GameSettings.T(winners > 1 ? $"Berabere ({name}): pot bölündü" : $"{name} ile kazandın", winners > 1 ? $"Tie ({name}): pot split" : $"You win with {name}"));
             }
             else
             {
                 int who = Array.FindIndex(scores, x => x == best);
                 Winner = who;
-                Finish(0, $"{SeatNames[who]} kazandı: {name}");
+                Finish(0, GameSettings.T($"{SeatNames[who]} kazandı: {name}", $"{SeatNames[who]} wins: {name}"));
             }
         }
 

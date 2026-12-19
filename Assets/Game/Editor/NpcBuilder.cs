@@ -78,20 +78,21 @@ namespace Mountain.EditorTools
             One("rope", new PoseInput { Skiing = true, Rope = 1f }, MoveKind.Ski);
 
             // Colours: jacket, trousers, trim.
-            var colours = new[]
+            var colours = new RiderLook.Palette_[]
             {
-                (new Color(0.12f, 0.32f, 0.75f), new Color(0.08f, 0.09f, 0.12f), new Color(0.9f, 0.9f, 0.92f)),
-                (new Color(0.7f, 0.08f, 0.12f), new Color(0.1f, 0.1f, 0.11f), new Color(0.12f, 0.12f, 0.14f)),
-                (new Color(0.1f, 0.45f, 0.22f), new Color(0.22f, 0.18f, 0.12f), new Color(0.95f, 0.75f, 0.1f)),
-                (new Color(0.86f, 0.66f, 0.12f), new Color(0.09f, 0.12f, 0.24f), new Color(0.1f, 0.1f, 0.1f)),
-                (new Color(0.46f, 0.18f, 0.6f), new Color(0.12f, 0.12f, 0.14f), new Color(0.12f, 0.6f, 0.57f)),
-                // Real slopes: white, grey and earth tones as much as bright colours, and light trousers too.
-                (new Color(0.9f, 0.9f, 0.88f), new Color(0.16f, 0.17f, 0.2f), new Color(0.75f, 0.12f, 0.1f)),
-                (new Color(0.34f, 0.37f, 0.4f), new Color(0.78f, 0.78f, 0.76f), new Color(0.95f, 0.45f, 0.1f)),
-                (new Color(0.55f, 0.42f, 0.28f), new Color(0.2f, 0.22f, 0.18f), new Color(0.92f, 0.88f, 0.8f)),
-                (new Color(0.08f, 0.2f, 0.32f), new Color(0.62f, 0.12f, 0.14f), new Color(0.95f, 0.95f, 0.95f)),
-                (new Color(0.84f, 0.4f, 0.5f), new Color(0.9f, 0.9f, 0.92f), new Color(0.15f, 0.15f, 0.2f))
+                // Real slopes: earth tones and blocked panels as much as bright shells, light trousers too. The fourth is the lift crew's.
+                new(null, 0, H(0x2c4a6b), H(0x1f2226), H(0xdcdad2), H(0x1d2836), 1, 0),
+                new(null, 0, H(0x8c2f22), H(0x262628), H(0x2a2a2c), H(0xe0d6c4), 4, 0),
+                new(null, 0, H(0x4c5a43), H(0x3a3128), H(0xc99a3a), H(0x2a2f27), 5, 0),
+                new(null, 0, H(0xc79a2e), H(0x232c40), H(0x262626), H(0x26282b), 1, 0),
+                new(null, 0, H(0x6a5674), H(0x26262a), H(0x6fa39a), H(0x3c3347), 7, 0),
+                new(null, 0, H(0xdedcd5), H(0x34363b), H(0xa83a2c), H(0x8f9396), 3, 0),
+                new(null, 0, H(0x6b7074), H(0xbdb9b0), H(0xd9662a), H(0x34383c), 2, 0),
+                new(null, 0, H(0xa3835c), H(0x3b4036), H(0xe6dcc8), H(0x4a3d30), 1, 0),
+                new(null, 0, H(0x23384a), H(0x7a2a2c), H(0xe9e9e6), H(0xc8ccca), 6, 0),
+                new(null, 0, H(0xcf9aa0), H(0xdcd9d4), H(0x3a3844), H(0xf0e8e0), 5, 0)
             };
+            static Color H(int rgb) => new((rgb >> 16 & 255) / 255f, (rgb >> 8 & 255) / 255f, (rgb & 255) / 255f);
             var jackets = new Material[colours.Length];
             var trousers = new Material[colours.Length];
             var trims = new Material[colours.Length];
@@ -99,11 +100,14 @@ namespace Mountain.EditorTools
             var twillTex = look.outfits[0].pants ? look.outfits[0].pants.GetTexture("_BaseMap") : null;
             for (int i = 0; i < colours.Length; i++)
             {
-                jackets[i] = material($"NpcJacket{i}", colours[i].Item1, 0.25f);
+                jackets[i] = material($"NpcJacket{i}", colours[i].jacket, 0.25f);
                 if (quiltedTex) { jackets[i].SetTexture("_BaseMap", quiltedTex); EditorUtility.SetDirty(jackets[i]); }
-                trousers[i] = material($"NpcPants{i}", colours[i].Item2, 0.18f);
+                trousers[i] = material($"NpcPants{i}", colours[i].pants, 0.18f);
                 if (twillTex) { trousers[i].SetTexture("_BaseMap", twillTex); EditorUtility.SetDirty(trousers[i]); }
-                trims[i] = material($"NpcTrim{i}", colours[i].Item3, 0.3f);
+                RiderLook.Sew(jackets[i], trousers[i], colours[i]);
+                EditorUtility.SetDirty(jackets[i]);
+                EditorUtility.SetDirty(trousers[i]);
+                trims[i] = material($"NpcTrim{i}", colours[i].accent, 0.3f);
             }
 
             // One wardrobe for every colour on each of the two figures. The figure goes by
@@ -209,9 +213,13 @@ namespace Mountain.EditorTools
                 var bVerts = baked.vertices;
                 var bNorms = baked.normals;
                 var bUvs = baked.uv;
+                // What the cloth shader draws panels and folds from.
+                var sewn = new[] { new List<Vector4>(), new List<Vector4>() };
+                skinned.sharedMesh.GetUVs(3, sewn[0]);
+                skinned.sharedMesh.GetUVs(5, sewn[1]);
                 for (int s = 0; s < baked.subMeshCount && s < worn.Length; s++)
                 {
-                    var subMesh = ExtractSubMesh(bVerts, bNorms, bUvs, baked.GetTriangles(s));
+                    var subMesh = ExtractSubMesh(bVerts, bNorms, bUvs, baked.GetTriangles(s), sewn);
                     bakedMeshes.Add(subMesh);
                     var wornMaterial = worn[s];
                     int at = groups.FindIndex(g => g.material == wornMaterial);
@@ -244,11 +252,12 @@ namespace Mountain.EditorTools
             return (mesh, materials);
         }
 
-        static Mesh ExtractSubMesh(Vector3[] srcV, Vector3[] srcN, Vector2[] srcUv, int[] tris)
+        static Mesh ExtractSubMesh(Vector3[] srcV, Vector3[] srcN, Vector2[] srcUv, int[] tris, List<Vector4>[] sewn)
         {
             var v = new List<Vector3>();
             var n = new List<Vector3>();
             var uv = new List<Vector2>();
+            var extra = new[] { new List<Vector4>(), new List<Vector4>() };
             var outTris = new int[tris.Length];
             var map = new Dictionary<int, int>();
             for (int i = 0; i < tris.Length; i++)
@@ -260,6 +269,7 @@ namespace Mountain.EditorTools
                     v.Add(srcV[old]);
                     if (srcN.Length > old) n.Add(srcN[old]);
                     if (srcUv.Length > old) uv.Add(srcUv[old]);
+                    for (int k = 0; k < 2; k++) if (sewn[k].Count > old) extra[k].Add(sewn[k][old]);
                     map[old] = idx;
                 }
                 outTris[i] = idx;
@@ -268,6 +278,7 @@ namespace Mountain.EditorTools
             m.SetVertices(v);
             if (n.Count == v.Count) m.SetNormals(n);
             if (uv.Count == v.Count) m.SetUVs(0, uv);
+            for (int k = 0; k < 2; k++) if (extra[k].Count == v.Count) m.SetUVs(3 + k * 2, extra[k]);
             m.SetTriangles(outTris, 0);
             return m;
         }

@@ -71,6 +71,62 @@ namespace Mountain
             return new SpraySample(sprayRate, cloudRate, chunkRate, carve, skid, soft, outward, upward);
         }
 
+        /// <summary>
+        /// Sink-aware snow emission for deep powder: submerged skis and shins throw thicker
+        /// lingering clouds, taller turn spray (face shots) and heavier surface-break clods.
+        /// Zero sink matches the 8-argument Evaluate(...) exactly.
+        /// </summary>
+        public static SpraySample Evaluate(float speed, float edge, float leanNorm, float slipSpeed,
+                                           float brakeAmount, float offPiste, float deepPowder, float freshSnow,
+                                           float sinkDepth)
+        {
+            var baseSample = Evaluate(speed, edge, leanNorm, slipSpeed, brakeAmount, offPiste, deepPowder, freshSnow);
+            if (sinkDepth <= 0.005f || speed < 1.2f) return baseSample;
+
+            float sinkNorm = Mathf.Clamp01(sinkDepth / 0.50f);
+            float p = Mathf.Clamp01(deepPowder);
+            float plunge = sinkNorm * Mathf.Max(p, 0.35f);
+            float fast = Mathf.InverseLerp(1.2f, 18f, speed);
+            float faceShot = FaceShotIntensity(speed, edge, leanNorm, brakeAmount, sinkDepth, p);
+
+            float sprayRate = baseSample.SprayRate * (1f + 0.55f * plunge + 0.45f * faceShot) + fast * plunge * 42f;
+            float cloudRate = baseSample.CloudRate * (1f + 0.95f * plunge + 0.60f * faceShot) + fast * plunge * 36f;
+            float chunkRate = baseSample.ChunkRate * (1f + 0.50f * plunge) + fast * plunge * 14f;
+            float outward = baseSample.OutwardSpeed * (1f + 0.20f * plunge);
+            float upward = baseSample.UpwardSpeed * (1f + 0.38f * plunge + 0.55f * faceShot) + faceShot * 1.15f;
+
+            return new SpraySample(sprayRate, cloudRate, chunkRate,
+                                   baseSample.CarveFactor, baseSample.SkidFactor,
+                                   Mathf.Max(baseSample.SoftSnow, plunge), outward, upward);
+        }
+
+        /// <summary>
+        /// Chest/face-height powder plume intensity (0..1) during banked turns or braking in deep snow.
+        /// </summary>
+        public static float FaceShotIntensity(float speed, float edge, float leanNorm, float brakeAmount,
+                                              float sinkDepth, float deepPowder)
+        {
+            float p = Mathf.InverseLerp(0.15f, 0.72f, Mathf.Clamp01(deepPowder));
+            if (p <= 0f || sinkDepth <= 0.08f || speed < 3.5f) return 0f;
+            float sunk = Mathf.InverseLerp(0.08f, 0.34f, sinkDepth);
+            float turn = Mathf.Clamp01(Mathf.Max(Mathf.Abs(edge), Mathf.Abs(leanNorm)) * 0.92f + Mathf.Clamp01(brakeAmount) * 0.72f);
+            float pace = Mathf.InverseLerp(3.5f, 16f, speed);
+            return Mathf.Clamp01(p * sunk * turn * pace);
+        }
+
+        /// <summary>
+        /// Emission rate (particles/s) for snow surface breaking around submerged boots and shins.
+        /// Active even at slow wading speeds whenever sunk into deep powder.
+        /// </summary>
+        public static float BootBreakRate(float speed, float sinkDepth, float deepPowder)
+        {
+            float p = Mathf.InverseLerp(0.15f, 0.7f, Mathf.Clamp01(deepPowder));
+            if (p <= 0f || sinkDepth <= 0.06f || speed < 0.45f) return 0f;
+            float sunk = Mathf.InverseLerp(0.06f, 0.42f, sinkDepth);
+            float pace = Mathf.InverseLerp(0.45f, 14f, speed);
+            return p * sunk * Mathf.Lerp(10f, 52f, pace);
+        }
+
         /// <summary>Emission rate for the snow fan shoved forward during a hockey stop.</summary>
         public static float BrakeFanRate(float speed, float brakeAmount, float softSnow)
         {
@@ -125,7 +181,7 @@ namespace Mountain
             return emit;
         }
 
-        /// <summary>Strict particle budget: lighter cap on WebGL 2 / mobile platforms.</summary>
+        /// <summary>Strict particle budget: lighter cap on mobile platforms.</summary>
         public static int ParticleBudget(int desktopMax, bool lightPlatform) =>
             lightPlatform ? Mathf.Max(32, Mathf.RoundToInt(desktopMax * 0.52f)) : Mathf.Max(32, desktopMax);
     }

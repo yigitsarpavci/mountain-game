@@ -8,7 +8,7 @@ namespace Mountain
     /// the runs is soft and pushes back the faster you go; sun-softened afternoon snow is
     /// heavy. Pure maths, so it can be tested.
     /// </summary>
-    public static class SnowConditions
+    public static partial class SnowConditions
     {
         public struct Feel
         {
@@ -17,6 +17,27 @@ namespace Mountain
             public float Plough;        // extra slowing that grows with speed, 1/s
             public float Ice;           // 0..1, for sound and spray
             public float Soft;          // 0..1, for sound and spray
+            public float Powder;        // 0..1, deep powder coverage
+            public float Depth;         // uncompressed powder snowpack depth, m (0 on groomed snow)
+            public float WindCrust;     // 0..1, wind-packed / breakable ridge crust
+            public float Slush;         // 0..1, wet sun-softened snow
+            public float Mogul;         // 0..1, steep-run / glade mogul bump intensity
+            public float TreeWell;      // 0..1, deep soft hollow around a spruce trunk
+            public float FrictionMu;    // physical kinetic friction coefficient (fizik.md)
+            public SnowType Type;       // dominant snow condition at this spot
+        }
+
+        /// <summary>
+        /// Uncompressed deep-powder snowpack depth in metres (0 on groomed pistes).
+        /// Cold soft snow lies deeper than sun-crust or frozen snow.
+        /// </summary>
+        public static float PackDepth(float powder, float hardness)
+        {
+            powder = Mathf.Clamp01(powder);
+            if (powder <= 0f) return 0f;
+            hardness = Mathf.Clamp01(hardness);
+            // Fades in over the first 5 % so a groomed run (powder 0, or a rounding crumb of it) has exactly no depth.
+            return Mathf.Pow(powder, 0.75f) * Mathf.Lerp(0.74f, 0.54f, hardness) * Mathf.SmoothStep(0f, 1f, powder / 0.05f);
         }
 
         /// <param name="groomed">How fully the spot is on a groomed run, 0..1.</param>
@@ -38,12 +59,17 @@ namespace Mountain
 
             var f = new Feel
             {
-                Grip = (1f - 0.42f * ice) * Mathf.Lerp(1f, 0.82f, loose) * Mathf.Lerp(1f, 0.78f, powder) * (1f - 0.1f * slush),
+                Grip = (1f - 0.42f * ice) * Mathf.Lerp(1f, 0.82f, loose) * Mathf.Lerp(1f, 0.54f, powder) * (1f - 0.1f * slush),
                 Friction = (1f - 0.25f * ice) * (1f + 0.18f * loose * (1f - hardness)) * (1f + 0.16f * slush),
-                Plough = loose * (1f - 0.7f * hardness) * 0.05f + powder * 0.07f + slush * 0.02f,
+                Plough = loose * (1f - 0.7f * hardness) * 0.05f + powder * 0.095f + slush * 0.02f,
                 Ice = ice,
-                Soft = Mathf.Max(powder, Mathf.Max(slush, loose * (1f - hardness)))
+                Soft = Mathf.Max(powder, Mathf.Max(slush, loose * (1f - hardness))),
+                Powder = powder,
+                Depth = PackDepth(powder, hardness),
+                Slush = slush,
+                Type = Classify(ice, slush, 0f, powder, 0f, 0f)
             };
+            f.FrictionMu = MuGroomed * f.Friction;
             return f;
         }
 

@@ -46,6 +46,7 @@ namespace Mountain
         public string RiseText;
         public string AltitudeText;
         public Vector2 BottomUv;
+        public Vector2 OverviewSpreadPx;        // where feet stand close together, how far the icon steps aside on the overview
         public Vector2 TopUv;
         public Vector2 MidUv;
         public Vector2 TeleportUv;
@@ -180,17 +181,11 @@ namespace Mountain
     /// </summary>
     public sealed class MapCatalog
     {
-        static readonly CultureInfo Turkish = new("tr-TR");
-
-        // Local coordinates inside VillageBuilder's village root (kept in sync with VillageBuilder.cs).
-        static readonly Vector2 CasinoVillageLocal = new(-23.6f, 22f);
-        static readonly Vector2 CafeVillageLocal = new(19f, 22f);
+        static CultureInfo Turkish => UiKit.Turkish;
 
         public MapId Id { get; private set; }
         public string MapName { get; private set; }
         public string HeaderTitle { get; private set; }
-        public string SwitchButtonText { get; private set; }
-        public string SwitchSceneName { get; private set; }
         public int MinAltitude { get; private set; }
         public int MaxAltitude { get; private set; }
         public string ElevationRangeText { get; private set; }
@@ -229,20 +224,20 @@ namespace Mountain
 
         public static string GradeDisplayName(Grade grade) => grade switch
         {
-            Grade.Blue => "Mavi Pist | Kolay",
-            Grade.Red => "Kırmızı Pist | Orta",
-            Grade.Black => "Siyah Pist | Zor",
-            Grade.Park => "Snow Park | Atlayış ve Raylar",
-            _ => "Bağlantı Yolu | Kolay"
+            Grade.Blue => GameSettings.T("Mavi Pist | Kolay", "Blue Piste | Easy"),
+            Grade.Red => GameSettings.T("Kırmızı Pist | Orta", "Red Piste | Moderate"),
+            Grade.Black => GameSettings.T("Siyah Pist | Zor", "Black Piste | Hard"),
+            Grade.Park => GameSettings.T("Snow Park | Atlayış ve Raylar", "Snow Park | Jumps and Rails"),
+            _ => GameSettings.T("Bağlantı Yolu | Kolay", "Link Road | Easy")
         };
 
         public static string GradeShortName(Grade grade) => grade switch
         {
-            Grade.Blue => "Kolay",
-            Grade.Red => "Orta",
-            Grade.Black => "Zor",
-            Grade.Park => "Park",
-            _ => "Bağlantı"
+            Grade.Blue => GameSettings.T("Kolay", "Easy"),
+            Grade.Red => GameSettings.T("Orta", "Moderate"),
+            Grade.Black => GameSettings.T("Zor", "Hard"),
+            Grade.Park => GameSettings.T("Park", "Park"),
+            _ => GameSettings.T("Bağlantı", "Link")
         };
 
         // px in the overview, north-east: clear of the gondola's foot.
@@ -277,10 +272,8 @@ namespace Mountain
             var catalog = new MapCatalog
             {
                 Id = map.Id,
-                MapName = map.Name,
-                HeaderTitle = $"{map.Name.ToUpper(Turkish)}  |  PİST HARİTASI",
-                SwitchButtonText = map.Id == MapId.Zirve ? "Bansko Haritasına Geç >" : "Zirve Dağı'na Geç >",
-                SwitchSceneName = map.Id == MapId.Zirve ? "Bansko" : "Zirve"
+                MapName = SignTranslations.Localize(map.Name),
+                HeaderTitle = GameSettings.T($"{map.Name.ToUpper(Turkish)}  |  PİST HARİTASI", $"{SignTranslations.Localize(map.Name).ToUpper(System.Globalization.CultureInfo.InvariantCulture)}  |  PISTE MAP")
             };
 
             float minAlt = float.MaxValue;
@@ -307,16 +300,16 @@ namespace Mountain
                 {
                     Kind = MapLandmarkKind.Summit,
                     StationIndex = 0,
-                    Name = map.SpawnName,
-                    ShortLabel = map.SpawnName,
-                    Subtitle = "Başlangıç | Zirve İstasyonu",
+                    Name = SignTranslations.Localize(map.SpawnName),
+                    ShortLabel = SignTranslations.Localize(map.SpawnName),
+                    Subtitle = GameSettings.T("Başlangıç | Zirve İstasyonu", "Start | Summit Station"),
                     Altitude = spawnAlt,
-                    Metric1Label = "Rakım",
+                    Metric1Label = GameSettings.T("Rakım", "Altitude"),
                     Metric1Value = FormatMetres(spawnAlt),
-                    Metric2Label = "Bölge",
-                    Metric2Value = map.Name,
-                    AltitudeText = $"Rakım: {FormatMetres(spawnAlt)}",
-                    ActionHint = "Işınlanmak için tıklayın",
+                    Metric2Label = GameSettings.T("Bölge", "Area"),
+                    Metric2Value = SignTranslations.Localize(map.Name),
+                    AltitudeText = GameSettings.T($"Rakım: {FormatMetres(spawnAlt)}", $"Altitude: {FormatMetres(spawnAlt)}"),
+                    ActionHint = GameSettings.T("Tıkla: ışınlan", "Click: teleport"),
                     Uv = uv
                 });
                 placedLabelUvs.Add(uv);
@@ -333,16 +326,16 @@ namespace Mountain
                 {
                     Kind = MapLandmarkKind.Summit,
                     StationIndex = station,
-                    Name = map.Summits[i].name,
-                    ShortLabel = map.Summits[i].name,
-                    Subtitle = "Zirve İstasyonu",
+                    Name = SignTranslations.Localize(map.Summits[i].name),
+                    ShortLabel = SignTranslations.Localize(map.Summits[i].name),
+                    Subtitle = GameSettings.T("Zirve İstasyonu", "Summit Station"),
                     Altitude = alt,
-                    Metric1Label = "Rakım",
+                    Metric1Label = GameSettings.T("Rakım", "Altitude"),
                     Metric1Value = FormatMetres(alt),
-                    Metric2Label = "Bölge",
-                    Metric2Value = map.Name,
-                    AltitudeText = $"Rakım: {FormatMetres(alt)}",
-                    ActionHint = "Işınlanmak için tıklayın",
+                    Metric2Label = GameSettings.T("Bölge", "Area"),
+                    Metric2Value = SignTranslations.Localize(map.Name),
+                    AltitudeText = GameSettings.T($"Rakım: {FormatMetres(alt)}", $"Altitude: {FormatMetres(alt)}"),
+                    ActionHint = GameSettings.T("Tıkla: ışınlan", "Click: teleport"),
                     Uv = uv
                 });
                 placedLabelUvs.Add(uv);
@@ -353,31 +346,57 @@ namespace Mountain
             float villageAlt = map.Altitude(MountainShape.VillageHeight);
             RecordAlt(villageAlt);
             var villageUv = MapData.ToMap(new Vector3(map.Village.x, MountainShape.VillageHeight, map.Village.y));
-            string villageLabel = spawnIsVillage ? map.SpawnName : "Çarşı";
+            string villageLabel = SignTranslations.Localize(map.Sites[0].Name);
             landmarks.Add(new MapLandmarkInfo
             {
                 Kind = MapLandmarkKind.Village,
                 StationIndex = spawnIsVillage ? 0 : villageStation,
-                Name = spawnIsVillage ? map.SpawnName : "Çarşı",
+                Name = villageLabel,
                 ShortLabel = villageLabel,
-                Subtitle = "Köy Merkezi | Dükkânlar ve Bar",
+                Subtitle = GameSettings.T("Köy Merkezi | Dükkânlar ve Bar", "Village Centre | Shops and Bar"),
                 Altitude = villageAlt,
-                Metric1Label = "Rakım",
+                Metric1Label = GameSettings.T("Rakım", "Altitude"),
                 Metric1Value = FormatMetres(villageAlt),
-                Metric2Label = "Hizmet",
-                Metric2Value = "Mağaza | Bar | Büfe",
-                AltitudeText = $"Rakım: {FormatMetres(villageAlt)}",
-                ActionHint = "Işınlanmak için tıklayın",
+                Metric2Label = GameSettings.T("Hizmet", "Services"),
+                Metric2Value = GameSettings.T("Mağaza | Bar | Büfe", "Shops | Bar | Snack Bar"),
+                AltitudeText = GameSettings.T($"Rakım: {FormatMetres(villageAlt)}", $"Altitude: {FormatMetres(villageAlt)}"),
+                ActionHint = GameSettings.T("Tıkla: ışınlan", "Click: teleport"),
                 Uv = villageUv,
-                // A gondola's foot sits beside the village (south of it on Bansko, south-west on Zirve):
+                // A gondola's foot sits beside the village :
                 // nudge the village icon away from it in the overview.
                 OverviewSpreadDir = spawnIsVillage ? new Vector2(0f, -1f) : VillageShift.normalized,
                 OverviewSpreadPx = spawnIsVillage ? 8f : VillageShift.magnitude
             });
             placedLabelUvs.Add(villageUv);
+            for (int i = 1; i < map.Sites.Length; i++)
+            {
+                var site = map.Sites[i];
+                float alt = map.Altitude(site.Height);
+                RecordAlt(alt);
+                var uv = MapData.ToMap(new Vector3(site.At.x, site.Height, site.At.y));
+                landmarks.Add(new MapLandmarkInfo
+                {
+                    Kind = MapLandmarkKind.Village,
+                    StationIndex = Stations.PlaceNamed(site.Name),
+                    Name = SignTranslations.Localize(site.Name),
+                    ShortLabel = SignTranslations.Localize(site.Name),
+                    Subtitle = GameSettings.T("Eski Dağ Köyü | Dükkânlar ve Bar", "Old Mountain Village | Shops and Bar"),
+                    Altitude = alt,
+                    Metric1Label = GameSettings.T("Rakım", "Altitude"),
+                    Metric1Value = FormatMetres(alt),
+                    Metric2Label = GameSettings.T("Hizmet", "Services"),
+                    Metric2Value = GameSettings.T("Mağaza | Bar | Büfe", "Shops | Bar | Snack Bar"),
+                    AltitudeText = GameSettings.T($"Rakım: {FormatMetres(alt)}", $"Altitude: {FormatMetres(alt)}"),
+                    ActionHint = GameSettings.T("Tıkla: ışınlan", "Click: teleport"),
+                    Uv = uv,
+                    OverviewSpreadDir = new Vector2(-0.75f, -0.66f),
+                    OverviewSpreadPx = 26f
+                });
+                placedLabelUvs.Add(uv);
+            }
 
             // Casino (Şanslı Ayı Kumarhanesi)
-            var casinoXZ = VillageWorldXZ(map, CasinoVillageLocal);
+            var casinoXZ = VillageWorldXZ(map, VillagePlan.Of(map.Sites[0]).Casino.At);
             var casinoUv = MapData.ToMap(new Vector3(casinoXZ.x, MountainShape.VillageHeight, casinoXZ.y));
             Vector2 casinoSpread = (casinoUv - villageUv).sqrMagnitude > 1e-8f
                 ? (casinoUv - villageUv).normalized
@@ -386,23 +405,23 @@ namespace Mountain
             {
                 Kind = MapLandmarkKind.Casino,
                 StationIndex = villageStation,
-                Name = "Şanslı Ayı Kumarhanesi",
-                ShortLabel = "Kumarhane",
-                Subtitle = "Slot | Rulet | Blackjack | Poker",
+                Name = GameSettings.T("Şanslı Ayı Kumarhanesi", "Lucky Bear Casino"),
+                ShortLabel = GameSettings.T("Kumarhane", "Casino"),
+                Subtitle = GameSettings.T("Slot | Rulet | Blackjack | Poker", "Slots | Roulette | Blackjack | Poker"),
                 Altitude = villageAlt,
-                Metric1Label = "Rakım",
+                Metric1Label = GameSettings.T("Rakım", "Altitude"),
                 Metric1Value = FormatMetres(villageAlt),
-                Metric2Label = "İkram",
-                Metric2Value = "Ücretsiz Bar",
-                AltitudeText = $"Rakım: {FormatMetres(villageAlt)}",
-                ActionHint = "Çarşıya ışınlanmak için tıklayın",
+                Metric2Label = GameSettings.T("İkram", "Treats"),
+                Metric2Value = GameSettings.T("Ücretsiz Bar", "Free Bar"),
+                AltitudeText = GameSettings.T($"Rakım: {FormatMetres(villageAlt)}", $"Altitude: {FormatMetres(villageAlt)}"),
+                ActionHint = GameSettings.T("Tıkla: çarşıya ışınlan", "Click: teleport to the market"),
                 Uv = casinoUv,
                 OverviewSpreadDir = spawnIsVillage ? new Vector2(0.92f, 0.39f) : new Vector2(casinoSpread.x, -casinoSpread.y),
                 OverviewSpreadPx = spawnIsVillage ? 32f : 28f
             });
 
             // Cafe (Kar Kafe)
-            var cafeXZ = VillageWorldXZ(map, CafeVillageLocal);
+            var cafeXZ = VillageWorldXZ(map, VillagePlan.Of(map.Sites[0]).Cafe.At);
             var cafeUv = MapData.ToMap(new Vector3(cafeXZ.x, MountainShape.VillageHeight, cafeXZ.y));
             Vector2 cafeSpread = (cafeUv - villageUv).sqrMagnitude > 1e-8f
                 ? (cafeUv - villageUv).normalized
@@ -411,16 +430,16 @@ namespace Mountain
             {
                 Kind = MapLandmarkKind.Cafe,
                 StationIndex = villageStation,
-                Name = "Kar Kafe",
-                ShortLabel = "Kar Kafe",
-                Subtitle = "Sıcak Çikolata | Salep | Banitsa",
+                Name = GameSettings.T("Kar Kafe", "Snow Cafe"),
+                ShortLabel = GameSettings.T("Kar Kafe", "Snow Cafe"),
+                Subtitle = GameSettings.T("Sıcak Çikolata | Salep | Börek", "Hot Chocolate | Salep | Pastries"),
                 Altitude = villageAlt,
-                Metric1Label = "Rakım",
+                Metric1Label = GameSettings.T("Rakım", "Altitude"),
                 Metric1Value = FormatMetres(villageAlt),
-                Metric2Label = "Konum",
-                Metric2Value = "Çarşı Terası",
-                AltitudeText = $"Rakım: {FormatMetres(villageAlt)}",
-                ActionHint = "Çarşıya ışınlanmak için tıklayın",
+                Metric2Label = GameSettings.T("Konum", "Location"),
+                Metric2Value = GameSettings.T("Çarşı Terası", "Market Terrace"),
+                AltitudeText = GameSettings.T($"Rakım: {FormatMetres(villageAlt)}", $"Altitude: {FormatMetres(villageAlt)}"),
+                ActionHint = GameSettings.T("Tıkla: çarşıya ışınlan", "Click: teleport to the market"),
                 Uv = cafeUv,
                 OverviewSpreadDir = spawnIsVillage ? new Vector2(-0.96f, 0.28f) : new Vector2(-0.45f, -0.9f),
                 OverviewSpreadPx = spawnIsVillage ? 32f : 28f
@@ -440,16 +459,16 @@ namespace Mountain
                 {
                     Kind = MapLandmarkKind.Helipad,
                     StationIndex = Stations.PlaceNamed(MapDefinition.HelipadPlace) >= 0 ? Stations.PlaceNamed(MapDefinition.HelipadPlace) : villageStation,
-                    Name = "Helikopter Pisti",
-                    ShortLabel = "Helikopter Pisti",
-                    Subtitle = "Helikopter Kalkış Noktası",
+                    Name = GameSettings.T("Helikopter Pisti", "Helipad"),
+                    ShortLabel = GameSettings.T("Helikopter Pisti", "Helipad"),
+                    Subtitle = GameSettings.T("Heli kalkışı", "Heli take-off"),
                     Altitude = padAlt,
-                    Metric1Label = "Rakım",
+                    Metric1Label = GameSettings.T("Rakım", "Altitude"),
                     Metric1Value = FormatMetres(padAlt),
-                    Metric2Label = "Erişim",
-                    Metric2Value = "F tuşuyla bin",
-                    AltitudeText = $"Rakım: {FormatMetres(padAlt)}",
-                    ActionHint = "Işınlanmak için tıklayın",
+                    Metric2Label = GameSettings.T("Erişim", "Access"),
+                    Metric2Value = GameSettings.T("F tuşuyla bin", "Board with F"),
+                    AltitudeText = GameSettings.T($"Rakım: {FormatMetres(padAlt)}", $"Altitude: {FormatMetres(padAlt)}"),
+                    ActionHint = GameSettings.T("Tıkla: ışınlan", "Click: teleport"),
                     Uv = padUv,
                     OverviewSpreadDir = spawnIsVillage ? new Vector2(0.95f, -0.30f) : new Vector2(padSpread.x, -padSpread.y),
                     OverviewSpreadPx = spawnIsVillage ? 22f : 26f
@@ -465,17 +484,17 @@ namespace Mountain
                 {
                     Kind = MapLandmarkKind.HeliDrop,
                     StationIndex = Stations.PlaceNamed(MapDefinition.HeliDropPlace),
-                    Name = "Heli-Ski İniş (Toz Kar)",
-                    ShortLabel = "Heli-Ski İniş",
-                    Subtitle = "Pist Dışı Zirve | Derin Toz Kar",
+                    Name = GameSettings.T("Heli-Ski İniş (Toz Kar)", "Heli-Ski Drop (Powder)"),
+                    ShortLabel = GameSettings.T("Heli-Ski İniş", "Heli-Ski Drop"),
+                    Subtitle = GameSettings.T("Pist Dışı Zirve | Derin Toz Kar", "Off-Piste Summit | Deep Powder"),
                     Altitude = dropAlt,
                     DropMetres = heliDropDiff,
-                    Metric1Label = "Rakım",
+                    Metric1Label = GameSettings.T("Rakım", "Altitude"),
                     Metric1Value = FormatMetres(dropAlt),
-                    Metric2Label = "İrtifa Farkı",
+                    Metric2Label = GameSettings.T("İrtifa Farkı", "Elevation Drop"),
                     Metric2Value = FormatMetres(heliDropDiff),
                     AltitudeText = $"{FormatMetres(dropAlt)} -> {FormatMetres(outletAlt)}",
-                    ActionHint = Stations.PlaceNamed(MapDefinition.HeliDropPlace) >= 0 ? "Işınlanmak için tıklayın" : "Çarşıdaki helikopterle ulaşılır",
+                    ActionHint = Stations.PlaceNamed(MapDefinition.HeliDropPlace) >= 0 ? GameSettings.T("Tıkla: ışınlan", "Click: teleport") : GameSettings.T("Çarşıdan helikopterle", "By helicopter from the market"),
                     Uv = dropUv
                 });
                 placedLabelUvs.Add(dropUv);
@@ -485,7 +504,7 @@ namespace Mountain
             for (int i = 0; i < map.Places.Length; i++)
             {
                 var place = map.Places[i];
-                if (place.name == MapDefinition.HelipadPlace || place.name == MapDefinition.HeliDropPlace) continue;
+                if (place.name == MapDefinition.HelipadPlace || place.name == MapDefinition.HeliDropPlace || System.Array.Exists(map.Sites, s => s.Name == place.name)) continue;
                 var at = MountainShape.OnSnow(place.at);
                 float alt = map.Altitude(at.y);
                 RecordAlt(alt);
@@ -522,16 +541,16 @@ namespace Mountain
                     OverviewSpreadPx = awayDir == Vector2.zero ? 0f : 30f,
                     Kind = MapLandmarkKind.Sport,
                     StationIndex = Stations.Place(i),
-                    Name = place.name,
-                    ShortLabel = place.name,
-                    Subtitle = place.about,
+                    Name = SignTranslations.Localize(place.name),
+                    ShortLabel = SignTranslations.Localize(place.name),
+                    Subtitle = MapDefinition.About(place.about),
                     Altitude = alt,
-                    Metric1Label = "Rakım",
+                    Metric1Label = GameSettings.T("Rakım", "Altitude"),
                     Metric1Value = FormatMetres(alt),
-                    Metric2Label = "Tür",
-                    Metric2Value = "Spor alanı",
-                    AltitudeText = $"Rakım: {FormatMetres(alt)}",
-                    ActionHint = "Işınlanmak için tıklayın",
+                    Metric2Label = GameSettings.T("Tür", "Type"),
+                    Metric2Value = GameSettings.T("Spor alanı", "Sports area"),
+                    AltitudeText = GameSettings.T($"Rakım: {FormatMetres(alt)}", $"Altitude: {FormatMetres(alt)}"),
+                    ActionHint = GameSettings.T("Tıkla: ışınlan", "Click: teleport"),
                     Uv = uv
                 });
                 placedLabelUvs.Add(uv);
@@ -591,11 +610,11 @@ namespace Mountain
                 {
                     LiftIndex = l,
                     StationIndex = stationIndex,
-                    Name = def.Name,
-                    BadgeText = def.Name,
+                    Name = SignTranslations.Localize(def.Name),
+                    BadgeText = SignTranslations.Localize(def.Name),
                     Kind = def.Kind,
-                    KindLabel = kindName,
-                    SubtitleText = $"{kindName}  |  {towersUv.Count} direk",
+                    KindLabel = SignTranslations.Localize(kindName),
+                    SubtitleText = GameSettings.T($"{kindName}  |  {towersUv.Count} direk", $"{SignTranslations.Localize(kindName)}  |  {towersUv.Count} towers"),
                     TowerCount = towersUv.Count,
                     LengthMetres = length,
                     BottomAltitude = botAlt,
@@ -615,6 +634,7 @@ namespace Mountain
                     placedLabelUvs.Add(midUv);
             }
             catalog.Lifts = lifts;
+            catalog.SpreadLiftIcons();
             catalog.LiftTowerWorldPoints = towerWorldAll;
 
             // 3. Build pistes with length, vertical drop, polyline UVs, and de-crowded label anchors.
@@ -682,7 +702,7 @@ namespace Mountain
 
                 var labelDir = piste.DirectionAt(labelDist);
                 var teleportUv = MapData.ToMap(Stations.Get(stationIndex).position);
-                string displayName = piste.Name.Replace('–', '-');
+                string displayName = SignTranslations.Localize(piste.Name).Replace('–', '-');
                 string badge = displayName;
 
                 pistes[p] = new MapPisteInfo
@@ -722,7 +742,7 @@ namespace Mountain
             catalog.MinAltitude = Mathf.RoundToInt(minAlt);
             catalog.MaxAltitude = Mathf.RoundToInt(maxAlt);
             catalog.ElevationRangeText = $"{FormatMetres(catalog.MinAltitude)} - {FormatMetres(catalog.MaxAltitude)}";
-            catalog.PisteSummaryText = $"{pistes.Length} pist  |  {lifts.Length} lift";
+            catalog.PisteSummaryText = GameSettings.T($"{pistes.Length} pist  |  {lifts.Length} lift", $"{pistes.Length} pistes  |  {lifts.Length} lifts");
             catalog.LandmarkLabels = new MapLabelPlacement[catalog.Landmarks.Length];
             catalog.LiftLabels = new MapLabelPlacement[lifts.Length];
             catalog.PisteLabels = new MapLabelPlacement[pistes.Length];
@@ -788,7 +808,7 @@ namespace Mountain
             // 3. Reserve all visible lift bottom station icons.
             for (int l = 0; l < Lifts.Length; l++)
             {
-                var bot = view.UvToLocal(Lifts[l].BottomUv, localView, mapAspect);
+                var bot = LiftLocalPosition(l, localView, mapAspect, view);
                 if (!InsideRect(bot, localView, 14f, 14f)) continue;
                 bool isHov = hovered.Kind == MapHoverKind.Lift && hovered.Index == l;
                 float badge = isHov ? 24f : 19f;
@@ -1103,6 +1123,52 @@ namespace Mountain
             return p;
         }
 
+        static float OverviewWeight(MapViewport view) => 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(1.25f, 2.35f, view.Zoom));
+
+        /// <summary>Screen-local position of a lift's icon: its foot, or on the overview a little aside where several feet meet.</summary>
+        public Vector2 LiftLocalPosition(int index, Rect viewport, float mapAspect, MapViewport view) =>
+            view.UvToLocal(Lifts[index].BottomUv, viewport, mapAspect) + Lifts[index].OverviewSpreadPx * OverviewWeight(view);
+
+        /// <summary>Moves lift icons that would cover each other, or a landmark, apart until none does.</summary>
+        void SpreadLiftIcons()
+        {
+            var page = new Rect(0f, 0f, 1280f, 840f);
+            var whole = MapViewport.CreateDefault();
+            var feet = new Vector2[Lifts.Length];
+            for (int l = 0; l < feet.Length; l++) feet[l] = whole.UvToLocal(Lifts[l].BottomUv, page, MapData.Aspect);
+            static Vector2 Apart(Vector2 a, Vector2 b, float gap)
+            {
+                var d = a - b;
+                float x = gap - Mathf.Abs(d.x), y = gap - Mathf.Abs(d.y);
+                if (x <= 0f || y <= 0f) return Vector2.zero;
+                return x < y ? new Vector2(d.x >= 0f ? x : -x, 0f) : new Vector2(0f, d.y >= 0f ? y : -y);
+            }
+            for (int pass = 0; pass < 200; pass++)
+            {
+                bool moved = false;
+                for (int a = 0; a < feet.Length; a++)
+                {
+                    for (int b = 0; b < a; b++)
+                    {
+                        var push = Apart(feet[a], feet[b], 21f);
+                        if (push == Vector2.zero) continue;
+                        feet[a] += push * 0.52f;
+                        feet[b] -= push * 0.52f;
+                        moved = true;
+                    }
+                    for (int i = 0; i < Landmarks.Length; i++)
+                    {
+                        var push = Apart(feet[a], LandmarkLocalPosition(i, page, MapData.Aspect, whole), 24f);
+                        if (push == Vector2.zero) continue;
+                        feet[a] += push * 1.02f;
+                        moved = true;
+                    }
+                }
+                if (!moved) break;
+            }
+            for (int l = 0; l < feet.Length; l++) Lifts[l].OverviewSpreadPx = feet[l] - whole.UvToLocal(Lifts[l].BottomUv, page, MapData.Aspect);
+        }
+
         /// <summary>
         /// Finds the closest interactive map element under a viewport-local pointer position.
         /// Priority: Landmarks -> Lift terminals & lines -> Piste labels & curves.
@@ -1147,7 +1213,7 @@ namespace Mountain
             for (int l = 0; l < Lifts.Length; l++)
             {
                 var lift = Lifts[l];
-                var bot = view.UvToLocal(lift.BottomUv, viewport, mapAspect);
+                var bot = LiftLocalPosition(l, viewport, mapAspect, view);
                 var top = view.UvToLocal(lift.TopUv, viewport, mapAspect);
                 var mid = view.UvToLocal(lift.MidUv, viewport, mapAspect);
                 float dBot = Vector2.Distance(localMouse, bot);
@@ -1202,9 +1268,9 @@ namespace Mountain
                 return new MapHover(
                     MapHoverKind.Lift, bestLift, lift.StationIndex,
                     lift.Name, lift.SubtitleText,
-                    "Uzunluk", lift.LengthText,
-                    "Yükseliş", lift.RiseText,
-                    lift.AltitudeText, "Tıkla: yakın uçtaki istasyona ışınlan",
+                    GameSettings.T("Uzunluk", "Length"), lift.LengthText,
+                    GameSettings.T("Yükseliş", "Rise"), lift.RiseText,
+                    lift.AltitudeText, GameSettings.T("Tıkla: yakın istasyona ışınlan", "Click: teleport to the nearer station"),
                     new Color(0.24f, 0.34f, 0.48f), lift.MidUv,
                     liftKind: lift.Kind);
             }
@@ -1215,9 +1281,9 @@ namespace Mountain
                 return new MapHover(
                     MapHoverKind.Piste, bestPiste, piste.StationIndex,
                     piste.Name, piste.GradeLabel,
-                    "Uzunluk", piste.LengthText,
-                    "İrtifa Farkı", piste.DropText,
-                    piste.AltitudeText, "Tıkla: ışınlan (üst kısmına tıklarsanız pist başına)",
+                    GameSettings.T("Uzunluk", "Length"), piste.LengthText,
+                    GameSettings.T("İrtifa Farkı", "Elevation Drop"), piste.DropText,
+                    piste.AltitudeText, GameSettings.T("Tıkla: pist başına ışınlan", "Click: teleport to the piste"),
                     MapData.RunColour(piste.Grade), piste.LabelUv);
             }
 

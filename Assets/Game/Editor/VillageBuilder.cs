@@ -8,17 +8,20 @@ namespace Mountain.EditorTools
     /// The village at the foot of the first lift: a street of snowy-roofed shops, a cafe
     /// terrace, a food stand, a bar, a casino and some places that are only a funny sign.
     /// </summary>
-    static class VillageBuilder
+    static partial class VillageBuilder
     {
         static Transform root;
         static System.Func<string, Color, float, Material> make;
         static Material timber, snow, packedSnow, door, post, window, lampGlow;
         static readonly List<Transform> npcSeats = new();
         static string houseFolder;
+        static float cafeDepth;
         // Hand-built look: grain, masonry and shingles drawn in code, shared by every house.
         static Material beam, masonry, ledge, shingle, deck, ice, red, green, logBark, logEnd, iron, flame, bulbRed, bulbGreen;
         static Material[] shutters;
         static Texture2D plankMap, plasterMap;
+        /// <summary>Share of the Blender snow models' triangles kept near the eye (the plainer far copies take over beyond).</summary>
+        public const float EaveShare = 0.4f, IcicleShare = 0.35f;
         static int houses;
         static readonly Dictionary<Vector3, Mesh> boxMeshes = new();
         static Mesh cone, pyramid, dome, gem, benchModel, barrelModel, trail;
@@ -45,13 +48,20 @@ namespace Mountain.EditorTools
         /// <summary>Builds the village and returns the seats where other people sit.</summary>
         public static Transform[] Build(string folder, System.Func<string, Color, float, Material> material, out CasinoFloor casinoFloor)
         {
-            make = material;
-            houseFolder = folder;
+            casinoFloor = null;
+            ShopInsides.Begin();
             npcSeats.Clear();
-            var map = MountainShape.Map;
-            root = new GameObject("Village").transform;
-            root.SetPositionAndRotation(new Vector3(map.Village.x, MountainShape.VillageHeight, map.Village.y),
-                                        Quaternion.Euler(0f, map.VillageYaw, 0f));
+            foreach (var site in MountainShape.Map.Sites) BuildOne(site, folder, material, ref casinoFloor);
+            return npcSeats.ToArray();
+        }
+
+        static void BuildOne(VillageSite site, string folder, System.Func<string, Color, float, Material> material, ref CasinoFloor casinoFloor)
+        {
+            // The two villages' houses are painted differently under the same names.
+            make = (name, colour, smooth) => material(site.OldTown && name.EndsWith("Wall") || site.OldTown && name.StartsWith("Back") ? "Old" + name : name, colour, smooth);
+            houseFolder = folder;
+            root = new GameObject(site.OldTown ? "Old Village" : "Village").transform;
+            root.SetPositionAndRotation(new Vector3(site.At.x, site.Height, site.At.y), Quaternion.Euler(0f, site.Yaw, 0f));
 
             timber = material("StationWood", new Color(0.42f, 0.26f, 0.13f), 0.1f);
             snow = material("SnowCap", new Color(0.86f, 0.9f, 0.96f), 0.1f);
@@ -63,86 +73,88 @@ namespace Mountain.EditorTools
             lampGlow = Glow(folder, "StreetGlow", new Color(0.8f, 0.76f, 0.6f), new Color(2.6f, 0.74f, 0.1f));
             Material Plaster(string name, Color c) => material(name, c, 0.05f);
 
-            // The street runs along z: +z leads to the lift. Buildings stand on both sides, facing it.
-            // The casino is a real room you walk into, set back from the street.
-            casinoFloor = CasinoBuilder.Build(root, new Vector3(-23.6f, 0f, 22f), 90f, folder, material);
+            // What stands where is in VillagePlan; +z leads to the lift.
+            var plan = VillagePlan.Of(site);
+            MakeStyles();
+            RackGear.Publish();
+            Vector3 On(Vector2 at) => new(at.x, 0f, at.y);
+            // The casino is a real room you walk into.
+            if (plan.HasCasino)
+            {
+                casinoFloor = CasinoBuilder.Build(root, On(plan.Casino.At), plan.Casino.Yaw, folder, material);
+                CasinoHouse(casinoFloor.transform, plan.OldTown);
+            }
 
-            var cafe = House(new Vector3(19f, 0f, 22f), -90f, 11f, 8f, 4.4f, Plaster("CafeWall", new Color(0.9f, 0.76f, 0.53f)),
-                             "KAR KAFE", "Sıcak çikolata • Banitsa", 0f);
-            Terrace(cafe);
+            for (int i = 0; i < plan.Houses.Length; i++)
+            {
+                var h = plan.Houses[i];
+                var house = plan.OldTown ? Townhouse(h, i) : Lodge(h, i);
+                float front = h.Depth * 0.5f;
+                if (h.Key == "CafeWall") { cafeDepth = h.Depth; Terrace(house); }
+                else if (h.Key == "ShopWall")
+                {
+                    Place(house, PlaceKind.Shop, plan.OldTown ? "Kaya Spor" : "Doruk Spor", front + 0.9f);
+                    SkiRack(house);
+                }
+                else if (h.Key == "BarWall")
+                {
+                    Place(house, PlaceKind.Bar, plan.OldTown ? "Ocakbaşı Après-Ski Bar" : "Après Lounge", front + 0.9f);
+                    foreach (float x in new[] { -4.2f, 3.4f, 4.4f }) Barrel(house, new Vector3(x, 0f, front + 0.8f + (plan.OldTown ? 0f : 0.7f)), 1f);
+                    float top = front + 0.8f + (plan.OldTown ? 0f : 0.7f);
+                    Mug(house, new Vector3(-4.3f, 0.875f, top + 0.05f));
+                    Mug(house, new Vector3(-4.05f, 0.875f, top - 0.1f));
+                }
+            }
 
-            var shop = House(new Vector3(19f, 0f, 3f), -90f, 10f, 8f, 4.2f, Plaster("ShopWall", new Color(0.24f, 0.42f, 0.54f)),
-                             "PİRİN SPOR", "Kayak • Mont • Takım", 4.6f);
-            Place(shop, PlaceKind.Shop, "Pirin Spor", 4.9f);
-            SkiRack(shop);
-
-            var bar = House(new Vector3(-19f, 0f, 3f), 90f, 11f, 8f, 4.2f, Plaster("BarWall", new Color(0.58f, 0.37f, 0.2f)),
-                            "MEHANA", "Après-Ski Bar", 4.6f);
-            Place(bar, PlaceKind.Bar, "Mehana Après-Ski Bar", 4.9f);
-            foreach (float x in new[] { -4.2f, 3.4f, 4.4f }) Barrel(bar, new Vector3(x, 0f, 4.8f), 1f);
-            Mug(bar, new Vector3(-4.3f, 0.875f, 4.85f));
-            Mug(bar, new Vector3(-4.05f, 0.875f, 4.7f));
-
-            Stand(new Vector3(11.5f, 0f, -13f), -90f);
-
-            // Places that are only a front and a name. Their doors stay shut.
-            House(new Vector3(-19f, 0f, -16f), 90f, 10f, 8f, 4.4f, Plaster("ClubWall", new Color(0.27f, 0.17f, 0.34f)),
-                  "BAR FLAMİNGO", "Karaoke • Canlı Müzik", 4.6f);
-            House(new Vector3(19f, 0f, -28f), -90f, 9f, 7.5f, 4f, Plaster("SockWall", new Color(0.5f, 0.12f, 0.2f)),
-                  "KIVILCIM", "Dağ Tekstili • Termal Giyim", 4.6f);
-            House(new Vector3(-19f, 0f, -33f), 90f, 8f, 7f, 3.8f, Plaster("BarberWall", new Color(0.62f, 0.68f, 0.64f)),
-                  "BANSKO KUAFÖR", "Saç • Bakım", 4.6f);
-            House(new Vector3(19f, 0f, -45f), -90f, 8f, 7f, 3.8f, Plaster("PharmacyWall", new Color(0.92f, 0.93f, 0.88f)),
-                  "DAĞ ECZANESİ", "İlk Yardım • Güneş Koruyucu", 4.6f);
-            House(new Vector3(-19f, 0f, 40f), 90f, 9f, 7f, 3.8f, Plaster("OfficeWall", new Color(0.76f, 0.6f, 0.4f)),
-                  "KAYIP EŞYA OFİSİ", "Her gün 09.00 - 17.00", 4.6f);
-            House(new Vector3(19f, 0f, 40f), -90f, 9f, 7f, 3.8f, Plaster("SchoolWall", new Color(0.42f, 0.56f, 0.36f)),
-                  "MASAJ & SPA", "Sporcu Masajı • Sauna", 4.6f);
-
-            BackStreets(Plaster);
-            Benches();
-            FirePit(new Vector3(-6.5f, 0f, -2f));
-            StreetLights();
-            Snowman(new Vector3(7.4f, 0f, 33f), 200f);
-            Snowman(new Vector3(-8.2f, 0f, -26f), 40f);
-
-            var arch = Child(root, "Street Arch", new Vector3(0f, 0f, 52f), 180f);
-            foreach (float x in new[] { -9f, 9f }) Box(arch, timber, new Vector3(x, 2.8f, 0f), new Vector3(0.4f, 5.6f, 0.4f), true);
-            Box(arch, timber, new Vector3(0f, 5.6f, 0f), new Vector3(19f, 1.5f, 0.25f));
-            string welcome = map.Id == MapId.Bansko ? "BANSKO ÇARŞI" : "ZİRVE KÖYÜ";
-            SignBuilder.Text(arch, welcome, new Vector3(0f, 5.6f, -0.16f), 0f, 0.9f);
-            SignBuilder.Text(arch, welcome, new Vector3(0f, 5.6f, 0.16f), 180f, 0.9f);
-            DressArch(arch, map.Id == MapId.Bansko);
-            return npcSeats.ToArray();
+            Stand(On(plan.Stand.At), plan.Stand.Yaw);
+            SkatingRink(plan.Rink);
+            Benches(plan);
+            FirePit(On(plan.FirePit.At));
+            StreetLights(plan);
+            foreach (var man in plan.Snowmen) Snowman(On(man.At), man.Yaw);
+            if (plan.OldTown)
+            {
+                Church(plan.Tower);
+                var arch = Child(root, "Street Arch", On(plan.Arch.At), plan.Arch.Yaw);
+                foreach (float x in new[] { -9f, 9f }) Box(arch, timber, new Vector3(x, 2.8f, 0f), new Vector3(0.4f, 5.6f, 0.4f), true);
+                Box(arch, timber, new Vector3(0f, 5.6f, 0f), new Vector3(19f, 1.5f, 0.25f));
+                SignBuilder.Text(arch, "TAŞKÖY", new Vector3(0f, 5.6f, -0.16f), 0f, 0.9f);
+                SignBuilder.Text(arch, "TAŞKÖY", new Vector3(0f, 5.6f, 0.16f), 180f, 0.9f);
+                DressArch(arch, true);
+            }
+            else
+            {
+                ClockMast(plan.Tower);
+                ResortGate(plan.Arch, "ZİRVE KÖYÜ");
+            }
         }
 
-        /// <summary>A second row of chalets behind each side, a skating rink and a clock tower.</summary>
-        static void BackStreets(System.Func<string, Color, Material> plaster)
+        static void SkatingRink(VillagePlan.Spot at)
         {
-            var places = new (Vector3 at, float yaw, float w, float d, float h, string name, string line, Color wall)[]
-            {
-                (new(42f, 0f, 36f), -90f, 14f, 9f, 7.2f, "OTEL PİRİN", "Konaklama • Kahvaltı", new(0.6f, 0.45f, 0.3f)),
-                (new(42f, 0f, 18f), -90f, 9f, 7.5f, 4f, "BANİTSA FIRINI", "Her gün 07.00'den itibaren", new(0.78f, 0.6f, 0.36f)),
-                (new(42f, 0f, -18f), -90f, 9f, 7.5f, 4f, "KAYAK OKULU", "Kayak ve Snowboard Dersleri", new(0.16f, 0.34f, 0.52f)),
-                (new(42f, 0f, -34f), -90f, 10f, 7.5f, 4.2f, "UYKUCU PANDA HOSTEL", "Ekonomik Konaklama", new(0.24f, 0.42f, 0.34f)),
-                (new(-44f, 0f, 38f), 90f, 10f, 8f, 4.2f, "KUTUP PİZZA", "Taş Fırın • Paket Servis", new(0.55f, 0.14f, 0.08f)),
-                (new(-44f, 0f, 20f), 90f, 9f, 7.5f, 4f, "SKİPASS GİŞESİ", "Günlük • Haftalık • Sezonluk", new(0.3f, 0.3f, 0.34f)),
-                (new(-44f, 0f, 2f), 90f, 10f, 8f, 4.2f, "TERMAL HAMAM", "Sauna • Buhar Odası", new(0.62f, 0.56f, 0.48f)),
-                (new(-44f, 0f, -17f), 90f, 9f, 7.5f, 4f, "HEDİYELİK EŞYA", "Bansko Hatıraları", new(0.4f, 0.24f, 0.4f)),
-                (new(-44f, 0f, -35f), 90f, 9f, 7.5f, 4f, "DAĞ KURTARMA", "Acil Durum: 112", new(0.7f, 0.1f, 0.08f))
-            };
-            foreach (var p in places)
-                House(p.at, p.yaw, p.w, p.d, p.h, plaster("Back" + p.name.Replace(" ", ""), p.wall), p.name, p.line, 3.2f);
-
             // The rink: a sheet of ice inside low boards, with a way in.
-            var rink = Child(root, "Skating Rink", new Vector3(34f, 0f, 1f), 0f);
-            var rinkIce = make("RinkIce", new Color(0.55f, 0.75f, 0.9f), 0.93f);
+            var rink = Child(root, "Skating Rink", new Vector3(at.At.x, 0f, at.At.y), at.Yaw);
+            var rinkIce = make("RinkIce", Color.white, 0.82f);
+            rinkIce.SetTexture("_BaseMap", RinkIceTexture());
+            UnityEditor.EditorUtility.SetDirty(rinkIce);
+            var white = make("RinkBoard", new Color(0.86f, 0.88f, 0.9f), 0.35f);
+            var kick = make("RinkKick", new Color(0.86f, 0.68f, 0.12f), 0.3f);
             var boards = make("StallRed", new Color(0.66f, 0.08f, 0.07f), 0.1f);
             Box(rink, rinkIce, new Vector3(0f, 0.025f, 0f), new Vector3(11f, 0.04f, 19f));
             foreach (float x in new[] { -5.6f, 5.6f })
             foreach (float z in new[] { -5.6f, 5.6f })
-                Box(rink, boards, new Vector3(x, 0.45f, z), new Vector3(0.18f, 0.9f, 7.8f), true);
-            foreach (float z in new[] { -9.6f, 9.6f }) Box(rink, boards, new Vector3(0f, 0.45f, z), new Vector3(11.4f, 0.9f, 0.18f), true);
+                Panel(new Vector3(x, 0f, z), 7.8f, false);
+            foreach (float z in new[] { -9.6f, 9.6f }) Panel(new Vector3(0f, 0f, z), 11.4f, true);
+            // White boards on posts: a yellow kick strip at the ice, a red rail on top, a joint every couple of metres.
+            void Panel(Vector3 foot, float length, bool crossways)
+            {
+                Vector3 Size(float along, float high, float thick) => crossways ? new Vector3(along, high, thick) : new Vector3(thick, high, along);
+                Vector3 At(float along, float y) => foot + (crossways ? new Vector3(along, y, 0f) : new Vector3(0f, y, along));
+                Box(rink, white, At(0f, 0.45f), Size(length, 0.9f, 0.14f), true);
+                Box(rink, kick, At(0f, 0.12f), Size(length, 0.2f, 0.17f));
+                Box(rink, boards, At(0f, 0.84f), Size(length, 0.1f, 0.2f));
+                int posts = Mathf.RoundToInt(length / 1.95f);
+                for (int i = 0; i <= posts; i++) Box(rink, boards, At((i / (float)posts - 0.5f) * (length - 0.08f), 0.44f), Size(0.07f, 0.86f, 0.19f));
+            }
             SignBuilder.Text(rink, "BUZ PİSTİ", new Vector3(-5.71f, 0.48f, 5.6f), 90f, 0.34f);
             // Snow along the top of the boards and a lamp at each corner.
             foreach (float x in new[] { -5.6f, 5.6f })
@@ -152,8 +164,52 @@ namespace Mountain.EditorTools
             }
             foreach (float z in new[] { -9.6f, 9.6f }) Box(rink, snow, new Vector3(0f, 0.93f, z), new Vector3(11.4f, 0.07f, 0.22f));
 
-            // A clock tower to find your way home by.
-            var tower = Child(root, "Clock Tower", new Vector3(0f, 0f, -62f), 0f);
+        }
+
+        /// <summary>Skated ice: cloudy blue-white, cut all over by blades, with shavings swept towards the boards.</summary>
+        static Texture2D RinkIceTexture()
+        {
+            const int wide = 512, high = 1024;
+            var random = new System.Random(77);
+            float R(float low, float top) => low + (float)random.NextDouble() * (top - low);
+            var light = new float[wide * high];
+            for (int y = 0; y < high; y++)
+            for (int x = 0; x < wide; x++)
+            {
+                float u = x / (float)wide, v = y / (float)high;
+                float cloud = Mathf.PerlinNoise(u * 4f + 2f, v * 7f + 9f) * 0.6f + Mathf.PerlinNoise(u * 13f, v * 23f + 4f) * 0.4f;
+                float rim = Mathf.Min(Mathf.Min(u, 1f - u) * 11f, Mathf.Min(v, 1f - v) * 19f);         // m from the boards
+                float swept = Mathf.Clamp01(1f - rim / (0.35f + 0.5f * Mathf.PerlinNoise(u * 18f + 30f, v * 30f)));
+                light[y * wide + x] = 0.28f + cloud * 0.3f + swept * 0.45f;
+            }
+            for (int i = 0; i < 1500; i++)
+            {
+                // A long shallow curve, as a skater leaves.
+                float px = R(0f, wide), py = R(0f, high), way = R(0f, 6.283f), bend = R(-0.012f, 0.012f), strong = R(0.05f, 0.26f);
+                int length = random.Next(40, 260);
+                for (int k = 0; k < length; k++, way += bend)
+                {
+                    px += Mathf.Cos(way); py += Mathf.Sin(way);
+                    int ix = (int)px, iy = (int)py;
+                    if (ix < 0 || iy < 0 || ix >= wide || iy >= high) break;
+                    light[iy * wide + ix] += strong * Mathf.Sin(Mathf.PI * k / length);
+                }
+            }
+            var deep = new Color(0.40f, 0.60f, 0.74f); var pale = new Color(0.90f, 0.95f, 0.98f);
+            var pixels = new Color[light.Length];
+            for (int i = 0; i < pixels.Length; i++) pixels[i] = Color.Lerp(deep, pale, light[i]);
+            var texture = new Texture2D(wide, high, TextureFormat.RGB24, true) { name = "RinkIce", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear, anisoLevel = 8 };
+            texture.SetPixels(pixels);
+            texture.Apply(true);
+            string path = $"{houseFolder}/RinkIceTexture.asset";
+            UnityEditor.AssetDatabase.DeleteAsset(path);
+            UnityEditor.AssetDatabase.CreateAsset(texture, path);
+            return texture;
+        }
+
+        /// <summary>A stone tower with a clock on each side, to find your way home by.</summary>
+        static void Tower(Transform tower, bool bell)
+        {
             Solid(tower, "Shaft", new Vector3(0f, 5f, 0f), new Vector3(3.6f, 10f, 3.6f));
             Tiled(tower, masonry, new Vector3(0f, 5f, 0f), new Vector3(3.6f, 10f, 3.6f));
             // The plinth stops either side of the door, which would otherwise lose its lower 0.9 m behind it.
@@ -170,7 +226,7 @@ namespace Mountain.EditorTools
             // An arched door and two slit windows facing up the street.
             Box(tower, door, new Vector3(0f, 1.15f, 1.83f), new Vector3(1.2f, 2.3f, 0.08f));
             Rod(tower, door, new Vector3(0f, 2.3f, 1.82f), 1.2f, 0.08f, Quaternion.Euler(90f, 0f, 0f));
-            foreach (float y in new[] { 4.6f, 7.2f })
+            foreach (float y in new[] { 4.6f, 6.6f })
             {
                 Box(tower, window, new Vector3(0f, y, 1.82f), new Vector3(0.34f, 0.9f, 0.06f));
                 Box(tower, snow, new Vector3(0f, y - 0.52f, 1.9f), new Vector3(0.6f, 0.1f, 0.24f));
@@ -192,12 +248,13 @@ namespace Mountain.EditorTools
             Box(tower, iron, new Vector3(0.18f, 15.62f, 0f), new Vector3(0.55f, 0.2f, 0.03f));
             Shape(tower, shutters[3], gem, new Vector3(0f, 15.92f, 0f), Quaternion.identity, Vector3.one * 0.14f);
 
-            // Lamps down the back lanes.
-            for (float z = -42f; z <= 44f; z += 17f)
-            foreach (float x in new[] { -37.2f, 27.5f })
+            if (!bell) return;
+            // Louvred openings where the bell hangs, over each clock.
+            foreach (float turn in new[] { 0f, 90f, 180f, 270f })
             {
-                if (x < 0f && z > 6f && z < 38f) continue;      // the casino's back wall is there
-                Lamp(root, new Vector3(x, 0f, z), 3.4f);
+                var side = Quaternion.Euler(0f, turn, 0f);
+                for (int i = 0; i < 5; i++)
+                    Box(tower, door, side * new Vector3(0f, 8.1f + i * 0.28f, 1.84f), new Vector3(1.1f, 0.16f, 0.12f)).localRotation = side * Quaternion.Euler(28f, 0f, 0f);
             }
         }
 
@@ -222,168 +279,33 @@ namespace Mountain.EditorTools
         }
 
         /// <summary>
-        /// A chalet. Its local +z is the front, where the door and sign are. Every house takes
-        /// one of three rooflines: a long roof with dormers, a gable to the street with a
-        /// balcony, or a half-timbered house.
+        /// The name on a board over the door: painted planks on two iron brackets, with two small shaded lamps that only
+        /// light up after dark. "face" is how far out the wall behind it is.
         /// </summary>
-        static Transform House(Vector3 position, float yaw, float width, float depth, float height, Material wall,
-                               string name, string tagline, float path)
+        static void SignBoard(Transform house, string name, string tagline, float signY, float face, float signWidth, float size)
         {
-            var house = Child(root, name, position, yaw);
-            var random = new System.Random(41 + houses * 17);
-            bool tall = height > 6f;
-            int style = tall ? 0 : houses % 3;
-            houses++;
-            bool streetGable = style == 1;      // planked walls and the gable end to the street
-            wall.SetTexture("_BaseMap", streetGable ? plankMap : plasterMap);
-            wall.SetTextureScale("_BaseMap", Vector2.one / (streetGable ? 1.6f : 2.4f));
-            var paint = shutters[houses % shutters.Length];
-            float front = depth * 0.5f;
-            float signY = Mathf.Min(height - 0.65f, 3.55f), signWidth = width * 0.82f;
-
-            // A footing of rough stone with a timber sill on it. Both stop either side of the
-            // door: run straight across, they stood in front of its lower metre, and the door
-            // looked 1.4 m high.
-            Tiled(house, masonry, new Vector3(0f, 0.5f, -0.1f), new Vector3(width + 0.3f, 1f, depth + 0.1f));
-            Tiled(house, beam, new Vector3(0f, 1.03f, -0.08f), new Vector3(width + 0.22f, 0.1f, depth + 0.06f));
-            const float doorway = 1.0f;     // half the width of the door and its frame
-            foreach (float s in new[] { -1f, 1f })
-            {
-                float stone = (width + 0.3f) * 0.5f - doorway, sill = (width + 0.22f) * 0.5f - doorway;
-                Tiled(house, masonry, new Vector3(s * (doorway + stone * 0.5f), 0.5f, front + 0.05f), new Vector3(stone, 1f, 0.2f));
-                Tiled(house, beam, new Vector3(s * (doorway + sill * 0.5f), 1.03f, front + 0.03f), new Vector3(sill, 0.1f, 0.16f));
-            }
-            // What stops people is a plain box the size of the walls.
-            Solid(house, "Walls", new Vector3(0f, height * 0.5f, 0f), new Vector3(width, height, depth));
-            Tiled(house, wall, new Vector3(0f, height * 0.5f, 0f), new Vector3(width, height, depth));
-            // One box round the whole chalet, roof and all, that the camera will not enter.
-            var shell = new GameObject("Camera Shell");
-            shell.transform.SetParent(house, false);
-            shell.transform.localPosition = new Vector3(0f, (height + 1.6f) * 0.5f, 0.15f);
-            var keepOut = shell.AddComponent<BoxCollider>();
-            keepOut.size = new Vector3(width + 0.5f, height + 1.6f, depth + 0.55f);
-            keepOut.isTrigger = false;
-            shell.AddComponent<CameraBlocker>();
-            shell.AddComponent<Barrier>();
-
-            // The roof is built with its ridge along its own x; turned for a gable to the street.
-            var frame = Child(house, "Roof", Vector3.zero, streetGable ? 90f : 0f);
-            float rise = streetGable ? Mathf.Clamp(width * 0.23f, 2f, 2.5f) : 1.8f + (float)random.NextDouble() * 0.45f;
-            Roof(frame, streetGable ? depth : width, streetGable ? width : depth, streetGable ? 0.8f : 0.55f,
-                 streetGable ? 0.55f : 0.8f, height, rise, wall, streetGable, signWidth * 0.5f + 0.15f, random);
-            Chimney(frame, new Vector3((streetGable ? depth : width) * (random.Next(2) == 0 ? 0.28f : -0.28f), height,
-                                       -(streetGable ? width : depth) * 0.2f), rise * 0.62f + 0.95f);
-
-            // Timber framing: a plate under the eaves and posts at the corners.
-            foreach (float z in new[] { -front - 0.03f, front + 0.03f })
-                Tiled(house, beam, new Vector3(0f, height - 0.09f, z), new Vector3(width + 0.16f, 0.18f, 0.1f));
-            foreach (float x in new[] { -width * 0.5f - 0.03f, width * 0.5f + 0.03f })
-                Tiled(house, beam, new Vector3(x, height - 0.09f, 0f), new Vector3(0.1f, 0.18f, depth + 0.16f));
-            foreach (float x in new[] { -width * 0.5f + 0.2f, width * 0.5f - 0.2f })
-                Tiled(house, beam, new Vector3(x, height * 0.5f, front + 0.06f), new Vector3(0.26f, height, 0.16f));
-            foreach (float x in new[] { -width * 0.5f + 0.07f, width * 0.5f - 0.07f })
-                Tiled(house, beam, new Vector3(x, height * 0.5f, -front + 0.07f), new Vector3(0.22f, height, 0.22f));
-            if (streetGable)
-            {
-                // Log ends crossing at the corners.
-                int courses = Mathf.FloorToInt((height - 1.4f) / 0.34f);
-                for (int i = 0; i < courses; i++)
-                foreach (float x in new[] { -1f, 1f })
-                foreach (float z in new[] { -1f, 1f })
-                {
-                    bool alongX = i % 2 == 0;
-                    var at = new Vector3(x * (width * 0.5f + (alongX ? 0.14f : -0.1f)), 1.3f + i * 0.34f, z * (front + (alongX ? -0.1f : 0.14f)));
-                    var turn = alongX ? Quaternion.Euler(0f, 0f, 90f) : Quaternion.Euler(90f, 0f, 0f);
-                    Rod(house, beam, at, 0.26f, 0.34f, turn);
-                    Rod(house, logEnd, at + (alongX ? new Vector3(x * 0.175f, 0f, 0f) : new Vector3(0f, 0f, z * 0.175f)), 0.2f, 0.015f, turn);
-                }
-            }
-
-            FrontDoor(house, front, paint);
-            float pane = Mathf.Min(width * 0.17f, 1.7f);
-            var face = Child(house, "Front", new Vector3(0f, 0f, front), 0f);
-            foreach (float x in new[] { -width * 0.31f, width * 0.31f }) Window(face, x, 1.75f, pane, 1.2f, paint, true);
-
-            // Windows round the sides and back, which are seen from the lanes.
-            var back = Child(house, "Back", new Vector3(0f, 0f, -front), 180f);
-            foreach (float x in new[] { -width * 0.27f, width * 0.27f }) Window(back, x, 2.05f, 1.2f, 1.15f, paint, false);
-            var sides = new[]
-            {
-                Child(house, "Left", new Vector3(-width * 0.5f, 0f, 0f), -90f),
-                Child(house, "Right", new Vector3(width * 0.5f, 0f, 0f), 90f)
-            };
-            foreach (var side in sides)
-            {
-                foreach (float x in new[] { -depth * 0.23f, depth * 0.23f })
-                {
-                    Window(side, x, 2.15f, 1.05f, 1.05f, paint, false);
-                    if (tall) Window(side, x, 5.3f, 1.05f, 1.2f, paint, false);
-                }
-                if (style == 2) HalfTimber(side, depth, height);
-            }
-            if (style == 2) HalfTimber(back, width, height);
-
-            if (streetGable)
-            {
-                Window(face, 0f, height + 1.15f, 1.1f, 0.85f, paint, false);
-                Balcony(face, height + 0.45f, Mathf.Min(width * 0.38f, 3.6f), 0.55f);
-            }
-            if (tall)
-            {
-                foreach (float x in new[] { -0.36f, -0.12f, 0.12f, 0.36f }) Window(face, x * width, 5.65f, 1.3f, 1.4f, paint, false);
-                Balcony(face, 4.55f, width * 0.92f, 0.75f);
-            }
-            else if (style == 0)
-                foreach (float x in new[] { -width * 0.24f, width * 0.24f }) Dormer(house, x, depth, height, rise, wall, paint);
-
-            // The name on a board over the door: painted planks on two iron brackets, with two
-            // small shaded lamps that only light up after dark.
             var planks = make("SignWood", Color.white, 0.05f);
             planks.SetTexture("_BaseMap", SignBuilder.WoodTexture(houseFolder));
             for (int plank = 0; plank < 3; plank++)
-                Box(house, planks, new Vector3((plank % 2) * 0.03f - 0.015f, signY - 0.38f + plank * 0.38f, front + 0.2f),
-                    new Vector3(signWidth - (plank % 2) * 0.12f, 0.36f, 0.09f));
+                Box(house, planks, new Vector3((plank % 2) * 0.03f - 0.015f, signY + (plank - 1) * 0.38f * size, face + 0.14f),
+                    new Vector3(signWidth - (plank % 2) * 0.12f, 0.36f * size, 0.09f));
             foreach (float x in new[] { -signWidth * 0.5f - 0.02f, signWidth * 0.5f + 0.02f })
-                Box(house, beam, new Vector3(x, signY, front + 0.2f), new Vector3(0.1f, 1.22f, 0.13f));
-            foreach (float x in new[] { -signWidth * 0.4f, signWidth * 0.4f })
-                Box(house, iron, new Vector3(x, signY + 0.66f, front + 0.14f), new Vector3(0.05f, 0.18f, 0.26f));
+                Box(house, beam, new Vector3(x, signY, face + 0.14f), new Vector3(0.1f, 1.22f * size, 0.13f));
             foreach (float x in new[] { -signWidth * 0.26f, signWidth * 0.26f })
             {
-                Rail(house, iron, new Vector3(x, signY + 0.72f, front), new Vector3(x, signY + 0.77f, front + 0.4f), 0.035f);
-                Box(house, iron, new Vector3(x, signY + 0.74f, front + 0.42f), new Vector3(0.26f, 0.07f, 0.17f));
-                Box(house, lampGlow, new Vector3(x, signY + 0.69f, front + 0.42f), new Vector3(0.14f, 0.04f, 0.09f));
+                Rail(house, iron, new Vector3(x, signY + 0.7f * size, face), new Vector3(x, signY + 0.75f * size, face + 0.36f), 0.035f);
+                Box(house, iron, new Vector3(x, signY + 0.72f * size, face + 0.38f), new Vector3(0.26f, 0.07f, 0.17f));
+                Box(house, lampGlow, new Vector3(x, signY + 0.72f * size - 0.05f, face + 0.38f), new Vector3(0.14f, 0.04f, 0.09f));
             }
-            Box(house, snow, new Vector3(0f, signY + 0.6f, front + 0.2f), new Vector3(signWidth - 0.1f, 0.06f, 0.14f));
+            Box(house, snow, new Vector3(0f, signY + 0.6f * size, face + 0.14f), new Vector3(signWidth - 0.1f, 0.06f, 0.14f));
             // Text is read looking along its own +z, so it faces back out of the front.
-            SignBuilder.Text(house, name, new Vector3(0f, signY + 0.2f, front + 0.27f), 180f, Mathf.Min(0.62f, signWidth / (name.Length * 0.62f)));
-            SignBuilder.Text(house, tagline, new Vector3(0f, signY - 0.3f, front + 0.27f), 180f, Mathf.Min(0.3f, signWidth / (tagline.Length * 0.55f)));
-
-            // Snow banked against the walls, wood laid in for the winter and odds and ends.
-            foreach (float x in new[] { -width * 0.47f, width * 0.47f })
-                Mound(house, new Vector3(x, 0f, front + 0.35f), new Vector3(0.95f, 0.45f + (float)random.NextDouble() * 0.25f, 0.6f));
-            for (float x = -width * 0.4f; x <= width * 0.4f; x += 1.7f)
-                Mound(back, new Vector3(x, 0f, 0.25f), new Vector3(1.25f, 0.35f + (float)random.NextDouble() * 0.5f, 0.75f));
-            int woodSide = random.Next(2);
-            Firewood(sides[woodSide], (float)random.NextDouble() - 0.5f, 7 + random.Next(4));
-            var other = sides[1 - woodSide];
-            Mound(other, new Vector3(-depth * 0.34f, 0f, 0.3f), new Vector3(1.3f, 0.6f, 0.7f));
-            if (random.Next(2) == 0)
-            {
-                Barrel(other, new Vector3(depth * 0.2f, 0f, 0.55f), 1f);
-                Barrel(other, new Vector3(depth * 0.2f + 0.72f, 0f, 0.5f), 0.8f);
-            }
-            else
-            {
-                Sled(other, new Vector3(depth * 0.12f, 0f, 0.34f));
-                Crate(other, new Vector3(depth * 0.36f, 0f, 0.5f), 0.6f, 14f);
-            }
-            if (path > 0f) Footpath(house, front, path, random);
-            return house;
+            SignBuilder.Text(house, name, new Vector3(0f, signY + 0.2f * size, face + 0.21f), 180f, 0.62f * size, signWidth * 0.9f);
+            SignBuilder.Text(house, tagline, new Vector3(0f, signY - 0.3f * size, face + 0.21f), 180f, 0.3f * size, signWidth * 0.9f);
         }
 
-        /// <summary>A pitched roof thick with snow, its ridge along the frame's x, with the two gable ends.</summary>
         static void Roof(Transform frame, float length, float span, float endOver, float eaveOver, float height, float rise,
-                         Material wall, bool streetGable, float clearOfSign, System.Random random)
+                         Material wall, bool streetGable, float clearOfSign, System.Random random,
+                         Material cover, float bareShare)
         {
             float half = span * 0.5f + eaveOver, ridge = length + endOver * 2f;
             float slope = Mathf.Atan2(rise, half) * Mathf.Rad2Deg, run = Mathf.Sqrt(half * half + rise * rise);
@@ -392,17 +314,18 @@ namespace Mountain.EditorTools
             {
                 var tilt = Quaternion.Euler(side * slope, 0f, 0f);
                 var at = new Vector3(0f, height + rise * 0.5f, side * half * 0.5f);
-                Tiled(frame, shingle, at, new Vector3(ridge, 0.18f, run)).localRotation = tilt;
-                var white = at + new Vector3(0f, 0.2f, 0f);
-                float cover = run - 0.32f;
-                Box(frame, snow, white, new Vector3(ridge - 0.2f, 0.2f, cover)).localRotation = tilt;
+                Tiled(frame, cover, at, new Vector3(ridge, 0.18f, run)).localRotation = tilt;
+                // The snow has slid off the lowest part, where the tiles show.
+                float bare = run * bareShare, deep = run - 0.32f - bare;
+                var white = at + new Vector3(0f, 0.2f, 0f) - tilt * new Vector3(0f, 0f, side * bare * 0.5f);
+                Box(frame, snow, white, new Vector3(ridge - 0.2f, 0.2f, deep)).localRotation = tilt;
                 // The snow ends in a soft rounded lip over the eaves.
-                var lip = white + tilt * new Vector3(0f, -0.01f, side * cover * 0.5f);
+                var lip = white + tilt * new Vector3(0f, -0.01f, side * deep * 0.5f);
                 if (eaveSnow)
                 {
                     // A cornice that bulges over the edge and sags in tongues, a metre at a time.
                     // The model reaches out along its -z and runs from x = -1 to 0.
-                    var end = white + tilt * new Vector3(0f, 0f, side * cover * 0.5f);
+                    var end = white + tilt * new Vector3(0f, 0f, side * deep * 0.5f);
                     float along = ridge - 0.2f;
                     int pieces = Mathf.Max(1, Mathf.RoundToInt(along));
                     float each = along / pieces;
@@ -600,37 +523,6 @@ namespace Mountain.EditorTools
             }
         }
 
-        /// <summary>A little gabled window standing out of the front slope.</summary>
-        static void Dormer(Transform house, float x, float depth, float height, float rise, Material wall, Material paint)
-        {
-            float half = depth * 0.5f + 0.8f, front = half * 0.52f;
-            float foot = height + rise * (1f - front / half) + 0.16f;
-            Tiled(house, wall, new Vector3(x, foot + 0.32f, front - 0.6f), new Vector3(1.25f, 0.8f, 1.2f));
-            var face = Child(house, "Dormer", new Vector3(x, 0f, front), 0f);
-            Window(face, 0f, foot + 0.38f, 0.62f, 0.5f, paint, false);
-            var cap = Prism(new[] { new Vector2(-0.64f, 0f), new Vector2(0.64f, 0f), new Vector2(0f, 0.42f) }, 0.08f);
-            Shape(house, deck, cap, new Vector3(x, foot + 0.72f, front - 0.04f), Quaternion.Euler(0f, 90f, 0f), Vector3.one);
-            foreach (float side in new[] { -1f, 1f })
-            {
-                var tilt = Quaternion.Euler(0f, 0f, -side * 33f);
-                var at = new Vector3(x + side * 0.39f, foot + 0.95f, front - 0.55f);
-                Tiled(house, shingle, at, new Vector3(0.95f, 0.08f, 1.45f)).localRotation = tilt;
-                Box(house, snow, at + new Vector3(0f, 0.1f, -0.02f), new Vector3(0.88f, 0.13f, 1.36f)).localRotation = tilt;
-            }
-        }
-
-        static void HalfTimber(Transform face, float width, float height)
-        {
-            Tiled(face, beam, new Vector3(0f, 1.28f, 0.035f), new Vector3(width, 0.12f, 0.07f));
-            Tiled(face, beam, new Vector3(0f, 2.95f, 0.035f), new Vector3(width, 0.12f, 0.07f));
-            Tiled(face, beam, new Vector3(0f, (height + 1f) * 0.5f, 0.04f), new Vector3(0.14f, height - 1f, 0.07f));
-            foreach (float side in new[] { -1f, 1f })
-            {
-                Rail(face, beam, new Vector3(side * 0.12f, 3f, 0.04f), new Vector3(side * width * 0.2f, height - 0.15f, 0.04f), 0.1f);
-                Rail(face, beam, new Vector3(side * (width * 0.5f - 0.15f), 3f, 0.04f), new Vector3(side * width * 0.3f, height - 0.15f, 0.04f), 0.1f);
-            }
-        }
-
         /// <summary>Split logs stacked against a wall between two stakes, their ends outward.</summary>
         static void Firewood(Transform face, float x, int across)
         {
@@ -716,9 +608,10 @@ namespace Mountain.EditorTools
                 Shape(parent, snow, dome, at, Quaternion.Euler(0f, spin % 14f - 7f, 0f), size);
                 return;
             }
-            // Each drift its own way round: they lean away from a wind, so turning them hides the repeat.
+            // Turned end for end and a few degrees, never across: most lie along a wall, and one turned across it
+            // came through to the other side (heaps of snow on the casino's carpet).
             int pick = Mathf.Abs(Mathf.RoundToInt(spin)) % drifts.Length;
-            Shape(parent, snow, drifts[pick] ? drifts[pick] : dome, at + Vector3.down * 0.02f, Quaternion.Euler(0f, spin % 360f, 0f), size);
+            Shape(parent, snow, drifts[pick] ? drifts[pick] : dome, at + Vector3.down * 0.02f, Quaternion.Euler(0f, (pick % 2 == 0 ? 0f : 180f) + spin % 12f - 6f, 0f), size);
         }
 
         static void Icicle(Transform parent, Vector3 top, float drop) =>
@@ -791,7 +684,7 @@ namespace Mountain.EditorTools
         /// <summary>Tables outside the cafe. Half the chairs are free; others are taken.</summary>
         static void Terrace(Transform cafe)
         {
-            float front = 4f;
+            float front = cafeDepth * 0.5f;
             Tiled(cafe, deck, new Vector3(0f, 0.03f, front + 3.4f), new Vector3(11f, 0.06f, 6.2f));
             // Tubs of fir along the ends of the deck, and lamps at its outer corners.
             foreach (float x in new[] { -5.25f, 5.25f })
@@ -858,22 +751,19 @@ namespace Mountain.EditorTools
                     .localRotation = Quaternion.Euler(12f, 0f, 0f);
             foreach (float x in new[] { -1.4f, 1.4f }) Box(stall, beam, new Vector3(x, 2.86f, 0f), new Vector3(0.08f, 0.34f, 0.08f));
             Box(stall, door, new Vector3(0f, 3.04f, 0f), new Vector3(3.4f, 0.55f, 0.1f));
-            SignBuilder.Text(stall, "BÜFE  •  SOSİS & BANİTSA", new Vector3(0f, 3.04f, 0.07f), 180f, 0.28f);
+            SignBuilder.Text(stall, "BÜFE  •  SOSİS & BÖREK", new Vector3(0f, 3.04f, 0.07f), 180f, 0.28f);
             for (int i = 0; i < 4; i++)
                 PrototypeSceneBuilder.Part(PrimitiveType.Capsule, stall, make("Sausage", new Color(0.55f, 0.2f, 0.1f), 0.4f),
                     new Vector3(-0.9f + i * 0.6f, 1.24f, 0.2f), new Vector3(0.13f, 0.2f, 0.13f)).localRotation = Quaternion.Euler(0f, 0f, 90f);
             Place(stall, PlaceKind.FoodStand, "Büfe", 1.5f);
         }
 
-        static void Benches()
+        static void Benches(VillagePlan plan)
         {
             int index = 0;
-            foreach (float z in new[] { -22f, 10f, 31f, 46f })
-            foreach (float x in new[] { -10.6f, 10.6f })
+            foreach (var at in plan.Benches)
             {
-                if (x > 0f && (z == 31f || z == 10f)) continue;        // the terrace and shop front are there
-                if (x < 0f && (z == 31f || z == 10f)) continue;        // and the way into the casino
-                var bench = Child(root, "Bench", new Vector3(x, 0f, z), x < 0f ? 90f : -90f);
+                var bench = Child(root, "Bench", new Vector3(at.At.x, 0f, at.At.y), at.Yaw);
                 if (benchModel)
                 {
                     // Fit the scanned bench to the old box dimensions (1.9 x 1.015 x 0.58 m), backrest on -Z.
@@ -921,16 +811,13 @@ namespace Mountain.EditorTools
                 var way = Quaternion.Euler(0f, i * 72f, 0f) * Vector3.forward;
                 Rail(pit, logBark, way * 0.52f + Vector3.up * 0.1f, way * 0.05f + Vector3.up * 0.52f, 0.13f);
             }
-            for (int i = 0; i < 7; i++)
-                Shape(pit, flame, cone, new Vector3(Mathf.Sin(i * 2.5f) * 0.22f, 0.2f, Mathf.Cos(i * 2.5f) * 0.22f),
-                      Quaternion.Euler(Mathf.Cos(i * 2.5f) * 9f, i * 40f, -Mathf.Sin(i * 2.5f) * 9f),
-                      new Vector3(0.15f, 0.42f + (i % 3) * 0.17f, 0.15f));
+            // The flames themselves are drawn at run time, over the hearth under the light (FireFlicker).
             for (int i = 0; i < 4; i++)
             {
                 float angle = 45f + i * 90f;
                 var feet = Quaternion.Euler(0f, angle, 0f) * new Vector3(0f, 0f, 1.7f);
                 Chair(pit, feet, angle + 180f);
-                Seat(pit, feet, angle + 180f, PlaceKind.Seat, "Ateş başı", i == 2);
+                Seat(pit, feet, angle + 180f, PlaceKind.FireSeat, "Ateş başı", i == 2);
             }
             var light = new GameObject("Fire Light").AddComponent<Light>();
             light.transform.SetParent(pit, false);
@@ -998,24 +885,40 @@ namespace Mountain.EditorTools
             }
         }
 
-        static void StreetLights()
+        static void StreetLights(VillagePlan plan)
         {
-            for (float z = -48f; z <= 48f; z += 16f)
+            for (int i = 0; i < plan.Lamps.Length; i++)
             {
-                foreach (float x in new[] { -9.4f, 9.4f })
+                var foot = new Vector3(plan.Lamps[i].At.x, 0f, plan.Lamps[i].At.y);
+                if (!plan.OldTown)
                 {
-                    Lamp(root, new Vector3(x, 0f, z), 3.8f);
-                    // Snow shovelled into a heap round the foot of the post.
-                    Mound(root, new Vector3(x + Mathf.Sign(x) * 0.35f, 0f, z + 0.4f), new Vector3(0.65f, 0.28f, 0.9f));
-                    if (z < 48f) Bunting(root, new Vector3(x, 3.55f, z), new Vector3(x, 3.55f, z + 16f), 0.5f);
+                    // Its arm reaches toward the middle of the square.
+                    ResortLamp(foot, Mathf.Atan2(-foot.x, 6f - foot.z) * Mathf.Rad2Deg);
+                    continue;
                 }
-                // A string of bulbs sagging across the street.
-                LightString(root, new Vector3(-9.4f, 3.82f, z), new Vector3(9.4f, 3.82f, z), 0.55f, 24);
+                Lamp(root, foot, 3.8f);
+                Mound(root, foot + new Vector3(Mathf.Sign(foot.x) * 0.35f, 0f, 0.4f), new Vector3(0.65f, 0.28f, 0.9f));
             }
+            // Bulbs sag from lamp to lamp: across the lane in the old town, with pennants between; in pairs over the way in at the resort.
+            void Across(int a, int b, float high)
+            {
+                Vector3 At(int i) => new(plan.Lamps[i].At.x, high, plan.Lamps[i].At.y);
+                LightString(root, At(a), At(b), 0.6f, Mathf.RoundToInt(Vector3.Distance(At(a), At(b)) * 1.25f));
+            }
+            if (plan.OldTown)
+            {
+                foreach (int i in new[] { 0, 2, 4, 6, 8 }) Across(i, i + 1, 3.82f);
+                Across(8, 10, 3.82f);
+                Across(11, 12, 3.82f);
+                foreach (var (a, b) in new[] { (1, 2), (3, 4), (5, 6), (7, 8) })     // slantwise over the lane: along it they hung before the shop signs
+                    Bunting(root, new Vector3(plan.Lamps[a].At.x, 3.55f, plan.Lamps[a].At.y), new Vector3(plan.Lamps[b].At.x, 3.55f, plan.Lamps[b].At.y), 0.5f);
+            }
+            else
+                foreach (var (a, b) in new[] { (0, 1), (2, 3), (2, 4), (3, 5), (8, 10), (9, 11), (10, 11) }) Across(a, b, 4.5f);
         }
 
         /// <summary>Stone feet, braces, a ridge of snow, lanterns and two flags for the street arch.</summary>
-        static void DressArch(Transform arch, bool bansko)
+        static void DressArch(Transform arch, bool oldTown)
         {
             foreach (float x in new[] { -9f, 9f })
             {
@@ -1028,7 +931,7 @@ namespace Mountain.EditorTools
                 Lantern(arch, new Vector3(x + inward * 1.9f, 4.16f, 0f), 0.95f, false);
                 // A flag on top of each post: the colours of Bulgaria, or red and white.
                 Box(arch, post, new Vector3(x, 7.3f, 0f), new Vector3(0.08f, 2f, 0.08f));
-                var bands = bansko ? new[] { snow, shutters[1], red } : new[] { red, snow, red };
+                var bands = oldTown ? new[] { snow, shutters[1], red } : new[] { red, snow, red };
                 for (int i = 0; i < 3; i++)
                     Shape(arch, FlagCloth.Of(bands[i]), FlagCloth.Sheet($"Arch Band {i}", 0f, 1.15f, -0.12f, 0.12f, 1.15f),
                           new Vector3(x + inward * 0.035f, 8.1f - i * 0.24f, 0f), Quaternion.Euler(0f, inward > 0f ? 0f : 180f, 0f), Vector3.one);
@@ -1045,27 +948,33 @@ namespace Mountain.EditorTools
             var colours = new[] { make("StallRed", new Color(0.66f, 0.08f, 0.07f), 0.1f), make("CabinTeal", new Color(0.05f, 0.45f, 0.5f), 0.4f), make("RackYellow", new Color(0.9f, 0.65f, 0.05f), 0.4f) };
             foreach (float y in new[] { 0.35f, 0.8f }) Box(shop, timber, new Vector3(4.2f, y, 4.5f), new Vector3(1.9f, 0.1f, 0.12f));
             foreach (float x in new[] { 3.25f, 5.15f }) Box(shop, beam, new Vector3(x, 0.45f, 4.5f), new Vector3(0.1f, 0.9f, 0.14f));
-            var lean = Quaternion.Euler(-9f, 0f, 0f);
-            for (int i = 0; i < 6; i++)
+            var print = make("RackPrint", new Color(0.88f, 0.9f, 0.92f), 0.45f);
+            var dark = make("RackBlack", new Color(0.045f, 0.048f, 0.055f), 0.4f);
+            var rng = new System.Random(41);
+            float Any(float most) => ((float)rng.NextDouble() - 0.5f) * 2f * most;
+            // Three pairs of skis leaning on the rail, each pair its own length and slope, its poles beside it.
+            for (int i = 0; i < 3; i++)
             {
-                var at = new Vector3(3.5f + i * 0.27f, 0.9f, 4.64f);
-                Box(shop, colours[i % 3], at, new Vector3(0.09f, 1.65f, 0.03f)).localRotation = lean;
-                // The turned-up tip and the binding.
-                Box(shop, colours[i % 3], at + lean * new Vector3(0f, 0.9f, 0.025f), new Vector3(0.075f, 0.18f, 0.025f))
-                    .localRotation = Quaternion.Euler(8f, 0f, 0f);
-                Box(shop, iron, at + lean * new Vector3(0f, -0.05f, 0.04f), new Vector3(0.1f, 0.24f, 0.05f)).localRotation = lean;
+                float tall = 1.62f + (float)rng.NextDouble() * 0.2f;
+                for (int k = 0; k < 2; k++)
+                {
+                    var lean = Quaternion.Euler(-9f + Any(1.2f), Any(5f), Any(1.4f));
+                    var at = new Vector3(3.5f + i * 0.56f + k * 0.125f, 0.07f + tall * 0.5f, 4.64f + Any(0.012f));
+                    RackGear.Ski(shop, colours[i % 3], i == 1 ? dark : print, dark, at, lean, new Vector3(1f, tall / 1.7f, 1f));
+                }
+                for (int k = 0; k < 2; k++)
+                {
+                    var lean = Quaternion.Euler(-11f, 0f, Any(3f));
+                    var at = new Vector3(3.76f + i * 0.56f + k * 0.05f, 0.64f, 4.63f);
+                    Rod(shop, iron, at, 0.018f, 1.16f, lean);
+                    Rod(shop, dark, at + lean * new Vector3(0f, 0.56f, 0f), 0.034f, 0.13f, lean);
+                    Rod(shop, dark, at + lean * new Vector3(0f, -0.49f, 0f), 0.085f, 0.014f, lean);
+                }
             }
             // Two snowboards stood up on the other side of the door.
             for (int i = 0; i < 2; i++)
-            {
-                var at = new Vector3(-3.9f - i * 0.5f, 0.82f, 4.42f);
-                var board = colours[(i + 1) % 3];
-                Box(shop, board, at, new Vector3(0.3f, 1.25f, 0.04f)).localRotation = lean;
-                foreach (float end in new[] { -0.625f, 0.625f })
-                    Rod(shop, board, at + lean * new Vector3(0f, end, 0f), 0.3f, 0.04f, lean * Quaternion.Euler(90f, 0f, 0f));
-                foreach (float y in new[] { -0.24f, 0.24f })
-                    Box(shop, iron, at + lean * new Vector3(0f, y, 0.045f), new Vector3(0.22f, 0.12f, 0.05f)).localRotation = lean;
-            }
+                RackGear.Board(shop, colours[(i + 1) % 3], i == 0 ? print : dark, dark, new Vector3(-3.9f - i * 0.5f, 0.82f, 4.42f),
+                               Quaternion.Euler(-9f, Any(4f), Any(2f)) * Quaternion.Euler(0f, 180f, 0f));
         }
 
         static void Snowman(Vector3 position, float yaw)
@@ -1118,6 +1027,11 @@ namespace Mountain.EditorTools
             ridgeSnow = SpruceModels.LoadSingle("SnowRidge");
             var icicleA = SpruceModels.LoadSingle("IcicleA");
             icicleClumps = icicleA ? new[] { icicleA, SpruceModels.LoadSingle("IcicleB"), SpruceModels.LoadSingle("IcicleC") } : null;
+            // The Blender snow and icicles are far finer than a roof edge seen from the street needs: half the triangles look the same.
+            eaveSnow = RockModels.Reduced(eaveSnow, EaveShare);
+            ridgeSnow = RockModels.Reduced(ridgeSnow, EaveShare);
+            if (icicleClumps != null)
+                for (int i = 0; i < icicleClumps.Length; i++) icicleClumps[i] = RockModels.Reduced(icicleClumps[i], IcicleShare);
             balconyBoard = SpruceModels.LoadSingle("BalconyBoard");
             rafterEnd = SpruceModels.LoadSingle("RafterEnd");
             chimneyHood = SpruceModels.LoadSingle("ChimneyHood");

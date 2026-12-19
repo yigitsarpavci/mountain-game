@@ -94,7 +94,10 @@ namespace Mountain.Tests
                 }
                 Assert.IsFalse(fall.Active, $"{cause} on {slope} degrees ends");
                 Assert.Greater(ground.Above(last.Hip), 0.85f, "up on the feet");
-                Assert.Greater(last.Head.y, last.Hip.y + 0.55f, "upright");
+                // Upright means standing out from the SNOW (the get-up ends along the slope normal), so measure the
+                // head above the hip along that normal; world-vertical shrinks by cos(slope), which made the
+                // old 0.55 m world-y bar fail on 36 degrees for a perfectly standing rider.
+                Assert.Greater(Vector3.Dot(last.Head - last.Hip, ground.Up), 0.55f, "upright");
                 var feet = (last.FootL + last.FootR) * 0.5f;
                 Assert.Less(Vector2.Distance(new Vector2(feet.x, feet.z), new Vector2(fall.Root.x, fall.Root.z)), 0.3f, "standing where the rider counts as being");
             }
@@ -311,6 +314,44 @@ namespace Mountain.Tests
             Assert.Less(left.yaw, -2f);
             Assert.Greater(Mathf.Abs(Knock(Vector3.left, 10f, 0.6f, 0.5f).roll), Mathf.Abs(head.roll) + 2f, "a side blow rolls it");
             Assert.Greater(Knock(Vector3.back, 16f, 0f, 0.5f).pitch, Knock(Vector3.back, 5f, 0f, 0.5f).pitch);
+        }
+
+        [Test]
+        public void DeepPowder_BuriesBodySlightlyAndSlowsSlideFasterThanHardpack()
+        {
+            var slope = new Slope(12f);
+            var hard = Begin(Start(FallCause.CaughtEdge, 14f, seed: 3), slope);
+            hard.PowderOverride = _ => 0f;
+
+            var powder = Begin(Start(FallCause.CaughtEdge, 14f, seed: 3), slope);
+            powder.PowderOverride = _ => 1f;
+
+            float minHardHip = float.MaxValue, minPowderHip = float.MaxValue, minPowderHead = float.MaxValue;
+            for (int n = 0; n < 600 && (hard.Active || powder.Active); n++)
+            {
+                if (hard.Active && !hard.GettingUp)
+                {
+                    hard.Step(Dt);
+                    minHardHip = Mathf.Min(minHardHip, slope.Above(hard.Pose(1f).Hip));
+                }
+                if (powder.Active && !powder.GettingUp)
+                {
+                    powder.Step(Dt);
+                    var p = powder.Pose(1f);
+                    minPowderHip = Mathf.Min(minPowderHip, slope.Above(p.Hip));
+                    minPowderHead = Mathf.Min(minPowderHead, slope.Above(p.Head));
+                }
+            }
+
+            Assert.Less(minPowderHip, minHardHip - 0.04f, "Deep powder should bury hips deeper into the snow");
+            Assert.Greater(minPowderHead, 0.06f, "Head stays clear above the powder surface");
+            Assert.Less(powder.Root.z, hard.Root.z * 0.85f, "Deep powder drag should stop the tumble shorter than hardpack");
+
+            // Rising out of powder still finishes cleanly on the feet.
+            int guard = 0;
+            while (powder.Active && guard++ < 600) powder.Step(Dt);
+            Assert.IsFalse(powder.Active, "Rider still gets up cleanly out of deep powder");
+            Assert.Greater(slope.Above(powder.Pose(1f).Hip), 0.85f, "Stands back up on the surface");
         }
     }
 }

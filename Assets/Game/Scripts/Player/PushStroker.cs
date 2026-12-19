@@ -103,7 +103,7 @@ namespace Mountain
         /// interrupts it, and even then visual weight blends out smoothly without snapping phase.
         /// </summary>
         public void Step(bool wantsForward, bool grounded, bool braking, bool crashed,
-                         float forwardSpeed, float pushMaxSpeed, float rise, bool allowHerringbone, float dt)
+                         float forwardSpeed, float pushMaxSpeed, float rise, bool allowHerringbone, float dt, bool sideStep = false)
         {
             if (!initialized)
             {
@@ -143,7 +143,7 @@ namespace Mountain
             // half-step cleanly (0.5 or 1.0) so neither ski freezes lifted in mid-air.
             if (Active && Herringbone)
             {
-                bool keepClimbing = wantsForward && allowHerringbone && Uphill.ShouldHerringbone(true, rise, speed);
+                bool keepClimbing = wantsForward && allowHerringbone && (sideStep ? Uphill.ShouldSideStep(true, rise, speed) : Uphill.ShouldHerringbone(true, rise, speed));
                 HerringboneDrive = keepClimbing;
                 float step = HerringboneCyclesPerSecond * dt;
                 float next = Phase + step;
@@ -220,7 +220,7 @@ namespace Mountain
             GlideTime = Mathf.Min(10f, GlideTime + dt);
 
             // Start herringbone climbing on skis (only once any aborted stroke has faded out).
-            if (wantsForward && allowHerringbone && Weight < 0.05f && Uphill.ShouldHerringbone(false, rise, speed))
+            if (wantsForward && allowHerringbone && Weight < 0.05f && (sideStep ? Uphill.ShouldSideStep(false, rise, speed) : Uphill.ShouldHerringbone(false, rise, speed)))
             {
                 Active = true;
                 Herringbone = true;

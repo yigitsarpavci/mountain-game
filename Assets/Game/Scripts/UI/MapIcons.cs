@@ -4,7 +4,7 @@ namespace Mountain
 {
     /// <summary>
     /// Crisp procedural SDF icon textures for the resort piste map. Generated once and
-    /// cached statically so OnGUI never allocates and icons look identical on macOS and WebGL.
+    /// cached statically so OnGUI never allocates and icons look identical on every machine.
     /// </summary>
     public static class MapIcons
     {

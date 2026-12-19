@@ -207,6 +207,99 @@ namespace Mountain.EditorTools
             return p;
         }
 
+        static readonly Dictionary<bool, Vector3[]> headSkin = new();      // three corners a triangle, from the middle of the head
+
+        /// <summary>The pack without its own stiff straps: each top brings straps laid on its cloth.</summary>
+        static void Strapless(Transform piece)
+        {
+            if (!piece) return;
+            var filter = piece.GetComponent<MeshFilter>();
+            var mesh = Object.Instantiate(filter.sharedMesh);
+            var v = mesh.vertices;
+            for (int s = 0; s < mesh.subMeshCount; s++)
+            {
+                var keep = new List<int>();
+                var t = mesh.GetTriangles(s);
+                for (int i = 0; i < t.Length; i += 3)
+                    if (v[t[i]].z < 0.062f && v[t[i + 1]].z < 0.062f && v[t[i + 2]].z < 0.062f) { keep.Add(t[i]); keep.Add(t[i + 1]); keep.Add(t[i + 2]); }
+                mesh.SetTriangles(keep, s);
+            }
+            mesh.RecalculateBounds();
+            filter.sharedMesh = mesh;
+        }
+
+        /// <summary>A part made on the modelled head, in metres from the middle of the head.</summary>
+        static Mesh HeadPiece(string part, bool female, bool simple)
+        {
+            string who = female ? "Female" : "Male";
+            var eyes = ClothesPattern.Load(who + "-eyes");
+            var box = new Bounds(eyes.Vertices[0], Vector3.zero);
+            foreach (var v in eyes.Vertices) box.Encapsulate(v);
+            var middle = box.center - new Vector3(0f, 0.005f, 0.072f);      // as SkinDresser.HeadOrigin
+            var pattern = ClothesPattern.Load($"{who}-{part}{(simple ? "-lo" : "")}");
+            var points = new Vector3[pattern.Vertices.Length];
+            for (int i = 0; i < points.Length; i++) points[i] = pattern.Vertices[i] - middle;
+            var mesh = new Mesh { name = part, vertices = points, normals = pattern.Normals, uv = pattern.Uv, triangles = pattern.Triangles };
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        /// <summary>Strands from a picture, cut out at their tips.</summary>
+        static void DressHair(Material hair, bool female)
+        {
+            var strands = AssetDatabase.LoadAssetAtPath<Texture2D>($"Assets/Game/Models/Rider/Textures/RiderHair_{(female ? "Female" : "Male")}.png");
+            if (!strands) return;
+            hair.shader = Shader.Find("Mountain/Surface");
+            hair.renderQueue = -1;
+            hair.SetTexture("_BaseMap", strands);
+            hair.SetColor("_BaseColor", female ? new Color(1.1f, 1.02f, 0.95f) : new Color(1.05f, 1f, 0.95f));
+            hair.SetFloat("_Smoothness", 0.34f);
+            hair.EnableKeyword("_ALPHATEST_ON");
+            hair.SetFloat("_Cutoff", 0.4f);
+            hair.SetFloat("_Cull", 0f);
+            foreach (string none in new[] { "_DetailRelief", "_Variation", "_RoughVariation", "_SnowCover", "_Translucency", "_Scatter", "_Cavity", "_Metallic" }) hair.SetFloat(none, 0f);
+            hair.SetFloat("_Sheen", 0.35f);
+            EditorUtility.SetDirty(hair);
+        }
+
+        /// <summary>The skin of the modelled head in a direction, or of the old round one if there is no model.</summary>
+        static Vector3 SkinPoint(Vector3 d, bool female)
+        {
+            d.Normalize();
+            if (!headSkin.TryGetValue(female, out var corners))
+            {
+                string who = female ? "Female" : "Male";
+                var skin = ClothesPattern.Load(who + "-skin");
+                var eyes = ClothesPattern.Load(who + "-eyes");
+                var near = new List<Vector3>();
+                if (skin != null && eyes != null)
+                {
+                    var box = new Bounds(eyes.Vertices[0], Vector3.zero);
+                    foreach (var v in eyes.Vertices) box.Encapsulate(v);
+                    var middle = box.center - new Vector3(0f, 0.005f, 0.072f);      // as SkinDresser.HeadOrigin
+                    for (int i = 0; i < skin.Triangles.Length; i += 3)
+                    {
+                        Vector3 a = skin.Vertices[skin.Triangles[i]] - middle, b = skin.Vertices[skin.Triangles[i + 1]] - middle, c = skin.Vertices[skin.Triangles[i + 2]] - middle;
+                        if (a.sqrMagnitude < 0.05f) { near.Add(a); near.Add(b); near.Add(c); }
+                    }
+                }
+                headSkin[female] = corners = near.ToArray();
+            }
+            float far = 0f;
+            for (int i = 0; i < corners.Length; i += 3)
+            {
+                Vector3 a = corners[i], e1 = corners[i + 1] - a, e2 = corners[i + 2] - a, p = Vector3.Cross(d, e2);
+                float det = Vector3.Dot(e1, p);
+                if (Mathf.Abs(det) < 1e-12f) continue;
+                float u = Vector3.Dot(-a, p) / det;
+                var q = Vector3.Cross(-a, e1);
+                float v = Vector3.Dot(d, q) / det;
+                if (u < -0.001f || v < -0.001f || u + v > 1.001f) continue;
+                far = Mathf.Max(far, Vector3.Dot(e2, q) / det);
+            }
+            return far > 0f ? d * far : HeadPoint(d, female);
+        }
+
         /// <summary>The point on the front of the face at a height (m from the middle of the head).</summary>
         static Vector3 FaceAt(float y, bool female, float degrees = 0f)
         {
@@ -401,16 +494,20 @@ namespace Mountain.EditorTools
             // How many sides, rows or points something is made with at each level of detail.
             int N(int own, int live, int frozen) => full ? own : far ? frozen : live;
 
-            var jacket = material("Jacket", new Color(0.93f, 0.33f, 0.06f), 0.28f);
-            var pants = material("Pants", new Color(0.09f, 0.11f, 0.16f), 0.18f);
-            var accent = material("Accent", new Color(0.1f, 0.12f, 0.16f), 0.3f);
-            var jacketF = material("JacketF", new Color(0.02f, 0.55f, 0.58f), 0.28f);
-            var pantsF = material("PantsF", new Color(0.2f, 0.08f, 0.27f), 0.18f);
-            var accentF = material("AccentF", new Color(0.93f, 0.2f, 0.45f), 0.3f);
+            var jacket = material("Jacket", RiderLook.Own[0].jacket, 0.28f);
+            var pants = material("Pants", RiderLook.Own[0].pants, 0.18f);
+            var accent = material("Accent", RiderLook.Own[0].accent, 0.3f);
+            var jacketF = material("JacketF", RiderLook.Own[1].jacket, 0.28f);
+            var pantsF = material("PantsF", RiderLook.Own[1].pants, 0.18f);
+            var accentF = material("AccentF", RiderLook.Own[1].accent, 0.3f);
+            RiderLook.Sew(jacket, pants, RiderLook.Own[0]);
+            RiderLook.Sew(jacketF, pantsF, RiderLook.Own[1]);
             var skin = material("Skin", new Color(0.84f, 0.62f, 0.5f), 0.38f);
             var skinF = material("SkinF", new Color(0.56f, 0.37f, 0.26f), 0.4f);
             var hair = material("Hair", new Color(0.16f, 0.1f, 0.06f), 0.25f);
             var hairF = material("HairF", new Color(0.05f, 0.035f, 0.03f), 0.45f);
+            DressHair(hair, false);
+            DressHair(hairF, true);
             var helmet = material("Helmet", new Color(0.13f, 0.14f, 0.17f), 0.75f);
             var helmetF = material("HelmetF", new Color(0.92f, 0.92f, 0.94f), 0.8f);
             var gear = material("Dark", new Color(0.06f, 0.065f, 0.08f), 0.4f);
@@ -427,6 +524,9 @@ namespace Mountain.EditorTools
             var metal = material("Buckle", new Color(0.75f, 0.77f, 0.8f), 0.7f);
             metal.SetFloat("_Metallic", 0.8f);
             if (far) boots = gear;          // every colour is another draw for each of them
+            // Boots, gloves, poles, helmet, goggles, headwear, gaiter, binding and pack modelled in
+            // Blender (rider_gear.py) when they are in the project; far figures keep the cheap shapes.
+            bool modelled = !far && GearModels.Available;
 
             // White cloth textures, tinted by the material colour, so the shop's colours still work.
             var quilted = Cloth(folder, true);
@@ -497,6 +597,13 @@ namespace Mountain.EditorTools
                 return go.transform;
             }
 
+            // One part of a modelled gear piece (one FBX per material) laid into a group.
+            Transform Gear(Transform parent, string model, Material m, Matrix4x4? bake = null)
+            {
+                var mesh = GearModels.Load(model, bake);
+                return mesh ? Piece(model, parent, mesh, m) : null;
+            }
+
             // Fuses everything under a group that moves as one into a mesh per material.
             void Merge(Transform group, string name)
             {
@@ -528,6 +635,62 @@ namespace Mountain.EditorTools
                     Piece(m.name, group, Save(folder, mesh), m);
                 }
                 foreach (var mesh in temporary) Object.DestroyImmediate(mesh);
+            }
+
+            // Makes a finished boot bend at the ankle: its meshes are skinned to the shell and to a cuff hinged on it.
+            // All that keeps its colour becomes one mesh; the accent stays apart, for outfits recolour it.
+            void Hinge(Transform boot, string name)
+            {
+                var cuff = new GameObject("Cuff Hinge").transform;
+                cuff.SetParent(boot, false);
+                cuff.localPosition = BootFit.Ankle;
+                var plain = new List<MeshRenderer>();
+                var apart = new List<MeshRenderer>();
+                foreach (var r in boot.GetComponentsInChildren<MeshRenderer>(true)) (accentParts.Contains(r) ? apart : plain).Add(r);
+                void Skin(string called, List<MeshRenderer> from)
+                {
+                    if (from.Count == 0) return;
+                    var parts = new CombineInstance[from.Count];
+                    var worn = new Material[from.Count];
+                    for (int i = 0; i < from.Count; i++)
+                    {
+                        parts[i] = new CombineInstance { mesh = from[i].GetComponent<MeshFilter>().sharedMesh, transform = boot.worldToLocalMatrix * from[i].transform.localToWorldMatrix };
+                        worn[i] = from[i].sharedMaterial;
+                    }
+                    var mesh = new Mesh { name = called };
+                    mesh.CombineMeshes(parts, false, true);
+                    var points = mesh.vertices;
+                    var weights = new BoneWeight[points.Length];
+                    for (int i = 0; i < points.Length; i++)
+                    {
+                        float share = BootFit.CuffShare(points[i]);
+                        points[i] = BootFit.Slim(points[i]);
+                        weights[i] = share >= 0.5f ? new BoneWeight { boneIndex0 = 1, weight0 = share, boneIndex1 = 0, weight1 = 1f - share }
+                                                   : new BoneWeight { boneIndex0 = 0, weight0 = 1f - share, boneIndex1 = 1, weight1 = share };
+                    }
+                    mesh.vertices = points;
+                    mesh.boneWeights = weights;
+                    mesh.bindposes = new[] { Matrix4x4.identity, Matrix4x4.Translate(-BootFit.Ankle) };
+                    mesh.RecalculateBounds();
+                    var go = new GameObject(called);
+                    go.transform.SetParent(boot, false);
+                    var skinned = go.AddComponent<SkinnedMeshRenderer>();
+                    skinned.sharedMesh = Save(folder, mesh);
+                    skinned.bones = new[] { boot, cuff };
+                    skinned.rootBone = boot;
+                    skinned.sharedMaterials = worn;
+                    skinned.quality = SkinQuality.Bone2;
+                    var bounds = mesh.bounds;
+                    bounds.Expand(0.15f);
+                    skinned.localBounds = bounds;
+                    foreach (var old in from)
+                    {
+                        if (accentParts.Remove(old)) accentParts.Add(skinned);
+                        Object.DestroyImmediate(old.gameObject);
+                    }
+                }
+                Skin(name + " Shell", plain);
+                Skin(name + " Trim", apart);
             }
 
             // ---------------------------------------------------------------- body and limbs
@@ -646,6 +809,18 @@ namespace Mountain.EditorTools
             Transform Hand(string name, float thumbSide)
             {
                 var hand = Group(name, body);
+                if (modelled)
+                {
+                    // A half-closed glove, turned about the forearm so its palm curls inward round
+                    // the pole's grip (see GearFit). Its origin is the wrist, like the mitt's.
+                    string side = thumbSide > 0f ? "L" : "R";
+                    var roll = Matrix4x4.Rotate(Quaternion.Euler(0f, thumbSide > 0f ? GearFit.GloveRoll : -GearFit.GloveRoll, 0f));
+                    Gear(hand, $"GearGlove{side}Shell", accent, roll);
+                    Gear(hand, $"GearGlove{side}Dark", gear, roll);
+                    Gear(hand, $"GearGlove{side}Accent", jacket, roll);
+                    Merge(hand, name);
+                    return hand;
+                }
                 Piece("Gauntlet", hand, Revolve("Gauntlet", N(14, 10, 6),
                     R(0.015f, 0.043f, 0.037f), R(0.055f, 0.05f, 0.045f), R(0.085f, 0.055f, 0.05f),
                     R(0.091f, 0.051f, 0.046f), R(0.084f, 0.045f, 0.04f), R(0.05f, 0.04f, 0.035f)), gear);
@@ -668,6 +843,7 @@ namespace Mountain.EditorTools
             }
             animator.gloveL = Hand("Glove L", 1f);
             animator.gloveR = Hand("Glove R", -1f);
+            animator.gloveGrip = modelled;
 
             // A high collar that hugs the jaw, with piping round its rolled top.
             var neck = Group("Collar", body);
@@ -691,6 +867,18 @@ namespace Mountain.EditorTools
             Transform Boot(string name, float outside)
             {
                 var boot = Group(name, body);
+                if (modelled)
+                {
+                    // The modelled boot has the same origin, sole height and toe as the one below.
+                    string side = outside < 0f ? "L" : "R";
+                    Gear(boot, $"GearBoot{side}Shell", boots);
+                    Gear(boot, $"GearBoot{side}Dark", gear);
+                    Gear(boot, $"GearBoot{side}Metal", metal);
+                    Gear(boot, $"GearBoot{side}Accent", accent);
+                    Merge(boot, name);
+                    Hinge(boot, name);
+                    return boot;
+                }
                 var line = new Vector3[N(18, 10, 6)];
                 for (int i = 0; i < line.Length; i++)
                 {
@@ -741,10 +929,13 @@ namespace Mountain.EditorTools
                     Piece("Power Strap", boot, Loft("Power Strap", wrap, N(6, 4, 0), _ => new Vector2(0.015f, 0.003f), Vector3.zero, away, 3f, false), accent);
                 }
                 Merge(boot, name);
+                Hinge(boot, name);
                 return boot;
             }
             animator.bootL = Boot("Boot L", -1f);
             animator.bootR = Boot("Boot R", 1f);
+            animator.cuffL = animator.bootL.Find("Cuff Hinge");
+            animator.cuffR = animator.bootR.Find("Cuff Hinge");
 
             // ---------------------------------------------------------------- head
 
@@ -797,6 +988,9 @@ namespace Mountain.EditorTools
 
                 // The helmet: shell, dark vent slots in the grooves, ear pads, a short peak and a chin strap.
                 // A shell of its own for each head: merging a head uses up the shapes it was made from.
+                // (Modelled gear replaces all of it, and the goggles, below: see after the merge.)
+                if (!modelled)
+                {
                 Piece("Shell", face, Helmet(N(30, 15, 8), N(44, 22, 12)), helmetColour);
                 foreach (float x in far ? System.Array.Empty<float>() : Vents)
                     foreach (var (front, back) in new[] { (0.55f, 0.12f), (-0.2f, -0.62f) })
@@ -870,17 +1064,19 @@ namespace Mountain.EditorTools
                     t => new Vector2(0.006f, 0.021f * Ends(t, 0.06f)), Vector3.zero, lensOut, 1.6f), lensColour);
                 Piece("Goggle Strap", face, Loft("Goggle Strap", Arc(60f, 300f, N(30, 16, 10), 0.48f, 0.004f, out var strapAround), N(6, 4, 4),
                     t => new Vector2(0.003f, 0.016f), Vector3.zero, strapAround, 2f), accent);
+                }
 
                 // Hair showing neatly below the back and sides of the helmet.
-                if (!female)
+                // It thins out into the skin at its sides and foot.
+                bool realHair = ClothesPattern.Load($"{(female ? "Female" : "Male")}-hair") != null;
+                if (!realHair)
+                Piece("Nape", face, Grid("Nape", N(10, 6, 3), N(20, 10, 6), (u, v) =>
                 {
-                    Piece("Nape", face, Grid("Nape", N(8, 5, 3), N(14, 8, 6), (u, v) =>
-                    {
-                        var d = Dir(Mathf.Lerp(235f, 125f, u), Mathf.Lerp(-0.48f, -0.05f, v));
-                        return HeadPoint(d, false) + d * 0.008f;
-                    }, false), hairColour);
-                }
-                else
+                    var d = Dir(Mathf.Lerp(242f, 118f, u), Mathf.Lerp(-0.46f, 0.12f, v));
+                    float edge = Mathf.SmoothStep(0f, 1f, Mathf.Min(Mathf.Min(u, 1f - u) / 0.12f, v / 0.22f));
+                    return SkinPoint(d, female) + d * Mathf.Lerp(-0.003f, 0.006f, edge);
+                }, false), hairColour);
+                if (female && !realHair)
                 {
                     if (!hasSkinnedBody)
                     {
@@ -894,10 +1090,10 @@ namespace Mountain.EditorTools
                     foreach (float s in new[] { -1f, 1f })
                     {
                         var points = new List<Vector3>();
-                        foreach (var d in new[] { Dir(s * 68f, 0.12f), Dir(s * 72f, -0.10f), Dir(s * 70f, -0.35f), Dir(s * 66f, -0.58f) })
-                            points.Add(HeadPoint(d, true) + d * 0.012f);
+                        foreach (var d in new[] { Dir(s * 74f, 0.34f), Dir(s * 78f, 0.16f), Dir(s * 79f, 0f), Dir(s * 77f, -0.16f) })
+                            points.Add(SkinPoint(d, true) + d * 0.001f);
                         Piece("Lock", face, Loft("Lock", Curve(N(12, 8, 4), points.ToArray()), N(8, 6, 4),
-                            t => new Vector2(Mathf.Lerp(0.009f, 0.005f, t), Mathf.Lerp(0.013f, 0.007f, t)) * Ends(t, 0.12f),
+                            t => new Vector2(Mathf.Lerp(0.0045f, 0.0015f, t), Mathf.Lerp(0.013f, 0.0025f, t * t)) * Ends(t, 0.12f),
                             new Vector3(s, 0f, 0f)), hairColour);
                     }
                     var tail = Curve(N(16, 10, 6), new Vector3(0f, -0.018f, -0.112f), new Vector3(0f, -0.042f, -0.148f), new Vector3(0f, -0.095f, -0.178f),
@@ -910,6 +1106,38 @@ namespace Mountain.EditorTools
                     if (!far) Make("Hair Band", face, PrimitiveType.Sphere, accent, tail[tail.Length * 3 / 16], new Vector3(0.048f, 0.028f, 0.042f));
                 }
                 Merge(face, name);
+                // Hair made on the head itself (rider_hair.py): all of it for a bare head, what hangs out below for one with a hat on.
+                if (realHair)
+                    foreach (var (group, part) in new[] { (HeadwearBuilder.HairName, "hair"), (HeadwearBuilder.NapeName, "nape") })
+                    {
+                        var of = Group(group, face);
+                        Piece(group, of, HeadPiece(part, female, !full), hairColour);
+                        Merge(of, $"{group} {name}");
+                        of.gameObject.SetActive(part == "nape");
+                    }
+                if (modelled)
+                {
+                    // Each piece of headwear is a group of its own (HeadwearBuilder switches them by
+                    // name): the helmet and goggles (mirrored lens) first, then the beanies and the gaiter.
+                    Transform Worn(string piece, Vector3 at, params (string model, Material material)[] parts)
+                    {
+                        var group = Group(piece, face);
+                        group.localPosition = at;
+                        foreach (var (model, m) in parts) Gear(group, model, m);
+                        Merge(group, $"{piece} {name}");
+                        return group;
+                    }
+                    Worn("GearHelmet", Vector3.zero, ("GearHelmetShell", helmetColour), ("GearHelmetDark", gear),
+                         ("GearHelmetAccent", accent), ("GearHelmetMetal", metal));
+                    Worn("GearGoggles", Vector3.zero, ("GearGogglesLens", lensColour), ("GearGogglesFrame", gear),
+                         ("GearGogglesStrap", accent));
+                    Worn("GearBeanie", Vector3.zero, ("GearBeanieFabric", accent), ("GearBeanieAccent", jacket)).gameObject.SetActive(false);
+                    Worn("GearBeaniePom", Vector3.zero, ("GearBeaniePomFabric", accent), ("GearBeaniePomAccent", jacket),
+                         ("GearBeaniePomPom", accent)).gameObject.SetActive(false);
+                    // The gaiter's origin is mid-neck, 0.12 m under the head's.
+                    Worn("GearGaiter", new Vector3(0f, -0.12f, 0f), ("GearNeckGaiterFabric", accent), ("GearNeckGaiterAccent", jacket),
+                         ("GearNeckGaiterDark", gear)).gameObject.SetActive(false);
+                }
                 return face;
             }
             var faceMale = Face("Erkek", false, skin, hair, helmet, iris, lips, lens);
@@ -922,6 +1150,16 @@ namespace Mountain.EditorTools
             // against it.
             var pack = Group("Backpack", body);
             animator.backpack = pack;
+            if (modelled)
+            {
+                // A freeride pack (rider_gear.py) with the same origin and back as the one below.
+                Gear(pack, "GearBackpackFabric", accent);
+                Strapless(Gear(pack, "GearBackpackDark", gear));
+                Strapless(Gear(pack, "GearBackpackAccent", jacket));
+                Strapless(Gear(pack, "GearBackpackMetal", metal));
+            }
+            else
+            {
             // Fuller at the foot, narrower and rounder at the top.
             Piece("Bag", pack, Loft("Bag", Curve(N(18, 8, 5), new Vector3(0f, -0.18f, -0.006f), new Vector3(0f, -0.02f, -0.012f), new Vector3(0f, 0.175f, 0f)), N(20, 10, 6),
                 t => new Vector2(Mathf.Lerp(0.122f, 0.1f, t * t), Mathf.Lerp(0.062f, 0.046f, t)) * Ends(t, 0.17f),
@@ -959,9 +1197,12 @@ namespace Mountain.EditorTools
                 Piece("Handle", pack, Loft("Handle", Curve(N(10, 6, 0), new Vector3(-0.034f, 0.168f, 0.026f), new Vector3(0f, 0.215f, 0.03f), new Vector3(0.034f, 0.168f, 0.026f)), N(6, 4, 0),
                     _ => new Vector2(0.004f, 0.01f), Vector3.forward, squareness: 2f, caps: true), gear);
             }
+            }
             // The harness is part of the coat itself (SkinDresser.AddHarness), so it bends and
             // twists with it instead of cutting through it.
             Merge(pack, "Backpack");
+            // Frozen far figures go without a pack: they are mostly seen without one, as in the wardrobe's default.
+            if (far) pack.gameObject.SetActive(false);
 
             // Things to hold: beer, a hot drink, food and a cigarette.
             var amber = material("Beer", new Color(0.85f, 0.52f, 0.06f), 0.8f);
@@ -999,7 +1240,39 @@ namespace Mountain.EditorTools
             var cigarette = Held("Cigarette");
             Make("Stick", cigarette, PrimitiveType.Cylinder, paper, new Vector3(0f, 0f, 0.03f), new Vector3(0.016f, 0.05f, 0.016f)).localRotation = Quaternion.Euler(90f, 0f, 0f);
             Make("Tip", cigarette, PrimitiveType.Sphere, ember, new Vector3(0f, 0f, 0.083f), Vector3.one * 0.018f);
-            animator.props = new[] { beer, hot, food, cigarette };
+            // Ice axes: a bent shaft with a rubber grip and a rest for the hand, a drooped pick with teeth, a hammer
+            // behind. The origin is where the fist holds; the pick points along +z.
+            var shaftPaint = material("Axe Shaft", new Color(0.80f, 0.20f, 0.05f), 0.5f);
+            var steelTool = material("Axe Steel", new Color(0.34f, 0.36f, 0.39f), 0.62f);
+            animator.axes = new Transform[2];
+            for (int side = 0; side < 2; side++)
+            {
+                var axe = Held(side == 0 ? "Ice Axe L" : "Ice Axe R");
+                Piece("Grip", axe, Loft("Axe Grip", Curve(8, new Vector3(0f, -0.06f, 0f), new Vector3(0f, 0.01f, 0.004f), new Vector3(0f, 0.09f, -0.004f)), 12,
+                    t => new Vector2(0.0125f, 0.0165f) * (1f + 0.06f * Mathf.Sin(t * 40f)), Vector3.right, squareness: 2.4f, caps: true), gear);
+                Piece("Rest", axe, Loft("Axe Rest", Curve(6, new Vector3(0f, -0.062f, -0.012f), new Vector3(0f, -0.068f, 0.022f), new Vector3(0f, -0.05f, 0.042f)), 8,
+                    t => new Vector2(0.011f, 0.005f), Vector3.right, squareness: 2.5f, caps: true), gear);
+                Piece("Shaft", axe, Loft("Axe Shaft", Curve(12, new Vector3(0f, 0.08f, -0.004f), new Vector3(0f, 0.2f, -0.032f), new Vector3(0f, 0.33f, -0.03f), new Vector3(0f, 0.45f, 0.004f)), 12,
+                    t => new Vector2(0.0095f, 0.0145f), Vector3.right, squareness: 3f, caps: true), shaftPaint);
+                Piece("Head", axe, Loft("Axe Head", Curve(8, new Vector3(0f, 0.452f, -0.052f), new Vector3(0f, 0.462f, 0.004f), new Vector3(0f, 0.458f, 0.05f)), 10,
+                    t => new Vector2(0.009f, 0.014f), Vector3.right, squareness: 3f, caps: true), steelTool);
+                Piece("Hammer", axe, Loft("Axe Hammer", Curve(4, new Vector3(0f, 0.452f, -0.078f), new Vector3(0f, 0.452f, -0.05f)), 12,
+                    t => new Vector2(0.013f, 0.015f), Vector3.right, squareness: 2.6f, caps: true), steelTool);
+                Piece("Pick", axe, Loft("Axe Pick", Curve(12, new Vector3(0f, 0.458f, 0.04f), new Vector3(0f, 0.456f, 0.1f), new Vector3(0f, 0.442f, 0.145f), new Vector3(0f, 0.418f, 0.186f)), 8,
+                    t => new Vector2(0.0024f, Mathf.Lerp(0.0135f, 0.002f, t * t)), Vector3.right, squareness: 3f, caps: true), steelTool);
+                for (int tooth = 0; tooth < 5; tooth++)
+                    Make("Tooth", axe, PrimitiveType.Cube, steelTool, new Vector3(0f, 0.441f - tooth * tooth * 0.0012f, 0.085f + tooth * 0.018f), new Vector3(0.0035f, 0.008f, 0.008f)).localRotation = Quaternion.Euler(45f, 0f, 0f);
+                animator.axes[side] = axe;
+            }
+
+            // A marshmallow on a long peeled stick, for the fire pit; the origin is the marshmallow.
+            var roast = Held("Marshmallow Stick");
+            Piece("Stick", roast, Loft("Roasting Stick", Curve(12, new Vector3(0f, 0f, -1.16f), new Vector3(0.008f, 0.005f, -0.72f), new Vector3(-0.005f, -0.002f, -0.34f), new Vector3(0f, 0f, 0.012f)), 8,
+                t => Vector2.one * Mathf.Lerp(0.0075f, 0.0034f, t), Vector3.right, squareness: 2f, caps: true), material("Roasting Stick", new Color(0.50f, 0.35f, 0.20f), 0.12f));
+            Piece("Marshmallow", roast, Loft("Marshmallow", Curve(14, new Vector3(0f, 0f, -0.021f), new Vector3(0f, 0f, 0.021f)), 20,
+                t => Vector2.one * (0.018f * Mathf.Pow(Mathf.Max(0f, 1f - Mathf.Pow(Mathf.Abs(2f * t - 1f), 5f)), 0.2f)), Vector3.right, squareness: 2f, caps: true),
+                material("Marshmallow", new Color(0.96f, 0.94f, 0.89f), 0.18f));
+            animator.props = new[] { beer, hot, food, cigarette, roast };
 
             // ---------------------------------------------------------------- poles, skis, board
 
@@ -1017,6 +1290,27 @@ namespace Mountain.EditorTools
                 R(0.88f, 0.42f, 0.42f), R(0.96f, 0.34f, 0.34f), R(1f, 0.2f, 0.2f), R(poleBottom, 0.04f, 0.04f)
             };
             var poleMesh = Revolve("Pole", N(10, 6, 4), poleRings);
+            // Modelled poles: one mesh in the stretched unit space below (grip at the hand, tip at
+            // +1) with a sub-mesh for each of the shaft, grip, trim and carbide tip.
+            Mesh gearPole = null;
+            if (modelled)
+            {
+                var toBone = GearFit.PoleToBone();
+                var parts = new List<CombineInstance>();
+                foreach (string part in new[] { "Shaft", "Dark", "Accent", "Metal" })
+                {
+                    var one = GearModels.Load("GearPole" + part, toBone);
+                    if (one) parts.Add(new CombineInstance { mesh = one });
+                }
+                if (parts.Count == 4)
+                {
+                    gearPole = new Mesh { name = "Gear Pole" };
+                    gearPole.CombineMeshes(parts.ToArray(), false, false);
+                    gearPole.RecalculateBounds();
+                    Save(folder, gearPole);
+                }
+                foreach (var one in parts) Object.DestroyImmediate(one.mesh);
+            }
             var poleVertices = poleMesh.vertices;
             var poleUv = new Vector2[poleVertices.Length];
             for (int i = 0; i < poleVertices.Length; i++) poleUv[i] = new Vector2(0.5f, Mathf.InverseLerp(poleTop, poleBottom, poleVertices[i].y));
@@ -1034,8 +1328,29 @@ namespace Mountain.EditorTools
                 return new Color(0.78f, 0.8f, 0.83f);                                         // aluminium
             }, false));
             EditorUtility.SetDirty(pole);
+            Material[] poleParts = null;
+            if (gearPole)
+            {
+                var shaft = material("PoleShaft", new Color(0.78f, 0.8f, 0.83f), 0.6f);
+                shaft.SetFloat("_Metallic", 0.45f);
+                var band = material("PoleTrim", new Color(0.85f, 0.12f, 0.08f), 0.5f);
+                var tip = material("PoleTip", new Color(0.4f, 0.41f, 0.43f), 0.55f);
+                tip.SetFloat("_Metallic", 0.8f);
+                // Sub-mesh order: shaft, grip (dark), trim, carbide tip.
+                poleParts = new[] { shaft, gear, band, tip };
+            }
             for (int i = 0; i < 2; i++)
             {
+                if (gearPole)
+                {
+                    var one = new GameObject(i == 0 ? "Pole L" : "Pole R", typeof(MeshFilter), typeof(MeshRenderer));
+                    one.transform.SetParent(body, false);
+                    one.GetComponent<MeshFilter>().sharedMesh = gearPole;
+                    one.GetComponent<MeshRenderer>().sharedMaterials = poleParts;
+                    if (i == 0) animator.poleL = one.transform;
+                    else animator.poleR = one.transform;
+                    continue;
+                }
                 var stick = Make(i == 0 ? "Pole L" : "Pole R", body, PrimitiveType.Cylinder, pole, Vector3.zero, Vector3.one);
                 stick.GetComponent<MeshFilter>().sharedMesh = poleMesh;
                 if (i == 0) animator.poleL = stick;
@@ -1068,6 +1383,22 @@ namespace Mountain.EditorTools
             EditorUtility.SetDirty(boardTop);
             animator.skiL = Ski("Ski L", skiTop);
             animator.skiR = Ski("Ski R", skiTop);
+            if (modelled)
+            {
+                // A modelled binding rides the deck under each boot (SkiShape.bindingModel); the
+                // block binding in the ski's own mesh is left out. Sunk a little so the boot's
+                // sole meets its pads.
+                foreach (var ski in new[] { animator.skiL, animator.skiR })
+                {
+                    var mount = Group("Binding", ski.transform);
+                    Gear(mount, "GearBindingDark", binding);
+                    Gear(mount, "GearBindingMetal", metal);
+                    Gear(mount, "GearBindingAccent", accent);
+                    Merge(mount, ski.name + " Binding");
+                    if (mount.childCount > 0) { ski.bindings = false; ski.bindingModel = mount; }
+                    else Object.DestroyImmediate(mount.gameObject);
+                }
+            }
             animator.board = Ski("Snowboard", boardTop);
             animator.board.halfLength = 0.775f;         // a 155 cm all-mountain board
             animator.board.waistHalfWidth = 0.125f;
@@ -1106,8 +1437,8 @@ namespace Mountain.EditorTools
             // The ready-made skinned bodies over the pose (see SkinDresser); the tube body and
             // the sculpted face give way to them, while helmet hair and ponytail stay visible.
             animator.skins = null;
-            var skinMale = SkinDresser.Dress(folder, body, animator, false, jacket, pants, accent, gear, material, !far, far);
-            var skinFemale = SkinDresser.Dress(folder, body, animator, true, jacketF, pantsF, accentF, gear, material, !far, far);
+            var skinMale = SkinDresser.Dress(folder, body, animator, false, jacket, pants, accent, gear, material, !far, far, !full);
+            var skinFemale = SkinDresser.Dress(folder, body, animator, true, jacketF, pantsF, accentF, gear, material, !far, far, !full);
             if (skinMale && skinFemale)
             {
                 look.outfits[0].skin = skinMale.GetComponentInChildren<SkinnedMeshRenderer>(true);

@@ -17,6 +17,9 @@ namespace Mountain
         /// <summary>The cashier being dealt with (the camera watches the counter), or null.</summary>
         public static CashierStation Watching { get; set; }
 
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics() => Watching = null;
+
         float busyUntil;
 
         public bool Busy => Time.time < busyUntil;

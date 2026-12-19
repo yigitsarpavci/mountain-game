@@ -117,6 +117,7 @@ namespace Mountain.Tests
             Assert.Greater(fastDrag, 1f);
             Assert.AreEqual(1f, SkiPhysics.PowderDragScale(18f, 0f));
             Assert.Less(SkiPhysics.PowderPloughScale(18f, 1f), SkiPhysics.PowderPloughScale(3f, 1f));
+            Assert.Greater(SkiPhysics.PowderFloat(10f, 1f, 0.13f), SkiPhysics.PowderFloat(10f, 1f, 0.08f));
         }
 
         [Test]

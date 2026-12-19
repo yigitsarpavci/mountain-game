@@ -35,16 +35,19 @@ namespace Mountain
         public static float Equity(IReadOnlyList<int> hole, IReadOnlyList<int> board, int opponents, Random random, int trials = 70)
         {
             if (opponents <= 0) return 1f;
-            var seen = new bool[52];
-            foreach (int card in hole) seen[card] = true;
-            foreach (int card in board) seen[card] = true;
-            var rest = new List<int>();
+            Span<bool> seen = stackalloc bool[52];
+            for (int i = 0; i < hole.Count; i++) seen[hole[i]] = true;
+            for (int i = 0; i < board.Count; i++) seen[board[i]] = true;
+            Span<int> rest = stackalloc int[52];
+            int restCount = 0;
             for (int c = 0; c < 52; c++)
-                if (!seen[c]) rest.Add(c);
-            int need = 5 - board.Count, draw = need + opponents * 2;
-            var full = new List<int>(7);
-            var mine = new List<int>(7);
-            var theirs = new List<int>(7);
+                if (!seen[c]) rest[restCount++] = c;
+            int boardCount = board.Count;
+            int need = 5 - boardCount, draw = need + opponents * 2;
+            Span<int> mine = stackalloc int[5 + hole.Count];
+            Span<int> theirs = stackalloc int[7];
+            for (int i = 0; i < boardCount; i++) mine[i] = theirs[i] = board[i];
+            for (int i = 0; i < hole.Count; i++) mine[5 + i] = hole[i];
             // Exact 1/12 sums for 1..4-way ties (all 4-seat tables); double fallback only for larger tests.
             long exact = 0;
             double extra = 0;
@@ -52,24 +55,17 @@ namespace Mountain
             {
                 for (int i = 0; i < draw; i++)
                 {
-                    int j = i + random.Next(rest.Count - i);
+                    int j = i + random.Next(restCount - i);
                     (rest[i], rest[j]) = (rest[j], rest[i]);
                 }
-                full.Clear();
-                full.AddRange(board);
-                for (int i = 0; i < need; i++) full.Add(rest[i]);
-                mine.Clear();
-                mine.AddRange(full);
-                mine.AddRange(hole);
-                int score = PokerHand.Evaluate(mine), ties = 1;
+                for (int i = 0; i < need; i++) mine[boardCount + i] = theirs[boardCount + i] = rest[i];
+                int score = PokerHand.EvaluateSpan(mine), ties = 1;
                 bool beaten = false;
                 for (int o = 0; o < opponents && !beaten; o++)
                 {
-                    theirs.Clear();
-                    theirs.AddRange(full);
-                    theirs.Add(rest[need + o * 2]);
-                    theirs.Add(rest[need + o * 2 + 1]);
-                    int other = PokerHand.Evaluate(theirs);
+                    theirs[5] = rest[need + o * 2];
+                    theirs[6] = rest[need + o * 2 + 1];
+                    int other = PokerHand.EvaluateSpan(theirs);
                     if (other > score) beaten = true;
                     else if (other == score) ties++;
                 }
@@ -216,7 +212,7 @@ namespace Mountain
                 human[s] = chips[s] > 0;
                 stack[s] = chips[s];
                 paid[s] = human[s] ? stake : 0;
-                names[s] = human[s] ? (friendNames != null && friendNames[s] != null ? friendNames[s] : "Oyuncu") : BotNames[s];
+                names[s] = human[s] ? (friendNames != null && friendNames[s] != null ? friendNames[s] : GameSettings.T("Oyuncu", "Player")) : BotNames[s];
                 if (human[s]) friends++;
             }
             Shared = friends > 1;
@@ -372,7 +368,7 @@ namespace Mountain
             if (act == Act.Fold)
             {
                 inHand[seat] = false;
-                said[seat] = "Pas";
+                said[seat] = GameSettings.T("Pas", "Folded");
                 if (seat == me) Folded = true;
                 acted[seat] = true;
                 FinishIfNoFriends();
@@ -389,23 +385,23 @@ namespace Mountain
             {
                 case Act.Bet:
                     if (!(streetBet == 0 && raises < MaxRaises && maxBet >= Stake)) return false;
-                    Aggress(seat, Math.Max(Stake, Math.Min(maxBet, amount)), seat == me ? "Bahis açtınız" : "Bahis açtı");
+                    Aggress(seat, Math.Max(Stake, Math.Min(maxBet, amount)), GameSettings.T(seat == me ? "Bahis açtın" : "Bahis açtı", seat == me ? "You opened" : "Opened"));
                     break;
                 case Act.Raise:
                     int low = streetBet + Math.Max(lastRaise, Stake);
                     if (!(streetBet > 0 && raises < MaxRaises && maxRaiseTo >= low)) return false;
-                    Aggress(seat, Math.Max(low, Math.Min(maxRaiseTo, amount)), seat == me ? "Artırdınız" : "Artırdı");
+                    Aggress(seat, Math.Max(low, Math.Min(maxRaiseTo, amount)), GameSettings.T(seat == me ? "Artırdın" : "Artırdı", seat == me ? "You raised" : "Raised"));
                     break;
                 case Act.Check:
                     if (toCall > 0) return false;
                     acted[seat] = true;
-                    said[seat] = seat == me ? "Beklediniz" : "Bekledi";
+                    said[seat] = seat == me ? GameSettings.T("Bekledin", "You checked") : GameSettings.T("Bekledi", "Checked");
                     break;
                 default:
                     if (toCall <= 0) return false;
                     Commit(seat, streetBet);
                     acted[seat] = true;
-                    said[seat] = seat == me ? "Gördünüz" : "Gördü";
+                    said[seat] = GameSettings.T(seat == me ? "Gördün" : "Gördü", seat == me ? "You called" : "Called");
                     break;
             }
             turn = (seat + 1) % Seats;
@@ -435,7 +431,7 @@ namespace Mountain
                 if (!inHand[s]) continue;
                 inHand[s] = false;
                 acted[s] = true;
-                said[s] = "Pas";
+                said[s] = GameSettings.T("Pas", "Folded");
                 changed = true;
             }
             Shared = false;
@@ -451,7 +447,7 @@ namespace Mountain
             for (int s = 0; s < Seats; s++)
                 if (human[s] && inHand[s]) return;
             // Nobody who was dealt in is left: what is in the pot stays on the table.
-            Finish(me, inHand[me] ? "" : (Shared ? "Eller pas geçti" : "Pas geçtiniz"));
+            Finish(inHand[me] ? "" : (Shared ? GameSettings.T("Eller pas geçti", "All hands folded") : GameSettings.T("Pas geçtin", "You folded")));
         }
 
         // ----- the others -----
@@ -474,9 +470,9 @@ namespace Mountain
                     int last = Array.FindIndex(inHand, x => x);
                     won[last] = Pot;
                     Winner = Shown(last);
-                    string by = last == me ? "Herkes pas geçti: pot sizin" : $"Herkes pas geçti: {names[last]} aldı";
+                    string by = GameSettings.T(last == me ? "Herkes pas geçti: pot senin" : $"Herkes pas geçti: {names[last]} aldı", last == me ? "Everyone folded: the pot is yours" : $"Everyone folded: {names[last]} takes it");
                     if (!human[last]) for (int s = 0; s < Seats; s++) won[s] = 0;
-                    Finish(last, by);
+                    Finish(by);
                     return;
                 }
                 bool open = false;
@@ -493,7 +489,7 @@ namespace Mountain
                     pending[seat] = false;
                     inHand[seat] = false;
                     acted[seat] = true;
-                    said[seat] = "Pas";
+                    said[seat] = GameSettings.T("Pas", "Folded");
                     if (seat == me) Folded = true;
                     turn = (seat + 1) % Seats;
                     FinishIfNoFriends();
@@ -502,7 +498,7 @@ namespace Mountain
                 if (human[seat])
                 {
                     // With no chips left there is nothing to decide: the cards just run out.
-                    if (Left(seat) == 0 && streetBet - put[seat] <= 0) { acted[seat] = true; continue; }
+                    if (Left(seat) == 0 && streetBet - put[seat] <= 0) { acted[seat] = true; turn = (seat + 1) % Seats; continue; }
                     return;
                 }
                 BotActs(seat);
@@ -526,18 +522,18 @@ namespace Mountain
                 long basis = opening ? Pot : Pot + toCall;
                 long milliWanted = (opening ? 0L : streetBet * 1000L) + basis * share;
                 int to = (int)(((milliWanted + 2500L) / 5000L) * 5L);
-                Aggress(seat, Math.Max(low, Math.Min(high, to)), opening ? "Bahis açtı" : "Artırdı");
+                Aggress(seat, Math.Max(low, Math.Min(high, to)), GameSettings.T(opening ? "Bahis açtı" : "Artırdı", opening ? "Opened" : "Raised"));
             }
             else if (choice.Move == PokerBrain.Move.Fold && toCall > 0)
             {
                 inHand[seat] = false;
                 acted[seat] = true;
-                said[seat] = "Pas";
+                said[seat] = GameSettings.T("Pas", "Folded");
             }
             else
             {
-                if (toCall > 0) { Commit(seat, streetBet); said[seat] = "Gördü"; }
-                else said[seat] = "Bekledi";
+                if (toCall > 0) { Commit(seat, streetBet); said[seat] = GameSettings.T("Gördü", "Called"); }
+                else said[seat] = GameSettings.T("Bekledi", "Checked");
                 acted[seat] = true;
             }
         }
@@ -581,11 +577,11 @@ namespace Mountain
                 if (s == me) mine = true;
             }
             Winner = mine ? 0 : Shown(first);
-            if (mine) Finish(first, winners > 1 ? $"Berabere ({name}): pot bölündü" : $"{name} ile kazandınız");
-            else Finish(first, $"{names[first]} kazandı: {name}");
+            if (mine) Finish(GameSettings.T(winners > 1 ? $"Berabere ({name}): pot bölündü" : $"{name} ile kazandın", winners > 1 ? $"Tie ({name}): pot split" : $"You win with {name}"));
+            else Finish(GameSettings.T($"{names[first]} kazandı: {name}", $"{names[first]} wins: {name}"));
         }
 
-        void Finish(int winnerSeat, string result)
+        void Finish(string result)
         {
             Result = result;
             Over = true;

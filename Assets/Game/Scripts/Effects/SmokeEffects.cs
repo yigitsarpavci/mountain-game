@@ -90,6 +90,23 @@ namespace Mountain
                     }, 1);
             }
 
+            if (emote == Emote.Marshmallow && motor.Eating <= 0f && motor.Roasted > EmoteInfo.GoldenAt * 1.4f
+                && propIndex < animator.props.Length && animator.props[propIndex])
+            {
+                // Getting too hot: a wisp first, and dark smoke once it has caught.
+                float burnt = Mathf.InverseLerp(EmoteInfo.GoldenAt * 1.4f, EmoteInfo.BurningAt + 2f, motor.Roasted);
+                int puffsOff = SnowSprayPhysics.ConsumePending(ref due, 8f + 30f * burnt, Time.deltaTime, 8);
+                for (int i = 0; i < puffsOff; i++)
+                    thread.Emit(new ParticleSystem.EmitParams
+                    {
+                        position = animator.props[propIndex].position + Random.insideUnitSphere * 0.012f,
+                        velocity = Vector3.up * Random.Range(0.2f, 0.34f) + wind + Random.insideUnitSphere * 0.03f,
+                        startSize = Mathf.Lerp(0.011f, 0.024f, burnt),
+                        startLifetime = Random.Range(1f, 1.7f),
+                        startColor = Color.Lerp(new Color(0.6f, 0.62f, 0.67f, 0.35f), new Color(0.2f, 0.19f, 0.19f, 0.55f), burnt)
+                    }, 1);
+            }
+
             if (breath <= 0f) return;
             breath -= Time.deltaTime;
             if (breath > 1.25f) return;

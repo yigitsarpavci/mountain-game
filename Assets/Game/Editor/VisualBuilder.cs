@@ -383,7 +383,7 @@ namespace Mountain.EditorTools
             // Wood: grain running along the boards, boards a little unlike each other.
             if (Is("StationWood", "ChaletBeam", "ChaletBoards", "SignPost"))
                 return Kind(size: 0.9f, relief: 0.45f, grain: 0.85f, variation: 0.18f, gloss: 0.35f, snow: 0.35f);
-            if (Is("CasinoWood", "CasinoTimber", "VillageDoor", "SignWood", "LogEnd", "Saddle"))
+            if (Is("CasinoWood", "CasinoTimber", "VillageDoor", "SignWood", "LogEnd"))
                 return Kind(size: 0.9f, relief: 0.35f, grain: 0.85f, variation: 0.12f, gloss: 0.3f);
             if (Is("StumpCut"))
                 return Kind(size: 0.35f, relief: 0.25f, grain: 0f, variation: 0.1f, gloss: 0.25f);
@@ -412,7 +412,7 @@ namespace Mountain.EditorTools
 
             // Cloth: a soft sheen at the edges; worn clothes get no pattern, as it would slide over them.
             if (Is("CasinoVelvet")) return Kind(size: 0.06f, relief: 0.2f, variation: 0.05f, sheen: 1f, scatter: 0.1f, scatterColour: cloth);
-            if (Is("CasinoFelt", "CasinoFeltRed", "CasinoCarpet", "TableRug", "LampShade"))
+            if (Is("Saddle", "CasinoFelt", "CasinoFeltRed", "CasinoCarpet", "TableRug", "LampShade"))
                 return Kind(size: 0.08f, relief: 0.2f, variation: 0.05f, sheen: 0.7f, scatter: 0.1f, scatterColour: cloth);
             if (Is("Net")) return Kind(size: 0.15f, relief: 0.2f, variation: 0.05f, sheen: 0.4f, snow: 0.15f);
             if (name.StartsWith("Npc") || Is("Jacket", "JacketF", "Pants", "PantsF", "Accent", "AccentF", "PilotSuit", "HeliLining"))

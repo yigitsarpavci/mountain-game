@@ -2,6 +2,9 @@
 // Uses vertex tangent (world right + groove depth in w) and local 2D UV ([-1,1] across a
 // ribbon, or unit disc for prints) to sculpt inward-facing groove walls, raised outer snow
 // rims, cavity ambient occlusion, and soft feathered edges instead of flat painted stripes.
+// Deep powder trenches, postholes and vehicle ruts are real raised geometry (SkiTrack, PostholeTrail):
+// tangent.w >= 1.6 tags them (w = 2 + berm height / 0.5 m) and the fragment shades a flat dark-blue
+// floor, a steep wall and sunlit berms to match TrackGeometry.TrenchU/H.
 Shader "Mountain/SnowTrack"
 {
     Properties
@@ -17,7 +20,7 @@ Shader "Mountain/SnowTrack"
     SubShader
     {
         // Drawn late in the opaque pass (<= 2500) so terrain, skis and boots are already in depth,
-        // main-light shadows stay enabled on Mobile/WebGL, and snow particles draw cleanly on top.
+        // main-light shadows stay enabled on Mobile, and snow particles draw cleanly on top.
         Tags { "RenderType" = "Transparent" "RenderPipeline" = "UniversalPipeline" "Queue" = "Geometry+450" }
 
         Pass
@@ -26,6 +29,8 @@ Shader "Mountain/SnowTrack"
             Tags { "LightMode" = "UniversalForward" }
 
             Blend SrcAlpha OneMinusSrcAlpha
+            // No depth write: the marks float 1.1 cm over the snow, and that step in the depth texture made
+            // screen-space AO draw a dark jagged line round every print (deep powder is SnowDeformation now).
             ZWrite Off
             ZTest LEqual
             Cull Back
@@ -41,11 +46,13 @@ Shader "Mountain/SnowTrack"
             #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
             #pragma multi_compile_fog
+            #pragma multi_compile _ _SNOW_DEFORM      // global: deep-powder field has marks (SnowDeformation)
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
             TEXTURE2D(_PisteLight); SAMPLER(sampler_PisteLight);
             #include "TerrainLight.hlsl"
+            #include "SnowDeform.hlsl"
             TEXTURE2D(_SnowGrainMap); SAMPLER(sampler_SnowGrainMap);   // the loose snow, from SnowTextures
 
             CBUFFER_START(UnityPerMaterial)
@@ -58,6 +65,7 @@ Shader "Mountain/SnowTrack"
             CBUFFER_END
 
             float _MountainNight;
+            float _SnowTrackFade;       // 0 crisp fresh tracks .. 1 filled by snowfall or smoothed by night grooming
             // Soft warm pools from village street lamps, chalet windows and summit huts (WarmSnowLights).
             TEXTURE2D(_VillageLight); SAMPLER(sampler_VillageLight);
             float4 _VillageLightRect;
@@ -118,6 +126,11 @@ Shader "Mountain/SnowTrack"
                 float distanceToEye = length(toEye);
                 half distFade = saturate((half)(1.0 - distanceToEye / 145.0));
                 if (distFade <= 0.005h) discard;
+                #if defined(_SNOW_DEFORM)
+                    // Where deep powder has been pressed down (or heaped up) the snow is drawn by the deform
+                    // patch: a flat mark left at the old surface would float over the hollow, so it goes.
+                    if (abs(SnowDeformOffset(i.positionWS.xz)) > SNOW_DEFORM_CUT_PATCH) discard;
+                #endif
 
                 float rRaw = length(i.uv);
                 float2 dir2D = rRaw > 1e-4 ? i.uv / rRaw : float2(0.0, 0.0);
@@ -134,8 +147,14 @@ Shader "Mountain/SnowTrack"
                 // Along the rims it breaks up into crumbs.
                 r = saturate(r + (grains.r - 0.45) * 0.42 * smoothstep(0.45, 0.85, rRaw) * grainFade);
 
-                float depth = saturate(i.tangentWS.w) * (float)_GrooveDepth;
+                float tagW = i.tangentWS.w;
+                bool trench = tagW >= 1.6;
+                float trackKeep = saturate(1.0 - _SnowTrackFade);
+                float trenchAmt = saturate(tagW - 2.0) * trackKeep;     // berm height / 0.5 m
+                float depth = (trench ? 1.0 : saturate(tagW)) * (float)_GrooveDepth * trackKeep;
                 half alpha = (half)(1.0 - smoothstep(0.74, 0.99, r)) * saturate((half)(depth * 1.45)) * distFade;
+                if (trench)
+                    alpha = (half)(1.0 - smoothstep(0.90, 1.0, r)) * (half)smoothstep(0.0, 0.22, trenchAmt) * distFade;
                 if (alpha < 0.01h) discard;
 
                 float3 N = normalize(i.normalWS);
@@ -151,6 +170,14 @@ Shader "Mountain/SnowTrack"
                 float wall = sin(saturate((r - 0.14) / 0.56) * 3.14159265);
                 float lip = sin(saturate((r - 0.64) / 0.30) * 3.14159265);
                 float tilt = (-wall * 0.80 + lip * 0.34) * depth;
+                if (trench)
+                {
+                    // Steep wall (r 0.40-0.50), small shoulder up to the crest (0.56-0.68), then the berm falls away.
+                    float sWall = smoothstep(0.38, 0.42, r) * (1.0 - smoothstep(0.49, 0.55, r));
+                    float sLip = smoothstep(0.55, 0.59, r) * (1.0 - smoothstep(0.65, 0.70, r));
+                    float sOut = smoothstep(0.68, 0.72, r) * (1.0 - smoothstep(0.95, 1.0, r));
+                    tilt = (-(sWall * 2.6 + sLip * 0.45) + sOut * 0.80) * (0.45 + 0.55 * trenchAmt);
+                }
                 float2 slope = (grains.gb - 0.5) * 2.0;
                 float2 slopeWS = float2(slope.x * 0.7071 + slope.y * 0.7071, -slope.x * 0.7071 + slope.y * 0.7071);
                 // Packed smooth on the floor of the groove, loose on the walls and the rim.
@@ -158,14 +185,22 @@ Shader "Mountain/SnowTrack"
                 float3 grooveN = normalize(N + outwardWS * tilt - float3(slopeWS.x, 0.0, slopeWS.y) * loose);
 
                 half cavity = (half)(1.0 - smoothstep(0.12, 0.68, r));
+                half pit = 0.0h;       // trench interior: floor and lower wall
+                if (trench)
+                {
+                    pit = (half)((1.0 - smoothstep(0.38, 0.62, r)) * saturate(0.25 + trenchAmt * 1.6));
+                    cavity = pit;
+                    lip = smoothstep(0.50, 0.68, r) * (1.0 - smoothstep(0.68, 0.95, r));
+                }
                 half lipMask = (half)lip;
                 half nightMask = 1.0h - saturate((half)_MountainNight);
                 half grain = (grains.a - 0.5h) * 0.075h * grainFade - saturate((0.46h - grains.r) * 2.4h) * 0.07h * grainFade;
 
-                half depthH = saturate((half)depth);
-                half ao = lerp(1.0h, 0.52h, cavity * depthH);
+                half depthH = trench ? 1.0h : saturate((half)depth);
+                half ao = lerp(1.0h, trench ? 0.40h : 0.52h, cavity * depthH);
                 half3 albedo = _BaseColor.rgb * lerp(1.0h, 0.76h, cavity * depthH)
                              * (1.0h + lipMask * 0.012h * depthH + grain);
+                if (trench) albedo *= lerp(half3(1.0h, 1.0h, 1.0h), half3(0.80h, 0.89h, 1.0h), pit) * (1.0h + (half)lip * 0.035h);
                 albedo = saturate(albedo);
 
                 InputData data = (InputData)0;
@@ -239,6 +274,8 @@ Shader "Mountain/SnowTrack"
                     InitializeBRDFData(surface.albedo, surface.metallic, surface.specular, surface.smoothness, a, brdf);
                     colour.rgb = max(colour.rgb + LightingPhysicallyBased(brdf, sun, grooveN, data.viewDirectionWS) * (terrain.x - 1.0h), 0.0h);
                 }
+                // The trench floor sits in the shade of its own walls: deep blue, the lit wall and sunny berm stay bright.
+                if (trench) colour.rgb *= lerp(half3(1.0h, 1.0h, 1.0h), half3(0.50h, 0.64h, 0.92h), pit * saturate((half)(0.35 + trenchAmt * 1.4)));
                 colour.rgb = MixFog(colour.rgb, data.fogCoord);
                 return half4(colour.rgb, alpha);
             }

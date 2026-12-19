@@ -14,6 +14,9 @@ namespace Mountain
         const int Rate = 22050;
         static readonly Dictionary<Kind, AudioClip> clips = new();
 
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics() => clips.Clear();
+
         public static AudioClip Clip(Kind kind)
         {
             if (kind is Kind.Chip or Kind.Chips) return SoundBank.Get(kind == Kind.Chip ? "chips1" : "chips-pour");
@@ -141,10 +144,5 @@ namespace Mountain
                 }
             }
         }
-
-        /// <summary>
-        /// A roomful of talk with no word to be made out: many throats, each a rough buzz shaped
-        /// by two moving resonances of a mouth, in a reverberant room with a glass now and then.
-        /// </summary>
     }
 }

@@ -7,7 +7,7 @@ namespace Mountain
     public static class CameraInput
     {
         /// <summary>The mouse is busy picking things on the map or in a window.</summary>
-        static bool Busy => MapView.IsOpen || InteractionSystem.MenuOpen || PrototypeHud.HelpOpen || GameMenu.IsOpen;
+        static bool Busy => MapView.IsOpen || InteractionSystem.MenuOpen || PrototypeHud.HelpOpen || GameMenu.IsOpen || RadialWheel.Busy;
 
         public static Vector2 OrbitDrag()
         {

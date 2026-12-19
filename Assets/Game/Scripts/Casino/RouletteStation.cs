@@ -24,7 +24,7 @@ namespace Mountain
         public override bool Busy => Time.time - began < SpinTime;
 
         /// <summary>The angle, on the wheel, of a number's pocket (degrees).</summary>
-        public static float PocketAngle(int value) => System.Array.IndexOf(Order, value) * 360f / Order.Length;
+        public static float PocketAngle(int value) => Mathf.Max(0, System.Array.IndexOf(Order, value)) * 360f / Order.Length;
 
         public void Spin(int result, int payout, RouletteBet bet, int amount)
         {
@@ -33,14 +33,15 @@ namespace Mountain
             began = Time.time;
             landed = false;
             fromBall = ballAngle;
-            display.text = "...";
+            if (display) display.text = "...";
             if (stake) Destroy(stake.gameObject);
-            if (!floor) return;
+            if (!floor || betSpots == null || betSpots.Length == 0) return;
             // A cloth built before the bets were added has fewer places: the stake goes on its first.
-            var place = betSpots[bet.Spot < betSpots.Length ? bet.Spot : 0];
+            var place = betSpots[bet.Spot >= 0 && bet.Spot < betSpots.Length ? bet.Spot : 0];
+            if (!place) return;
             stake = floor.Stack(place.position, amount);
             floor.Sound(CasinoSounds.Kind.Chips, place.position, 0.8f);
-            floor.Sound(CasinoSounds.Kind.Ball, wheel.position, 1f, 0.5f);
+            if (wheel) floor.Sound(CasinoSounds.Kind.Ball, wheel.position, 1f, 0.5f);
         }
 
         /// <summary>Where the ball is round the wheel's own face while it runs: it ends on the pocket.</summary>
@@ -54,10 +55,12 @@ namespace Mountain
 
         void Update()
         {
+            // Idle and out of sight (far from the camera): nothing to animate. A spin always plays out.
+            if (landed && !Busy && FarFromCamera()) return;
             float t = Mathf.Clamp01((Time.time - began) / SpinTime);
             float speed = Busy ? Mathf.Lerp(230f, 28f, t) : 28f;
             wheelAngle = Mathf.Repeat(wheelAngle + speed * Time.deltaTime, 360f);
-            wheel.localRotation = Quaternion.Euler(0f, wheelAngle, 0f);
+            if (wheel) wheel.localRotation = Quaternion.Euler(0f, wheelAngle, 0f);
 
             ballAngle = BallAngle(t, fromBall, PocketAngle(number));
             if (t >= 1f) ballAngle = PocketAngle(number);
@@ -65,11 +68,11 @@ namespace Mountain
             float drop = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.62f, 0.9f, t));
             float rattle = drop * (1f - drop) * Mathf.Abs(Mathf.Sin(t * 90f)) * 0.07f;
             float radius = Mathf.Lerp(RimRadius, PocketRadius, drop), height = Mathf.Lerp(RimHeight, PocketHeight, drop) + rattle;
-            ball.position = wheel.TransformPoint(Quaternion.Euler(0f, ballAngle, 0f) * new Vector3(0f, 0f, radius) + Vector3.up * height);
+            if (wheel && ball) ball.position = wheel.TransformPoint(Quaternion.Euler(0f, ballAngle, 0f) * new Vector3(0f, 0f, radius) + Vector3.up * height);
 
             if (landed || Busy) return;
             landed = true;
-            display.text = number.ToString();
+            if (display) display.text = number.ToString();
             if (!floor || !stake) return;
             if (paid > 0)
             {

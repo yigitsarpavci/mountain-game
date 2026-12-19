@@ -37,6 +37,8 @@ namespace Mountain
 
         /// <summary>Half width and half depth (m) at evenly spaced places from the first joint to the last.</summary>
         public Vector2[] profile;
+        /// <summary>Optional multiplier applied to the cross-section profile (width, depth) for fit/build.</summary>
+        public Vector2 profileScale = Vector2.one;
         /// <summary>How finely the skin is divided, round and along. Other people's figures use fewer.</summary>
         [Range(4, 24)] public int sides = 16;
         [Range(4, 30)] public int rings = 19;
@@ -165,7 +167,7 @@ namespace Mountain
         {
             float f = Mathf.Clamp01(t) * (profile.Length - 1);
             int i = Mathf.Min((int)f, profile.Length - 2);
-            return Vector2.Lerp(profile[i], profile[i + 1], f - i);
+            return Vector2.Scale(Vector2.Lerp(profile[i], profile[i + 1], f - i), profileScale);
         }
 
         /// <summary>A point on the outline of a cross-section, and which way its surface faces.</summary>
@@ -197,9 +199,29 @@ namespace Mountain
             return centre + across * at.x + depth * at.y + (across * n.x + depth * n.y).normalized * lift;
         }
 
+        const float Epsilon = 1e-6f;
+        /// <summary>Beyond this many metres from the camera a tube is remade only every FarEvery frames.</summary>
+        public const float FarBeyond = 60f;
+        public const int FarEvery = 3;
+        static Camera viewCam;
+        int phaseSeed = -1;     // spreads far tubes over frames
+
+        /// <summary>Whether this frame is one to skip for a tube this far away (each tube skips different frames).</summary>
+        public static bool SkipFrame(float sqrDistance, int frame, int salt) =>
+            sqrDistance > FarBeyond * FarBeyond && (frame + salt) % FarEvery != 0;
+
+        bool TooFarToBother()
+        {
+            if (phaseSeed < 0) phaseSeed = (int)((uint)GetHashCode() & 0xff);
+            if (!viewCam) viewCam = Camera.main;
+            if (!viewCam) return false;
+            return SkipFrame((transform.position - viewCam.transform.position).sqrMagnitude, Time.frameCount, phaseSeed);
+        }
+
         Vector3[] tubeNormals;
         Vector3 lastA, lastB, lastC, lastSide, lastSideEnd;
         Vector2[] lastProfile;
+        Vector2 lastProfileScale;
         bool hasLast;
 
         /// <summary>Re-shapes the tube from joint a, round joint b, to joint c (in the parent's space).</summary>
@@ -215,10 +237,14 @@ namespace Mountain
             if (profile == null || profile.Length < 2) return;
             EnsureMesh();
             // Changing clothes changes the profile, so the skin must be made again even if still.
-            if (hasLast && profile == lastProfile && (a - lastA).sqrMagnitude < 1e-7f && (b - lastB).sqrMagnitude < 1e-7f
-                && (c - lastC).sqrMagnitude < 1e-7f && (side - lastSide).sqrMagnitude < 1e-7f && (sideEnd - lastSideEnd).sqrMagnitude < 1e-7f)
+            // Poses within a millimetre (or a hair of turn) of the last one are the same pose.
+            if (hasLast && profile == lastProfile && (profileScale - lastProfileScale).sqrMagnitude < 1e-7f
+                && (a - lastA).sqrMagnitude < Epsilon && (b - lastB).sqrMagnitude < Epsilon
+                && (c - lastC).sqrMagnitude < Epsilon && (side - lastSide).sqrMagnitude < Epsilon && (sideEnd - lastSideEnd).sqrMagnitude < Epsilon)
                 return;
-            lastA = a; lastB = b; lastC = c; lastSide = side; lastSideEnd = sideEnd; lastProfile = profile; hasLast = true;
+            // Far from the camera a limb is a few pixels: remake it only every few frames.
+            if (hasLast && TooFarToBother()) return;
+            lastA = a; lastB = b; lastC = c; lastSide = side; lastSideEnd = sideEnd; lastProfile = profile; lastProfileScale = profileScale; hasLast = true;
             if (tubeNormals == null || tubeNormals.Length != vertices.Length)
                 tubeNormals = new Vector3[vertices.Length];
             // Straight along each bone, with a curve cutting the corner at the middle joint.

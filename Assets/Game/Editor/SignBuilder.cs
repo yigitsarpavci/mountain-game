@@ -204,12 +204,17 @@ namespace Mountain.EditorTools
 
         static void Park(Transform parent, List<Vector2> taken)
         {
-            int park = MountainShape.Map.ParkPiste;
-            if (park < 0) return;
-            foreach (var (distance, text) in new[] { (174f, "RAY PARKI\nDönüş: A / D  •  Atlama: Boşluk"), (288f, "HALFPIPE\nDuvardan duvara") })
+            foreach (int park in MountainShape.Map.Parks)
+            {
+                var run = MountainShape.Pistes[park];
+                float entry = park == MountainShape.Map.ParkPiste ? 174f : 28f;
+                Board(park, entry, $"{run.Name.ToUpper(Turkish)}\nDönüş: A / D  •  Atlama: Boşluk");
+            }
+            foreach (var (piste, start, _) in MountainShape.Map.Pipes) Board(piste, start - 12f, "HALFPIPE\nDuvardan duvara");
+            void Board(int park, float distance, string text)
             {
                 var along = MountainShape.PisteDirection(park, distance);
-                var at = MountainShape.Pistes[park].PointAt(distance) + new Vector2(along.z, -along.x) * 22f;
+                var at = MountainShape.Pistes[park].PointAt(distance) + new Vector2(along.z, -along.x) * (MountainShape.Pistes[park].HalfWidthAt(distance) - 5f);
                 taken.Add(at);
                 Standing(parent, at, along, text, colours[3], 7.2f, 1.9f, 0.58f);
             }
@@ -240,8 +245,8 @@ namespace Mountain.EditorTools
         static void StartSign(Transform parent, List<Vector2> taken)
         {
             var map = MountainShape.Map;
-            var from = map.Id == MapId.Zirve ? Vector2.zero : map.Village + new Vector2(0f, -38f);
-            var at = map.Id == MapId.Zirve ? new Vector2(5.5f, 13f) : from + new Vector2(9f, 0f);
+            var from = Vector2.zero;
+            var at = new Vector2(5.5f, 13f);
             taken.Add(at);
             var root = Root(parent, "Start Signpost", at, Vector3.forward);
             // The pole carries the name board: it runs up to the board's lower frame, not short of it.
@@ -301,7 +306,6 @@ namespace Mountain.EditorTools
             return root;
         }
 
-        /// <summary>Cream lettering, readable when looking along the given local direction.</summary>
         /// <summary>How wide the widest line of a text comes out at this letter size, m.</summary>
         public static float WidthOf(string text, float size)
         {
@@ -321,11 +325,13 @@ namespace Mountain.EditorTools
         /// <summary>Cream lettering that is made smaller, if need be, to fit the board it is on.</summary>
         public static void Text(Transform parent, string text, Vector3 position, float yaw, float size, float maxWidth, Color? colour = null)
         {
-            float width = WidthOf(text, size);
+            // Both languages must fit the board, so the longer of the two sets the size.
+            float width = Mathf.Max(WidthOf(text, size), WidthOf(SignTranslations.English(text), size));
             if (maxWidth > 0f && width > maxWidth) size *= maxWidth / width;
             Text(parent, text, position, yaw, size, colour);
         }
 
+        /// <summary>Cream lettering, readable when looking along the given local direction.</summary>
         public static void Text(Transform parent, string text, Vector3 position, float yaw, float size, Color? colour = null)
         {
             var go = new GameObject("Text");
@@ -335,6 +341,8 @@ namespace Mountain.EditorTools
             var mesh = go.AddComponent<TextMesh>();
             mesh.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             mesh.text = text;
+            string english = SignTranslations.English(text);
+            if (english != text) go.AddComponent<LocalizedSign>().Set(text, english);
             mesh.fontSize = 96;
             mesh.characterSize = size / 9.6f;
             mesh.anchor = TextAnchor.MiddleCenter;

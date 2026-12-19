@@ -70,6 +70,35 @@ namespace Mountain.Tests
         }
 
         [Test]
+        public void TheSuitAnswersQuicklyAndTurnsFarHarderThanTheCanopy()
+        {
+            float bank = 0f, rate = 0f, t = 0f;
+            while (bank < WingsuitPhysics.MostBank * 0.8f && t < 2f) { WingsuitPhysics.Roll(ref bank, ref rate, WingsuitPhysics.MostBank, 0.02f); t += 0.02f; }
+            Assert.Less(t, 0.4f, "over on its side in under half a second");
+            Assert.Greater(WingsuitPhysics.TurnRateAt(38f, WingsuitPhysics.MostBank), 90f, "degrees a second at cruise");
+            Assert.Less(WingsuitPhysics.TurnRateAt(70f, WingsuitPhysics.MostBank), 70f, "a fast suit needs more room");
+            Assert.Greater(WingsuitPhysics.TurnRateAt(38f, WingsuitPhysics.MostBank, 1f), WingsuitPhysics.TurnRateAt(38f, WingsuitPhysics.MostBank) * 1.2f, "pulling tightens it");
+        }
+
+        [Test]
+        public void TheNoseGoesWhereItIsPointedAndAClimbIsPaidForWithSpeed()
+        {
+            Vector3 Fly(Vector3 v, float pitch, float seconds)
+            {
+                for (float t = 0f; t < seconds; t += 0.02f) v = WingsuitPhysics.Nose(WingsuitPhysics.Step(v, Vector3.zero, pitch, 0f, 0.02f), pitch, 0.02f);
+                return v;
+            }
+            float Path(Vector3 v) => Mathf.Asin(v.normalized.y) * Mathf.Rad2Deg;
+            var cruise = Settle(0f);
+            var dive = Fly(cruise, 1f, 1f);
+            Assert.Less(Path(dive), Path(cruise) - 25f, "a second of W points it well down");
+            var fast = Fly(cruise, 1f, 4f);
+            var zoom = Fly(fast, -1f, 2.5f);
+            Assert.Greater(Path(zoom), 5f, "a pull out of a dive climbs");
+            Assert.Less(zoom.magnitude, fast.magnitude);
+        }
+
+        [Test]
         public void LandingFastIsAFallButASlowTouchIsNot()
         {
             Assert.IsFalse(WingsuitPhysics.Survivable(new Vector3(0f, -8f, 40f), Vector3.up));

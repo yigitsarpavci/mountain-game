@@ -13,3 +13,8 @@ lays its own scanned stone and wood materials over them.
 | stone_01.fbx | https://polyhaven.com/a/stone_01 |
 | painted_wooden_bench.fbx | https://polyhaven.com/a/painted_wooden_bench |
 | wooden_barrels_01.fbx | https://polyhaven.com/a/wooden_barrels_01 |
+| namaqualand_cliff_01.fbx | https://polyhaven.com/a/namaqualand_cliff_01 |
+| namaqualand_cliff_02.fbx | https://polyhaven.com/a/namaqualand_cliff_02 |
+| rock_face_02.fbx | https://polyhaven.com/a/rock_face_02 |
+| boulder_01.fbx | https://polyhaven.com/a/boulder_01 |
+| mountainside.fbx | https://polyhaven.com/a/mountainside |

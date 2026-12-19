@@ -21,7 +21,7 @@ namespace Mountain
         Transform display;
         Showing showing = (Showing)(-1);
         int drawn = -1;
-        float yaw, fov;
+        float yaw, fov, zoom = 0f;
         bool firstPerson;
         NpcCrowd crowd;
         readonly System.Collections.Generic.List<GameObject> asked = new();     // passers-by hidden from the picture
@@ -82,7 +82,7 @@ namespace Mountain
             var animator = rider ? rider.GetComponent<RiderAnimator>() : null;
             if (!animator || !look) return;
             bool board = showing == Showing.Board;
-            int wanted = showing == Showing.Rider ? 0 : 1 + (board ? look.BoardDesign : look.SkiDesign);
+            int wanted = showing == Showing.Rider ? 0 : 1 + (board ? look.BoardDesign : look.SkiDesign + 100 * (int)look.Style.Skis);
             if (wanted == drawn) return;
             drawn = wanted;
             if (display) Destroy(display.gameObject);
@@ -102,8 +102,9 @@ namespace Mountain
                 copy.transform.localRotation = Quaternion.identity;
                 copy.transform.localScale = Vector3.one;
                 var shape = copy.GetComponent<SkiShape>();
+                if (!shape || !copy.TryGetComponent<MeshFilter>(out var filter)) { Destroy(stand.gameObject); continue; }
                 // A copy needs a mesh of its own, not the one the original rebuilds.
-                copy.GetComponent<MeshFilter>().sharedMesh = null;
+                filter.sharedMesh = null;
                 shape.Shape(stand, new Vector3(0f, RiderPoser.AnkleHeight, 0f), 0f, 0f, 0f, null);
                 foreach (var r in copy.GetComponentsInChildren<Renderer>(true)) r.enabled = true;
                 // Stood on the tail, the top sheet toward whoever looks.
@@ -159,14 +160,24 @@ namespace Mountain
             yaw += turn * dt;
             // Dragged with the mouse anywhere off the page: on a narrow screen the page reaches past
             // the middle, and a click on one of its tiles must not swing the camera round.
-            bool overPage = EventSystem.current && EventSystem.current.IsPointerOverGameObject();
-            if (mouse != null && mouse.leftButton.isPressed && !overPage)
-                yaw += mouse.delta.ReadValue().x * 0.35f - turn * dt;
+            bool overPage = GameMenu.PointerOverUi || (EventSystem.current && EventSystem.current.IsPointerOverGameObject());
+            if (mouse != null && !overPage)
+            {
+                if (mouse.leftButton.isPressed)
+                    yaw += mouse.delta.ReadValue().x * 0.35f - turn * dt;
+                float scroll = mouse.scroll.y.ReadValue();
+                if (Mathf.Abs(scroll) > 0.01f)
+                    zoom = Mathf.Clamp(zoom + Mathf.Sign(scroll) * 0.15f, 0f, 1f);
+            }
+            if (pad != null && Mathf.Abs(pad.rightStick.y.ReadValue()) > 0.25f)
+                zoom = Mathf.Clamp(zoom + pad.rightStick.y.ReadValue() * dt * 1.1f, 0f, 1f);
 
             var figure = rider.visual ? rider.visual : rider.transform;
-            var target = figure.position + Vector3.up * 0.95f;
-            var back = Quaternion.Euler(9f, yaw, 0f) * Vector3.back;
-            float distance = 4.1f;
+            float heightScale = look ? look.Style.Height : 1f;
+            float aimY = Mathf.Lerp(0.95f, 1.48f, zoom) * heightScale;
+            var target = figure.position + Vector3.up * aimY;
+            var back = Quaternion.Euler(Mathf.Lerp(9f, 4f, zoom), yaw, 0f) * Vector3.back;
+            float distance = Mathf.Lerp(4.1f * heightScale, 2.0f * heightScale, zoom);
             int count = Physics.RaycastNonAlloc(target, back, hits, distance, ~0, QueryTriggerInteraction.Ignore);
             float reach = distance;
             for (int i = 0; i < count; i++)

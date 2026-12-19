@@ -76,7 +76,6 @@ namespace Mountain.Tests
         }
 
         [TestCase(MapId.Zirve)]
-        [TestCase(MapId.Bansko)]
         public void EveryCourseHasGatesOnItsRunAndAStartToTravelTo(MapId id)
         {
             MountainShape.Use(id);

@@ -82,8 +82,18 @@ namespace Mountain
             return copy;
         }
 
-        public void Dress(int figure, Material jacket, Material pants, Material accent)
+        public void Dress(int figure, Material jacket, Material pants, Material accent, bool pack = false)
         {
+            if (Application.isPlaying && look)
+            {
+                int seed = figure * 31 + (jacket ? jacket.name.GetHashCode() : 0);
+                var style = RiderStyle.ForNpc(seed);
+                style.Backpack |= pack;
+                look.DressPuppet(figure, jacket, pants, accent, style);
+                casters = null;
+                fine = null;
+                return;
+            }
             var outfit = look.outfits[((figure % look.outfits.Length) + look.outfits.Length) % look.outfits.Length];
             var j = jacket ? jacket : outfit.jacket;
             var p = pants ? pants : outfit.pants;
@@ -138,6 +148,7 @@ namespace Mountain
             p.Run = F(from.Run, to.Run);
             p.Hold = F(from.Hold, to.Hold); p.Sip = F(from.Sip, to.Sip); p.HandCarry = F(from.HandCarry, to.HandCarry);
             p.Herringbone = F(from.Herringbone, to.Herringbone);
+            p.SideStep = F(from.SideStep, to.SideStep); p.Poleless = F(from.Poleless, to.Poleless);
             p.Turn = F(from.Turn, to.Turn); p.Speed = F(from.Speed, to.Speed); p.Still = F(from.Still, to.Still);
             p.Switch = F(from.Switch, to.Switch); p.Drag = F(from.Drag, to.Drag);
             p.Uphill = F(from.Uphill, to.Uphill); p.Hill = F(from.Hill, to.Hill);

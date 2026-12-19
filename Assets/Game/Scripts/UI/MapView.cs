@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.UIElements;
 using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
 
@@ -8,7 +9,7 @@ namespace Mountain
     /// <summary>
     /// Interactive alpine resort piste map, opened with M. Supports mouse-wheel zoom,
     /// drag-to-pan, hover detail cards, click-to-teleport and map switching.
-    /// Textures, catalog data, strings and styles are cached once for WebGL performance.
+    /// Textures, catalog data, strings and styles are cached once.
     /// </summary>
     public class MapView : MonoBehaviour
     {
@@ -23,10 +24,13 @@ namespace Mountain
         readonly UiKit ui = new();
         Texture2D mapTexture;
         MapId builtFor;
+        GameSettings.Language builtIn;      // names on the map are in the language it was made in
         MapCatalog catalog;
         MapViewport viewport = MapViewport.CreateDefault();
 
         // Pointer interaction state (drag vs click, current hover target).
+        const float OpeningZoom = 2f;
+        bool openOnRider;           // the first picture after opening
         bool pointerDown;
         bool dragged;
         Vector2 pointerDownPos;
@@ -44,16 +48,12 @@ namespace Mountain
         MapCatalog measuredFor;
 
         // Cached GUI styles (created once).
-        GUIStyle pillStyle, liftPillStyle, buttonStyle, smallButtonStyle;
+        GUIStyle pillStyle, liftPillStyle, smallButtonStyle;
         GUIStyle cardTitleStyle, cardSubStyle, cardLabelStyle, cardValueStyle, cardActionStyle;
-        GUIStyle legendHeadStyle, legendRowStyle, legendCountStyle, compassTextStyle, footerStyle;
+        GUIStyle legendCountStyle, compassTextStyle;
         readonly GUIContent measureContent = new();
 
         // Palette constants.
-        static readonly Color Backdrop = new(0.015f, 0.03f, 0.06f, 0.72f);
-        static readonly Color FrameBg = new(0.045f, 0.072f, 0.115f, 0.96f);
-        static readonly Color HeaderBg = new(0.032f, 0.055f, 0.092f, 0.98f);
-        static readonly Color SidebarBg = new(0.038f, 0.062f, 0.102f, 0.95f);
         static readonly Color MapOceanBg = new(0.74f, 0.81f, 0.89f, 1f);
         static readonly Color BorderCol = new(0.55f, 0.68f, 0.84f, 0.28f);
         static readonly Color DividerCol = new(1f, 1f, 1f, 0.13f);
@@ -62,19 +62,15 @@ namespace Mountain
         static readonly Color LiftPillBg = new(0.95f, 0.97f, 0.99f, 0.90f);
         static readonly Color LiftPillHoverBg = new(1f, 0.92f, 0.72f, 0.98f);
         static readonly Color DarkInk = new(0.08f, 0.11f, 0.17f, 1f);
-        static readonly Color ButtonBg = new(0.14f, 0.21f, 0.32f, 0.96f);
-        static readonly Color CloseHoverBg = new(0.76f, 0.18f, 0.18f, 0.96f);
         static readonly Color ControlBg = new(0.055f, 0.088f, 0.14f, 0.90f);
         static readonly Color HoverCardBg = new(0.04f, 0.065f, 0.108f, 0.96f);
 
-        const string MouseHint = "Tıkla: ışınlan / işaret   |   Sağ tık: işaret koy   |   Tekerlek: yakınlaştır   |   Sürükle: kaydır   |   M / Esc: kapat";
-        const string PadHint = "Sol çubuk: imleç   |   A: ışınlan / işaret   |   X: işaret   |   Sağ çubuk: kaydır   |   LT / RT: yakınlaştır   |   Y: dağ   |   B: kapat";
-        const string PadHintOneMap = "Sol çubuk: imleç   |   A: ışınlan / işaret   |   X: işaret   |   Sağ çubuk: kaydır   |   LT / RT: yakınlaştır   |   B: kapat";
+        static string MouseHint => GameSettings.T("Tıkla: ışınlan / işaret   |   Sağ tık: işaret koy   |   Tekerlek: yakınlaştır   |   Sürükle: kaydır   |   M / Esc: kapat", "Click: teleport / mark   |   Right click: place a marker   |   Wheel: zoom   |   Drag: pan   |   M / Esc: close");
+        static string PadHint => GameSettings.T("Sol çubuk: imleç   |   A: ışınlan / işaret   |   X: işaret   |   Sağ çubuk: kaydır   |   LT / RT: yakınlaştır   |   B: kapat", "Left stick: cursor   |   A: teleport / mark   |   X: mark   |   Right stick: pan   |   LT / RT: zoom   |   B: close");
 
-        static readonly string[] LegendPisteNames =
-        {
-            "Mavi - Kolay", "Kırmızı - Orta", "Siyah - Zor", "Turuncu - Park", "Bağlantı Yolu"
-        };
+        static string[] LegendPisteNames => GameSettings.Lang == GameSettings.Language.English ? LegendPisteNamesEn : LegendPisteNamesTr;
+        static readonly string[] LegendPisteNamesTr = { "Mavi - Kolay", "Kırmızı - Orta", "Siyah - Zor", "Turuncu - Park", "Bağlantı Yolu" };
+        static readonly string[] LegendPisteNamesEn = { "Blue - Easy", "Red - Moderate", "Black - Hard", "Orange - Park", "Link Road" };
         static readonly Grade[] LegendPisteGrades =
         {
             Grade.Blue, Grade.Red, Grade.Black, Grade.Park, Grade.Road
@@ -83,10 +79,9 @@ namespace Mountain
         {
             LiftKind.Gondola, LiftKind.Chair, LiftKind.TBar, LiftKind.Platter, LiftKind.RopeTow
         };
-        static readonly string[] LegendLiftNames =
-        {
-            "Teleferik", "Telesiyej", "T-bar", "Tabak Lifti", "İp Lifti"
-        };
+        static string[] LegendLiftNames => GameSettings.Lang == GameSettings.Language.English ? LegendLiftNamesEn : LegendLiftNamesTr;
+        static readonly string[] LegendLiftNamesTr = { "Teleferik", "Telesiyej", "T-bar", "Tabak Lifti", "İp Lifti" };
+        static readonly string[] LegendLiftNamesEn = { "Gondola", "Chairlift", "T-bar", "Platter Lift", "Rope Tow" };
 
         void Awake() => useGUILayout = false;
 
@@ -153,7 +148,7 @@ namespace Mountain
             }
             var keys = Keyboard.current;
             if (keys == null) return;
-            if (keys.mKey.wasPressedThisFrame && (IsOpen || !InteractionSystem.MenuOpen)) Show(!IsOpen);
+            if (keys.mKey.wasPressedThisFrame && (IsOpen || (!InteractionSystem.MenuOpen && !RadialWheel.IsOpen))) Show(!IsOpen);
             else if (IsOpen && keys.escapeKey.wasPressedThisFrame) Show(false);
         }
 
@@ -181,12 +176,14 @@ namespace Mountain
             if (!open) return;
             EnsureMapBuilt();
             viewport.Reset();
+            openOnRider = true;
+            BuildPage();
         }
 
         void EnsureMapBuilt()
         {
             var id = MountainShape.Map.Id;
-            if (mapTexture && catalog != null && builtFor == id) return;
+            if (mapTexture && catalog != null && builtFor == id && builtIn == GameSettings.Lang) return;
             if (mapTexture) Destroy(mapTexture);
 
             catalog = MapCatalog.Build();
@@ -200,6 +197,7 @@ namespace Mountain
             mapTexture.SetPixels32(MapData.Paint32(width, MapTextureHeight, catalog.LiftTowerWorldPoints));
             mapTexture.Apply(false, false);
             builtFor = id;
+            builtIn = GameSettings.Lang;
         }
 
         void EnsureStyles()
@@ -220,13 +218,6 @@ namespace Mountain
                 alignment = TextAnchor.MiddleLeft,
                 clipping = TextClipping.Overflow,
                 normal = { textColor = DarkInk }
-            };
-            buttonStyle = new GUIStyle
-            {
-                fontSize = 18,
-                fontStyle = FontStyle.Bold,
-                alignment = TextAnchor.MiddleCenter,
-                normal = { textColor = Color.white }
             };
             smallButtonStyle = new GUIStyle
             {
@@ -272,20 +263,6 @@ namespace Mountain
                 alignment = TextAnchor.MiddleCenter,
                 normal = { textColor = UiKit.Accent }
             };
-            legendHeadStyle = new GUIStyle
-            {
-                fontSize = 13,
-                fontStyle = FontStyle.Bold,
-                alignment = TextAnchor.MiddleLeft,
-                normal = { textColor = UiKit.Accent }
-            };
-            legendRowStyle = new GUIStyle
-            {
-                fontSize = 14,
-                fontStyle = FontStyle.Normal,
-                alignment = TextAnchor.MiddleLeft,
-                normal = { textColor = Color.white }
-            };
             legendCountStyle = new GUIStyle
             {
                 fontSize = 13,
@@ -300,13 +277,18 @@ namespace Mountain
                 alignment = TextAnchor.MiddleCenter,
                 normal = { textColor = Color.white }
             };
-            footerStyle = new GUIStyle
+
+            // The faces of the rest of the menus, rather than one thickened by the machine.
+            var bold = Resources.Load<Font>("Fonts/Barlow-Bold");
+            var plain = Resources.Load<Font>("Fonts/Barlow-Medium");
+            foreach (var style in new[] { pillStyle, liftPillStyle, smallButtonStyle, cardTitleStyle, cardSubStyle, cardLabelStyle,
+                                          cardValueStyle, cardActionStyle, legendCountStyle, compassTextStyle })
             {
-                fontSize = 15,
-                fontStyle = FontStyle.Normal,
-                alignment = TextAnchor.MiddleCenter,
-                normal = { textColor = UiKit.Soft }
-            };
+                var face = style.fontStyle == FontStyle.Bold ? bold : plain;
+                if (!face) continue;
+                style.font = face;
+                style.fontStyle = FontStyle.Normal;
+            }
         }
 
         float MeasureStyle(GUIStyle style, string text)
@@ -350,19 +332,16 @@ namespace Mountain
             bool onPad = PadNav.UsingPad && Gamepad.current != null;
             if (onPad && type == EventType.Repaint) StepPad(Gamepad.current);
             var mouse = onPad ? padCursor : e.mousePosition;
-            float margin = 24f;
-            var sheet = new Rect(margin, margin, ui.Width - margin * 2f, ui.Height - margin * 2f);
-            float headerH = 60f;
-            float footerH = 38f;
-            float sidebarW = Mathf.Clamp(sheet.width * 0.20f, 232f, 272f);
-            float pad = 12f;
-
-            var headerRect = new Rect(sheet.x, sheet.y, sheet.width, headerH);
-            var bodyRect = new Rect(sheet.x + pad, sheet.y + headerH + pad, sheet.width - pad * 2f, sheet.height - headerH - footerH - pad * 2f);
-            var mapRect = new Rect(bodyRect.x, bodyRect.y, bodyRect.width - sidebarW - pad, bodyRect.height);
-            var sidebarRect = new Rect(mapRect.xMax + pad, bodyRect.y, sidebarW, bodyRect.height);
-            var footerRect = new Rect(sheet.x, sheet.yMax - footerH, sheet.width, footerH);
+            // The title, buttons, legend and hints are a page like the Esc menu's (BuildPage); the map fills the frame it leaves.
+            if (!MapFrame(out var mapRect)) return;
+            var whole = new Rect(0f, 0f, ui.Width, ui.Height);
             var localView = new Rect(0f, 0f, mapRect.width, mapRect.height);
+            if (openOnRider)
+            {
+                // Four mountains at once are a tangle of names: it opens on the one you are on. Zooming out shows them all.
+                openOnRider = false;
+                if (rider) viewport.FocusOn(MapData.ToMap(rider.transform.position), OpeningZoom, localView, MapData.Aspect);
+            }
             float aspect = MapData.Aspect;
 
             // Floating zoom control rects (in design space) so input checks stay clear of map drag/click.
@@ -410,13 +389,6 @@ namespace Mountain
                     : default;
             }
 
-            // 1. Backdrop and outer alpine resort sheet frame.
-            ui.Flat(new Rect(0f, 0f, ui.Width, ui.Height), Backdrop);
-            ui.Sheet(sheet, FrameBg);
-            DrawFrameOutline(sheet, BorderCol);
-
-            // 2. Top header bar (title, elevation range, map switcher, close button).
-            if (DrawHeader(headerRect, mouse)) return;
 
             // 3. Interactive map canvas (clipped texture + design-space vector overlays).
             DrawMapCanvas(mapRect, localView, aspect);
@@ -424,14 +396,6 @@ namespace Mountain
             // 4. Floating zoom & locate controls over bottom-right of mapRect.
             DrawZoomControls(btnZoomOut, btnReset, btnZoomIn, btnLocate, mouse, localView, aspect);
 
-            // 5. Right legend sidebar.
-            DrawLegend(sidebarRect);
-
-            // 6. Bottom hint footer.
-            ui.Flat(new Rect(sheet.x + pad, footerRect.y, sheet.width - pad * 2f, 1f), DividerCol);
-            // Y only switches mountains where the other one is in the build.
-            GUI.Label(footerRect, !onPad ? MouseHint
-                : Application.CanStreamedLevelBeLoaded(catalog.SwitchSceneName) ? PadHint : PadHintOneMap, footerStyle);
             if (onPad && type == EventType.Repaint)
             {
                 ui.Panel(new Rect(padCursor.x - 9f, padCursor.y - 9f, 18f, 18f), UiKit.Accent);
@@ -442,7 +406,7 @@ namespace Mountain
 
             // 7. Floating hover card (drawn last so it stays cleanly above everything).
             if (type == EventType.Repaint && !dragged && hovered.Valid)
-                DrawHoverCard(hovered, mouse, sheet);
+                DrawHoverCard(hovered, mouse, whole);
         }
 
         /// <summary>Returns true if a teleport closed the map on this event.</summary>
@@ -506,49 +470,133 @@ namespace Mountain
             return false;
         }
 
-        /// <summary>Returns true if the map was closed or another scene was loaded.</summary>
-        bool DrawHeader(Rect header, Vector2 mouse)
+        // ---------- The page round the map ----------
+
+        UIDocument pageDoc;
+        VisualElement mapFrame;
+
+        /// <summary>The frame the page leaves for the map, in this screen's own units.</summary>
+        bool MapFrame(out Rect rect)
         {
-            ui.Panel(header, HeaderBg);
-            ui.Flat(new Rect(header.x, header.yMax - 1.5f, header.width, 1.5f), BorderCol);
-
-            // Mountain title & altitude / run summary.
-            ui.Label(new Rect(header.x + 20f, header.y + 6f, 520f, 30f), catalog.HeaderTitle, 23, Color.white, TextAnchor.MiddleLeft, true);
-            ui.Label(new Rect(header.x + 20f, header.y + 34f, 520f, 22f), catalog.ElevationRangeText, 14, UiKit.Soft, TextAnchor.MiddleLeft);
-            float elevW = ui.Measure(catalog.ElevationRangeText, 14);
-            ui.Label(new Rect(header.x + 36f + elevW, header.y + 34f, 260f, 22f), catalog.PisteSummaryText, 14, UiKit.Accent, TextAnchor.MiddleLeft, true);
-
-            // Close button (top-right).
-            var closeRect = new Rect(header.xMax - 186f, header.y + 11f, 172f, 38f);
-            if (DrawActionButton(closeRect, PadNav.UsingPad ? "Kapat (B)" : "Kapat (M / Esc)", mouse, CloseHoverBg))
-            {
-                Show(false);
-                return true;
-            }
-
-            // Switch mountain button (left of close button).
-            if (Application.CanStreamedLevelBeLoaded(catalog.SwitchSceneName))
-            {
-                float switchW = Mathf.Max(228f, MeasureStyle(buttonStyle, catalog.SwitchButtonText) + 32f);
-                var switchRect = new Rect(closeRect.x - switchW - 12f, header.y + 11f, switchW, 38f);
-                if (DrawActionButton(switchRect, catalog.SwitchButtonText, mouse, UiKit.Accent, darkOnHover: true) || padSwitch)
-                {
-                    Show(false);
-                    SceneManager.LoadScene(catalog.SwitchSceneName);
-                    return true;
-                }
-            }
-            return false;
+            rect = default;
+            if (mapFrame == null || mapFrame.panel == null) return false;
+            var at = mapFrame.worldBound;
+            float across = pageDoc.rootVisualElement.worldBound.width;
+            if (!(at.width > 10f) || !(at.height > 10f) || !(across > 10f)) return false;     // not laid out yet
+            float k = ui.Width / across;
+            rect = new Rect(at.x * k, at.y * k, at.width * k, at.height * k);
+            return true;
         }
 
-        bool DrawActionButton(Rect rect, string text, Vector2 mouse, Color hoverBg, bool darkOnHover = false)
+        void BuildPage()
         {
-            bool over = rect.Contains(mouse);
-            ui.Panel(rect, over ? hoverBg : ButtonBg);
-            buttonStyle.normal.textColor = over && darkOnHover ? DarkInk : Color.white;
-            GUI.Label(rect, text, buttonStyle);
-            buttonStyle.normal.textColor = Color.white;
-            return GUI.Button(rect, GUIContent.none, GUIStyle.none) || PadClicked(rect);
+            if (!pageDoc) pageDoc = UiToolkitHost.CreateDocument(transform, "Map UI", 900f);
+            var root = pageDoc.rootVisualElement;
+            root.Clear();
+            root.AddToClassList("root-layer");
+            root.pickingMode = PickingMode.Ignore;
+
+            var body = UiToolkitHost.MakePage(root, catalog.HeaderTitle, $"{catalog.ElevationRangeText}  ·  {catalog.PisteSummaryText}",
+                                              out var buttons, out var hints);
+            body.style.flexDirection = FlexDirection.Row;
+            buttons.Add(UiToolkitHost.MakeButton(GameSettings.T("Kapat", "Close"), () => Show(false), primary: true));
+
+            bool onPad = PadNav.UsingPad && Gamepad.current != null;
+            string said = !onPad ? MouseHint : PadHint;
+            foreach (var part in said.Split('|'))
+            {
+                int colon = part.IndexOf(':');
+                if (colon > 0) hints.Add(UiToolkitHost.MakeHintItem(part[..colon].Trim(), part[(colon + 1)..].Trim()));
+            }
+
+            mapFrame = new VisualElement { pickingMode = PickingMode.Ignore };
+            mapFrame.style.flexGrow = 1;
+            mapFrame.style.marginRight = 18;
+            body.Add(mapFrame);
+
+            var legend = UiToolkitHost.MakeCard(body, null);
+            legend.style.width = 340;
+            legend.style.flexShrink = 0;
+            legend.style.alignSelf = Align.FlexStart;
+
+            legend.Add(UiToolkitHost.MakeHeading(GameSettings.T("PİSTLER", "PISTES")));
+            for (int i = 0; i < LegendPisteGrades.Length; i++)
+            {
+                var swatch = new VisualElement();
+                swatch.style.width = 26;
+                swatch.style.height = 8;
+                swatch.style.backgroundColor = MapData.RunColour(LegendPisteGrades[i]);
+                UiToolkitHost.SetRadius(swatch, 4);
+                LegendRow(legend, swatch, LegendPisteNames[i], CountForGrade(LegendPisteGrades[i]));
+            }
+            LegendHeading(legend, GameSettings.T("LİFTLER", "LIFTS"));
+            for (int i = 0; i < LegendLiftKinds.Length; i++)
+                LegendRow(legend, Badge(MapIcons.ForLift(LegendLiftKinds[i]), LegendLiftKinds[i] == LiftKind.Gondola
+                    ? new Color(0.72f, 0.14f, 0.15f) : new Color(0.20f, 0.29f, 0.43f)), LegendLiftNames[i]);
+            LegendHeading(legend, GameSettings.T("NOKTALAR", "PLACES"));
+            void Place(MapLandmarkKind kind, string name) => LegendRow(legend, Badge(MapIcons.ForLandmark(kind), MapCatalog.LandmarkAccent(kind)), name);
+            Place(MapLandmarkKind.Summit, GameSettings.T("Zirve / İstasyon", "Summit / Station"));
+            Place(MapLandmarkKind.Village, GameSettings.T("Çarşı / Köy", "Market / Village"));
+            Place(MapLandmarkKind.Casino, GameSettings.T("Kumarhane", "Casino"));
+            Place(MapLandmarkKind.Cafe, GameSettings.T("Kar Kafe", "Snow Cafe"));
+            Place(MapLandmarkKind.Helipad, "Heli-Ski");
+            Place(MapLandmarkKind.Sport, GameSettings.T("Spor Alanı", "Sports Area"));
+            LegendRow(legend, Badge(MapIcons.PlayerArrow, Color.clear), GameSettings.T("Sen", "You"));
+        }
+
+        static void LegendHeading(VisualElement legend, string text)
+        {
+            var line = new VisualElement();
+            line.AddToClassList("hairline");
+            legend.Add(line);
+            var heading = UiToolkitHost.MakeHeading(text);
+            heading.style.marginBottom = 6;
+            legend.Add(heading);
+        }
+
+        static VisualElement Badge(Texture2D icon, Color colour)
+        {
+            var badge = new VisualElement();
+            badge.style.width = badge.style.height = 26;
+            badge.style.backgroundColor = colour;
+            badge.style.alignItems = Align.Center;
+            badge.style.justifyContent = Justify.Center;
+            UiToolkitHost.SetRadius(badge, 13);
+            var picture = new VisualElement();
+            picture.style.width = picture.style.height = colour.a > 0f ? 17 : 24;
+            picture.style.backgroundImage = new StyleBackground(icon);
+            badge.Add(picture);
+            return badge;
+        }
+
+        static void LegendRow(VisualElement legend, VisualElement mark, string name, string count = null)
+        {
+            var row = new VisualElement();
+            row.style.flexDirection = FlexDirection.Row;
+            row.style.alignItems = Align.Center;
+            row.style.height = 32;
+            mark.style.marginRight = 12;
+            row.Add(mark);
+            var words = new Label(name);
+            words.style.fontSize = 18;
+            words.style.color = AlpinePalette.Snow;
+            words.style.flexGrow = 1;
+            row.Add(words);
+            if (count != null)
+            {
+                var number = UiToolkitHost.UseBodyBold(new Label(count));
+                number.style.fontSize = 18;
+                number.style.color = AlpinePalette.Ice;
+                row.Add(number);
+            }
+            legend.Add(row);
+        }
+
+        void LateUpdate()
+        {
+            if (!pageDoc) return;
+            var shown = IsOpen && !GameMenu.IsOpen ? DisplayStyle.Flex : DisplayStyle.None;
+            if (pageDoc.rootVisualElement.style.display != shown) pageDoc.rootVisualElement.style.display = shown;
         }
 
         void DrawMapCanvas(Rect mapRect, Rect localView, float aspect)
@@ -585,7 +633,7 @@ namespace Mountain
             {
                 var lift = lifts[l];
                 bool isHovered = hovered.Kind == MapHoverKind.Lift && hovered.Index == l;
-                var botLocal = viewport.UvToLocal(lift.BottomUv, localView, aspect);
+                var botLocal = catalog.LiftLocalPosition(l, localView, aspect, viewport);
 
                 // Bottom boarding station type icon badge.
                 if (IsInside(botLocal, localView, 14f, 14f))
@@ -791,7 +839,7 @@ namespace Mountain
             var bg = new Rect(mapRect.x + 12f, mapRect.y + 12f, 58f, 66f);
             ui.Panel(bg, ControlBg);
             DrawTinted(new Rect(bg.x + 9f, bg.y + 18f, 40f, 40f), MapIcons.Compass, Color.white);
-            GUI.Label(new Rect(bg.x, bg.y + 2f, bg.width, 18f), "K", compassTextStyle);
+            GUI.Label(new Rect(bg.x, bg.y + 2f, bg.width, 18f), GameSettings.T("K", "N"), compassTextStyle);
         }
 
         void DrawScaleBar(Rect mapRect, Rect localView, float aspect)
@@ -847,75 +895,6 @@ namespace Mountain
             GUI.Label(rect, label, smallButtonStyle);
             smallButtonStyle.normal.textColor = Color.white;
             return GUI.Button(rect, GUIContent.none, GUIStyle.none) || PadClicked(rect);
-        }
-
-        void DrawLegend(Rect panel)
-        {
-            ui.Panel(panel, SidebarBg);
-            DrawFrameOutline(panel, BorderCol);
-
-            float x = panel.x + 16f;
-            float w = panel.width - 32f;
-            float y = panel.y + 14f;
-
-            // Pistes section
-            GUI.Label(new Rect(x, y, w, 20f), "PİSTLER", legendHeadStyle);
-            y += 24f;
-            for (int i = 0; i < LegendPisteGrades.Length; i++)
-            {
-                var grade = LegendPisteGrades[i];
-                var col = MapData.RunColour(grade);
-                var swatch = new Rect(x, y + 6f, 24f, 10f);
-                ui.Panel(new Rect(swatch.x - 1f, swatch.y - 1f, swatch.width + 2f, swatch.height + 2f), new Color(1f, 1f, 1f, 0.55f));
-                ui.Panel(swatch, col);
-                GUI.Label(new Rect(x + 34f, y, w - 66f, 22f), LegendPisteNames[i], legendRowStyle);
-                GUI.Label(new Rect(x + w - 34f, y, 34f, 22f), CountForGrade(grade), legendCountStyle);
-                y += 26f;
-            }
-
-            y += 8f;
-            ui.Flat(new Rect(x, y, w, 1f), DividerCol);
-            y += 12f;
-
-            // Lifts section
-            GUI.Label(new Rect(x, y, w, 20f), "LİFTLER", legendHeadStyle);
-            y += 24f;
-            for (int i = 0; i < LegendLiftKinds.Length; i++)
-            {
-                var kind = LegendLiftKinds[i];
-                var fill = kind == LiftKind.Gondola
-                    ? new Color(0.72f, 0.14f, 0.15f, 0.96f)
-                    : new Color(0.14f, 0.21f, 0.32f, 0.96f);
-                DrawCircleIcon(new Vector2(x + 11f, y + 11f), 20f, fill, new Color(1f, 1f, 1f, 0.72f), MapIcons.ForLift(kind), Color.white);
-                GUI.Label(new Rect(x + 30f, y, w - 30f, 22f), LegendLiftNames[i], legendRowStyle);
-                y += 27f;
-            }
-
-            y += 8f;
-            ui.Flat(new Rect(x, y, w, 1f), DividerCol);
-            y += 12f;
-
-            // Landmarks / Points of interest section
-            GUI.Label(new Rect(x, y, w, 20f), "NOKTALAR", legendHeadStyle);
-            y += 24f;
-            DrawLegendLandmark(x, ref y, w, MapLandmarkKind.Summit, "Zirve / İstasyon");
-            DrawLegendLandmark(x, ref y, w, MapLandmarkKind.Village, "Çarşı / Köy");
-            DrawLegendLandmark(x, ref y, w, MapLandmarkKind.Casino, "Kumarhane");
-            DrawLegendLandmark(x, ref y, w, MapLandmarkKind.Cafe, "Kar Kafe");
-            DrawLegendLandmark(x, ref y, w, MapLandmarkKind.Helipad, "Heli-Ski");
-            DrawLegendLandmark(x, ref y, w, MapLandmarkKind.Sport, "Spor Alanı");
-
-            // Player icon row
-            GUI.DrawTexture(new Rect(x + 1f, y + 1f, 20f, 20f), MapIcons.PlayerArrow, ScaleMode.StretchToFill, true);
-            GUI.Label(new Rect(x + 30f, y, w - 30f, 22f), "Konumunuz (yön oku)", legendRowStyle);
-        }
-
-        void DrawLegendLandmark(float x, ref float y, float w, MapLandmarkKind kind, string label)
-        {
-            DrawCircleIcon(new Vector2(x + 11f, y + 11f), 20f, MapCatalog.LandmarkAccent(kind),
-                           new Color(1f, 1f, 1f, 0.75f), MapIcons.ForLandmark(kind), Color.white);
-            GUI.Label(new Rect(x + 30f, y, w - 30f, 22f), label, legendRowStyle);
-            y += 27f;
         }
 
         string CountForGrade(Grade grade) => grade switch

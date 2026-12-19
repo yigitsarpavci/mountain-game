@@ -29,6 +29,34 @@ namespace Mountain
                                 : Mathf.Lerp(0.8f, 0.35f, Mathf.InverseLerp(20f, HerringboneLimit, uphill));
         }
 
+        /// <summary>Without poles skis go up side on, one ski's width of ladder at a time, and hold on steeper snow than a V does.</summary>
+        public const float SideStepLimit = 36f;
+        /// <summary>How far up (m) one step of both skis takes them.</summary>
+        public const float SideStepStride = 0.36f;
+
+        /// <summary>Climbing side on: its speed in m/s at a given rhythm, or 0 where it can't be done.</summary>
+        public static float SideStepSpeed(float uphill, float cyclesPerSecond) =>
+            uphill < HerringboneStopBelow || uphill > SideStepLimit + 1f ? 0f : SideStepStride * cyclesPerSecond;
+
+        /// <summary>Whether skis without poles should climb side on.</summary>
+        public static bool ShouldSideStep(bool active, float uphill, float speed) =>
+            uphill >= (active ? HerringboneStopBelow : HerringboneFrom) && uphill <= SideStepLimit + (active ? 1f : 0f)
+            && speed < (active ? 1.6f : 0.95f);
+
+        /// <summary>
+        /// Where each ski stands beside its usual place during a side step (m, + = uphill), and how far it is lifted 0..1.
+        /// The body rises steadily; whichever ski is down keeps its place on the snow.
+        /// </summary>
+        public static void SideStep(float phase, out float upper, out float lower, out float upperLift, out float lowerLift)
+        {
+            phase = Mathf.Repeat(phase, 1f);
+            float a = Mathf.Clamp01(phase / 0.46f), b = Mathf.Clamp01((phase - 0.5f) / 0.46f);
+            upper = SideStepStride * (Mathf.SmoothStep(0f, 1f, a) - phase);
+            lower = SideStepStride * (Mathf.SmoothStep(0f, 1f, b) - phase);
+            upperLift = Mathf.Sin(a * Mathf.PI);
+            lowerLift = Mathf.Sin(b * Mathf.PI);
+        }
+
         /// <summary>
         /// Whether skis should climb in herringbone, with slope and speed hysteresis so undulating
         /// terrain around 3.5 degrees or transition speed never flickers between skate and climb.

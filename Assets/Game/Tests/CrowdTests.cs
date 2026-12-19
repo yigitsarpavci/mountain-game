@@ -15,6 +15,44 @@ namespace Mountain.Tests
         }
 
         [Test]
+        public void GridQueriesMatchTheFullScan()
+        {
+            var rng = new System.Random(7);
+            var list = new List<Vector2>();
+            var grid = new PointGrid();
+            var motion = new List<Vector2>();
+            for (int i = 0; i < 150; i++)
+            {
+                var p = new Vector2((float)rng.NextDouble() * 120f - 60f, (float)rng.NextDouble() * 120f - 60f);
+                list.Add(p); grid.Add(p); motion.Add(new Vector2(0f, -(float)rng.NextDouble() * 10f));
+            }
+            for (int round = 0; round < 40; round++)
+            {
+                int m = rng.Next(list.Count);
+                var q = round % 5 == 0 ? NpcSpacing.Nowhere : new Vector2((float)rng.NextDouble() * 120f - 60f, (float)rng.NextDouble() * 120f - 60f);
+                list[m] = q; grid[m] = q;
+                for (int s = 0; s < 30; s++)
+                {
+                    int self = rng.Next(list.Count);
+                    var at = list[self];
+                    var to = at + new Vector2((float)rng.NextDouble() - 0.5f, (float)rng.NextDouble() - 0.5f) * 3f;
+                    Assert.AreEqual(NpcSpacing.Clear(at, list, 3f, self), NpcSpacing.Clear(at, grid, 3f, self));
+                    Assert.AreEqual(NpcSpacing.Crowds(at, to, list, self, 1.5f), NpcSpacing.Crowds(at, to, grid, self, 1.5f));
+                    Assert.AreEqual(NpcSpacing.KeepApart(null, at, to, list, self, 0.8f, 0.3f, 1f), NpcSpacing.KeepApart(null, at, to, grid, self, 0.8f, 0.3f, 1f));
+                    Assert.AreEqual(NpcSpacing.Avoid(at, to - at + Vector2.up, list, self, 2.4f, out float a),
+                                    NpcSpacing.Avoid(at, to - at + Vector2.up, grid, self, 2.4f, out float b));
+                    Assert.AreEqual(a, b);
+                    NpcSpacing.Yield(at, Vector2.down, 12f, list, motion, self, out float s1, out float l1);
+                    NpcSpacing.Yield(at, Vector2.down, 12f, grid, motion, self, out float s2, out float l2);
+                    Assert.AreEqual(s1, s2, 1e-5f); Assert.AreEqual(l1, l2, 1e-5f);
+                }
+            }
+            grid.RemoveRange(100, 50); list.RemoveRange(100, 50);
+            Assert.AreEqual(list.Count, grid.Count);
+            Assert.AreEqual(NpcSpacing.Clear(list[3], list, 3f, 3), NpcSpacing.Clear(list[3], grid, 3f, 3));
+        }
+
+        [Test]
         public void ThoseOfferedTheVerySameSpotStillStandApart()
         {
             var map = new ObstacleMap();

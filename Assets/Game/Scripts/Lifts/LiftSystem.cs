@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 namespace Mountain
 {
@@ -52,7 +53,7 @@ namespace Mountain
             var outward = Vector3.ProjectOnPlane(on - middle, Vector3.up);
             outward -= forward * Vector3.Dot(outward, forward);
             var gate = on + outward.normalized * GateDistance(loop.Kind);
-            gate.y = MountainShape.Height(gate.x, gate.z);
+            gate.y = SnowSurface.HeightAt(gate.x, gate.z);
             return gate;
         }
 
@@ -67,7 +68,16 @@ namespace Mountain
             return fromTop ? both.down : both.up;
         }
 
-        // The words on screen are only put together again when they would read differently.
+        static string ChairRidePrompt => GameSettings.T("Boşluk: güvenlik barı  •  Z veya F: hemen var", "Space: safety bar  •  Z or F: arrive now");
+        static string LiftStoppedPrompt => GameSettings.T("Lift tepede bekliyor  •  Z: hemen var", "Lift holding at the top  •  Z: arrive now");
+
+        /// <summary>Raised when a rider scans through a lift's ticket gate to board.</summary>
+        public static event System.Action<LiftLine, bool> OnGateScanned;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetLiftSystemEvents() => OnGateScanned = null;
+
+        bool wasCrashed;
         // What they say lives in ControlHints, where the keys they name are checked by the tests.
         LiftLine promptLine;
         int promptKey;
@@ -81,9 +91,14 @@ namespace Mountain
             return true;
         }
 
+        /// <summary>Whole seconds shown while waiting at a lift gate, clamped against overflow when all carriers are taken.</summary>
+        public static int WaitDisplaySeconds(float seconds) =>
+            float.IsFinite(seconds) ? Mathf.CeilToInt(Mathf.Clamp(seconds, 0f, 999f)) : 999;
+
         /// <summary>The station the rider is standing at. Only the gondola carries people down.</summary>
         public bool FindStation(out LiftLine found, out bool fromTop)
         {
+            if (lines == null || !rider) { found = null; fromTop = false; return false; }
             var at = rider.transform.position;
             foreach (var line in lines)
             {
@@ -106,6 +121,24 @@ namespace Mountain
         void Update()
         {
             if (!rider) return;
+            // If the player tumbles right beside a lift's top unloading ramp, briefly stop that lift!
+            if (rider.Crashed && !wasCrashed && lines != null)
+            {
+                var atPos = rider.transform.position;
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    var l = lines[i];
+                    if (!l || (l.Kind != LiftKind.Chair && l.Kind != LiftKind.Gondola)) continue;
+                    var top = LiftLayout.TopStation(l.lift);
+                    if ((new Vector2(atPos.x - top.x, atPos.z - top.z)).sqrMagnitude < 16f * 16f)
+                    {
+                        l.TriggerTopStop(5.0f);
+                        break;
+                    }
+                }
+            }
+            wasCrashed = rider.Crashed;
+
             // The helicopter carries like a cabin (no lift line of its own): the gear is held too.
             rider.HoldingForLift = (waiting && !LiftLayout.OnSnowAllTheWay(waiting.Kind)) || (riding && !LiftLayout.OnSnowAllTheWay(riding.Kind))
                                    || (!riding && !waiting && rider.Carried && rider.CarriedBy == LiftKind.Gondola);
@@ -125,12 +158,12 @@ namespace Mountain
             {
                 // Which key gets off depends on what is being ridden.
                 if (NewWords(line, -100 - (int)rider.Kind))
-                    promptText = ControlHints.GetOffForLift(rider.Kind, line.Title);
+                    promptText = ControlHints.GetOffForLift(rider.Kind, SignTranslations.Localize(line.Title));
                 Prompt = promptText;
                 return;
             }
             if (NewWords(line, fromTop ? -3 : -4))
-                promptText = ControlHints.Station(line.Title, fromTop);
+                promptText = ControlHints.Station(SignTranslations.Localize(line.Title), fromTop);
             Prompt = promptText;
             if (LiftInput.BoardPressed()) Board(line, fromTop);
             else if (LiftInput.TeleportPressed()) Teleport(line, fromTop);
@@ -152,7 +185,7 @@ namespace Mountain
                 else if (LiftInput.BoardPressed()) CancelBoarding();
                 return;
             }
-            int whole = Mathf.CeilToInt(seconds);
+            int whole = WaitDisplaySeconds(seconds);
             if (NewWords(waiting, whole))
                 promptText = ControlHints.Waiting(waiting.Title, whole);
             Prompt = promptText;
@@ -175,6 +208,7 @@ namespace Mountain
             rideSlot = -1;
             if (!walkingToChair) return;
             walkingToChair = false;
+            rider.SetBoarding(false, false);
             rider.EndCarry();
         }
 
@@ -212,7 +246,7 @@ namespace Mountain
             float there = Mathf.SmoothStep(0f, 1f, walkTimer / (walkLength * 0.72f));
             var position = Vector3.Lerp(walkFrom, spot, there);
             // Feet stay on the snow all the way; only sitting down takes them up to the seat's height.
-            float onSnow = MountainShape.Height(position.x, position.z);
+            float onSnow = SnowSurface.HeightAt(position.x, position.z);
             float up = Mathf.InverseLerp(SitDownBefore, 0f, walkLength - walkTimer);
             position.y = Mathf.Lerp(onSnow + 0.02f, spot.y, up);
             var way = spot - walkFrom;
@@ -227,10 +261,17 @@ namespace Mountain
         void UpdateRide()
         {
             bool snow = LiftLayout.OnSnowAllTheWay(riding.Kind);
-            Prompt = snow ? ControlHints.RideDrag
-                : riding.Kind == LiftKind.Gondola ? ControlHints.RideCabin : ControlHints.RideHanging;
+            if (riding.EmergencyStopped)
+                Prompt = LiftStoppedPrompt;
+            else
+                Prompt = snow ? ControlHints.RideDrag
+                    : riding.Kind == LiftKind.Gondola ? ControlHints.RideCabin : ChairRidePrompt;
             // Online, everyone shares one lift clock; speeding the line locally would desync friends.
             riding.Rate = !boardingCabin && !NetSession.Online && LiftInput.Hurry() ? HurryFactor : 1f;
+            if (riding.Kind == LiftKind.Chair && !boardingCabin)
+            {
+                if (LiftInput.BarPressed()) riding.TogglePlayerBar();     // not under a menu, help or photo mode
+            }
             if (LiftInput.ViewPressed() && view)
             {
                 view.FirstPerson = !view.FirstPerson;
@@ -252,6 +293,7 @@ namespace Mountain
             if (riding || walkingToChair || rider.IsDriving || rider.Crashed || rider.Kind == MoveKind.Sled || rider.Carried || rider.Sitting) return;
             waiting = line;
             downward = fromTop;
+            OnGateScanned?.Invoke(line, fromTop);
         }
 
         /// <summary>Skips the ride: straight to the other end.</summary>
@@ -269,7 +311,7 @@ namespace Mountain
             var side = Vector3.Cross(Vector3.up, direction);
             var p = station + side * 8.5f + direction * (downward ? 6f : -1f);
             p += direction * Party.Beside(1.2f);
-            p.y = MountainShape.Height(p.x, p.z) + 0.1f;
+            p.y = SnowSurface.HeightAt(p.x, p.z) + 0.1f;
             var face = downward ? -direction : direction;
             return (p, Mathf.Atan2(face.x, face.z) * Mathf.Rad2Deg);
         }
@@ -279,6 +321,7 @@ namespace Mountain
             boardingCabin = false;
             var (position, heading) = Exit(riding.lift, downward);
             Finish();
+            rider.SetBoarding(false, false);
             rider.EndCarry();
             rider.PlaceAt(position, heading);
         }
@@ -431,7 +474,7 @@ namespace Mountain
             rider.LiftSeat = seat;
             rider.DragSide = riding.Kind == LiftKind.TBar ? Party.Side(rideSlot) : 0f;
             riding.PassengerSeat = seat;
-            if (LiftLayout.OnSnowAllTheWay(riding.Kind)) p.y = MountainShape.Height(p.x, p.z);
+            if (LiftLayout.OnSnowAllTheWay(riding.Kind)) p.y = SnowSurface.HeightAt(p.x, p.z);
             return p;
         }
 
@@ -443,9 +486,9 @@ namespace Mountain
             stepOn = Vector3.MoveTowards(stepOn, Vector3.zero, StepOnSpeed * Time.fixedDeltaTime);
             var position = RiderPoint(distance) + stepOn;
             // A drag lift only pulls: whatever else happens, the skis stay on the snow.
-            if (LiftLayout.OnSnowAllTheWay(riding.Kind)) position.y = MountainShape.Height(position.x, position.z);
+            if (LiftLayout.OnSnowAllTheWay(riding.Kind)) position.y = SnowSurface.HeightAt(position.x, position.z);
             rider.CarryTo(position, Mathf.Atan2(flat.x, flat.z) * Mathf.Rad2Deg,
-                          tangent * (loop.SpeedAt(distance) * riding.Rate));
+                          tangent * (loop.SpeedAt(distance) * riding.EffectiveRate));
         }
     }
 }

@@ -19,6 +19,15 @@ namespace Mountain
         public static bool MenuOpen { get; private set; }
         /// <summary>Frame in which Gamepad Start closed a village/casino menu, so Start does not also open the map.</summary>
         public static int ClosedByStartFrame { get; private set; } = -1;
+        static InteractionSystem active;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics()
+        {
+            MenuOpen = false;
+            ClosedByStartFrame = -1;
+            active = null;
+        }
 
         public Screen_ Open { get; private set; }
         public Interactable Nearby { get; private set; }
@@ -34,8 +43,6 @@ namespace Mountain
         string placePrompt = "";
         float savedAt;
         bool inCasino;
-        int lastScore, pendingCoins;
-        float lastPayNotice;
 
         /// <summary>The cashier's window being used, if any.</summary>
         public CashierStation Counter { get; private set; }
@@ -49,8 +56,23 @@ namespace Mountain
             Wallet.CashOut();           // chips never leave the casino
         }
 
+        /// <summary>Adds runtime-spawned village seats or props (e.g. terrace deck chairs) to the interaction list.</summary>
+        public void Register(Interactable place)
+        {
+            if (!place) return;
+            if (places == null) { places = new[] { place }; return; }
+            for (int i = 0; i < places.Length; i++)
+                if (places[i] == place) return;
+            int oldLen = places.Length;
+            System.Array.Resize(ref places, oldLen + 1);
+            places[oldLen] = place;
+        }
+
+        void OnEnable() => active = this;
+
         void OnDisable()
         {
+            if (active == this) active = null;
             MenuOpen = false;
             ClosedByStartFrame = -1;
             CasinoStation.Active = null;
@@ -62,7 +84,7 @@ namespace Mountain
         {
             if (!casino || !casino.room || !rider) return;
             bool inside = casino.room.Contains(rider.transform.position, 0.3f);
-            if (inCasino && !inside && Wallet.Chips > 0) Say($"Çıkarken fişleriniz bozduruldu: +{UiKit.FormatNumber(Wallet.CashOut())}");
+            if (inCasino && !inside && Wallet.Chips > 0) Say(GameSettings.T($"Fişlerin bozduruldu: +{UiKit.FormatNumber(Wallet.CashOut())}", $"Chips cashed out: +{UiKit.FormatNumber(Wallet.CashOut())}"));
             inCasino = inside;
         }
 
@@ -86,7 +108,7 @@ namespace Mountain
         public static void CloseMenus()
         {
             if (!MenuOpen) return;
-            var system = FindAnyObjectByType<InteractionSystem>();
+            var system = active ? active : FindAnyObjectByType<InteractionSystem>();
             if (system) system.Show(Screen_.None);
         }
 
@@ -98,7 +120,7 @@ namespace Mountain
             if (screen != Screen_.Casino) Counter = CashierStation.Watching = null;
             // No gift while a stake is still on a table: it may yet come back with winnings.
             if (screen == Screen_.Casino && !(games && games.StakeInPlay) && Wallet.TopUpIfBroke())
-                Say($"Kasadan hediye: {Wallet.Gift} kar parası");
+                Say(GameSettings.T($"Kasadan hediye: {Wallet.Gift} kar parası", $"Gift from the cashier: {Wallet.Gift} snow coins"));
         }
 
         void Update()
@@ -122,7 +144,7 @@ namespace Mountain
                     bool atCasino = CasinoStation.Active != null;
                     rider.StandUp();
                     if (Open != Screen_.None) Show(Screen_.None);
-                    Say(atCasino ? "Bu masa dolu" : $"Bu koltuğa {NetSession.NameOf(earlier)} oturdu");
+                    Say(GameSettings.T(atCasino ? "Bu masa dolu" : $"Bu koltuğa {NetSession.NameOf(earlier)} oturdu", atCasino ? "This table is full" : $"{NetSession.NameOf(earlier)} sat here first"));
                 }
             }
             // Standing up from a table leaves the game.
@@ -133,10 +155,11 @@ namespace Mountain
             }
             if (!rider) return;
             // The pause menu has the keys; the press that closed it is not a "use" as well.
-            if (GameMenu.IsOpen || GameMenu.ClosedFrame == Time.frameCount) return;
+            if (GameMenu.IsOpen || GameMenu.ClosedFrame == Time.frameCount || GameMenu.PhotoModeActive) return;
             var keys = Keyboard.current;
             var pad = Gamepad.current;
-            bool use = (keys != null && keys.fKey.wasPressedThisFrame) || (pad != null && pad.buttonEast.wasPressedThisFrame);
+            // The press that cancels a selection wheel (pad B) is not a "use" as well.
+            bool use = !RadialWheel.Busy && ((keys != null && keys.fKey.wasPressedThisFrame) || (pad != null && pad.buttonEast.wasPressedThisFrame));
             bool startPressed = pad != null && pad.startButton.wasPressedThisFrame;
             bool close = (keys != null && keys.escapeKey.wasPressedThisFrame) || startPressed;
 
@@ -145,6 +168,14 @@ namespace Mountain
             if (heli && heli.Flying)
             {
                 Prompt = heli.Prompt;
+                return;
+            }
+
+            if (rider.Ice != null)
+            {
+                AtIce = true;
+                Prompt = ControlHints.IcePrompt(rider.Ice.State, rider.Ice.Grip);
+                if (use) rider.Ice.ToggleRope();
                 return;
             }
 
@@ -171,10 +202,17 @@ namespace Mountain
             if (rider.Sitting)
             {
                 var seat = Nearby;
-                Prompt = ControlHints.SittingPrompt(CasinoStation.Active != null, seat && seat.kind == PlaceKind.CafeSeat);
+                bool byFire = seat && seat.kind == PlaceKind.FireSeat && !CasinoStation.Active;
+                Prompt = byFire ? ControlHints.FirePrompt(rider.Emote == Emote.Marshmallow, rider.Roasted, rider.Eating > 0f)
+                    : ControlHints.SittingPrompt(CasinoStation.Active != null, seat && seat.kind == PlaceKind.CafeSeat);
                 if (use)
                 {
                     if (CasinoStation.Active) Show(Screen_.Casino);
+                    else if (byFire)
+                    {
+                        if (rider.Emote == Emote.Marshmallow) rider.EatMarshmallow();
+                        else rider.StartEmote(Emote.Marshmallow);
+                    }
                     else if (seat && seat.kind == PlaceKind.CafeSeat) Show(Screen_.Cafe);
                     else rider.StandUp();
                 }
@@ -183,14 +221,16 @@ namespace Mountain
 
             Nearby = FindNearby();
             Prompt = "";
+            AtIce = false;
             if (!Nearby)
             {
-                Prompt = GetOffPrompt();
+                Prompt = heli && heli.Prompt.Length > 0 ? heli.Prompt : GetOffPrompt();
+                if (Prompt.Length == 0) IceHere(use);
                 return;
             }
             if (Nearby.kind == PlaceKind.Heli && !HeliReady(heli, HeliSki.Ends().pad))
             {
-                Prompt = heli ? "Helikopter piste dönüyor..." : "";
+                Prompt = heli ? GameSettings.T("Helikopter dönüyor...", "The helicopter is heading back...") : "";
                 return;
             }
             if (Nearby != promptFor)
@@ -202,26 +242,46 @@ namespace Mountain
             if (use) Use(Nearby);
         }
 
+        /// <summary>F means the ice now (its foot or its top, or on it), so the flight wheel leaves the key alone.</summary>
+        public bool AtIce { get; private set; }
+
+        /// <summary>Standing at an ice wall: up it from the foot, or down the rope from the top.</summary>
+        void IceHere(bool use)
+        {
+            AtIce = false;
+            if (rider.Crashed || rider.Carried || !rider.Grounded || (rider.Kind != MoveKind.Walk && rider.Kind != MoveKind.Ski)) return;
+            if (rider.Body.linearVelocity.sqrMagnitude > 25f) return;
+            var wall = IceWall.Near(rider.transform.position, 3.2f, out float across, out bool top);
+            if (!wall) return;
+            if (rider.Kind == MoveKind.Ski) { Prompt = ControlHints.IceOnSkis; return; }
+            Prompt = top ? ControlHints.IceTop : ControlHints.IceFoot;
+            AtIce = true;
+            if (use) rider.StartIce(wall, across, top);
+        }
+
         /// <summary>True when the helicopter is parked on the pad and ready to board (not flying out or returning home).</summary>
         public static bool HeliReady(HeliSki heli, Vector3 padPosition) =>
             heli && !heli.Flying && (!heli.craft || (heli.craft.position - padPosition).sqrMagnitude <= 1f);
 
+        /// <summary>A place's name in the language the player chose.</summary>
+        static string LocalPlace(Interactable place) => SignTranslations.Localize(place.title);
+
         /// <summary>What walking up to a place offers.</summary>
         public static string PromptAt(Interactable place, bool casinoBar) => place.kind switch
         {
-            PlaceKind.Seat or PlaceKind.CafeSeat => $"F: {place.title} (otur)",
-            PlaceKind.FoodStand => $"F: {place.title} (yiyecek ve içecek)",
-            PlaceKind.Bar => casinoBar ? $"F: {place.title} (ücretsiz içki al)" : $"F: {place.title} (bir şey iç)",
-            PlaceKind.CasinoSeat => $"F: {place.title} (otur ve oyna)",
-            PlaceKind.Cashier => "F: Kasa (fiş al / bozdur)",
-            PlaceKind.Heli => "F: helikoptere bin (Heli-ski: pist dışı zirve uçuşu)",
-            _ => $"F: {place.title} (kıyafetlere bak)"
+            PlaceKind.Seat or PlaceKind.CafeSeat or PlaceKind.FireSeat => GameSettings.T($"F: {place.title} (otur)", $"F: {LocalPlace(place)} (sit)"),
+            PlaceKind.FoodStand => GameSettings.T($"F: {place.title} (sipariş ver)", $"F: {LocalPlace(place)} (order)"),
+            PlaceKind.Bar => casinoBar ? GameSettings.T($"F: {place.title} (ücretsiz içki)", $"F: {LocalPlace(place)} (free drink)") : GameSettings.T($"F: {place.title} (bir şey iç)", $"F: {LocalPlace(place)} (have a drink)"),
+            PlaceKind.CasinoSeat => GameSettings.T($"F: {place.title} (otur ve oyna)", $"F: {LocalPlace(place)} (sit and play)"),
+            PlaceKind.Cashier => GameSettings.T("F: Kasa (fiş al / bozdur)", "F: Cashier (buy / cash out chips)"),
+            PlaceKind.Heli => GameSettings.T("F: helikoptere bin", "F: board the helicopter"),
+            _ => GameSettings.T($"F: {place.title} (alışveriş)", $"F: {LocalPlace(place)} (shop)")
         };
 
         /// <summary>The closest thing to do within reach, on foot.</summary>
         public Interactable FindNearby()
         {
-            if (places == null || rider.Kind != MoveKind.Walk || rider.Crashed || rider.Carried) return null;
+            if (places == null || !rider || rider.Kind != MoveKind.Walk || rider.Crashed || rider.Carried) return null;
             return Closest();
         }
 
@@ -261,7 +321,7 @@ namespace Mountain
             {
                 offFor = place;
                 offKind = rider.Kind;
-                offPrompt = ControlHints.GetOffFor(rider.Kind, place.title);
+                offPrompt = ControlHints.GetOffFor(rider.Kind, LocalPlace(place));
             }
             return offPrompt;
         }
@@ -275,7 +335,7 @@ namespace Mountain
                 bool sharedPoker = place.station.game == CasinoGame.Poker;
                 if (!sharedPoker && (NetSession.SomeoneAt(place.transform.position, 0.65f) || PokerNet.StationTaken(place.station)))
                 {
-                    Say("Bu masa dolu");
+                    Say(GameSettings.T("Bu masa dolu", "This table is full"));
                     return;
                 }
                 rider.SitDown(place.transform.position, place.transform.eulerAngles.y, RiderMotor.StandUpOffsetFor(place.kind));
@@ -290,7 +350,7 @@ namespace Mountain
             }
             else if (place.IsSeat)
             {
-                if (NetSession.SomeoneAt(place.transform.position, 0.45f)) { Say("Bu koltuk dolu"); return; }
+                if (NetSession.SomeoneAt(place.transform.position, 0.45f)) { Say(GameSettings.T("Bu koltuk dolu", "This seat is taken")); return; }
                 rider.SitDown(place.transform.position, place.transform.eulerAngles.y, RiderMotor.StandUpOffsetFor(place.kind));
             }
             else if (place.kind == PlaceKind.Heli) { if (HeliReady(heli, HeliSki.Ends().pad)) heli.Board(); }
@@ -314,16 +374,16 @@ namespace Mountain
         {
             if (price > 0 && Wallet.Coins < price)
             {
-                Say("Kar paranız yetersiz. Pistte numara yaparak kazanabilirsiniz.");
+                Say(GameSettings.T("Paran yetmiyor", "Not enough coins"));
                 return false;
             }
             if (!rider.StartEmote(emote))
             {
-                Say("Bunun için yaya veya oturur durumda olmalısınız.");
+                Say(GameSettings.T("Önce yaya ol", "On foot only"));
                 return false;
             }
             Wallet.Spend(price);
-            Say(price > 0 ? $"{what} alındı  (-{price})" : $"{what} ikramımız  (ücretsiz)");
+            Say(price > 0 ? GameSettings.T($"{what} alındı  (-{price})", $"{SignTranslations.Localize(what)} bought  (-{price})") : GameSettings.T($"{what} bizden", $"{SignTranslations.Localize(what)} is on the house"));
             return true;
         }
 
@@ -334,7 +394,7 @@ namespace Mountain
                           : keys.uKey.wasPressedThisFrame ? Emote.Cigarette : null;
             if (wanted == null) return;
             if (rider.Emote == wanted) rider.StopEmote();
-            else if (!rider.StartEmote(wanted.Value)) Say("Bunun için yaya veya oturur durumda olmalısınız.");
+            else if (!rider.StartEmote(wanted.Value)) Say(GameSettings.T("Önce yaya ol", "On foot only"));
         }
 
         /// <summary>Converts trick points above <paramref name="paidScore"/> into coins (10 pts = 1 coin), carrying any remainder.</summary>
@@ -356,15 +416,7 @@ namespace Mountain
             if (!rider) return;
             int coins = ConvertTrickCoins(rider.Score, ref RiderMotor.PaidScore);
             if (coins <= 0) return;
-            Wallet.Earn(coins);
-            pendingCoins += coins;
-            // Said once it adds up, so the payout is seen without flashing on every trick.
-            if (pendingCoins >= 5 && Time.unscaledTime - lastPayNotice > 2f)
-            {
-                Say($"+{pendingCoins} kar parası (puanlarınızın onda biri)");
-                pendingCoins = 0;
-                lastPayNotice = Time.unscaledTime;
-            }
+            Wallet.Earn(coins);     // the HUD shows every gain under the score
         }
     }
 }

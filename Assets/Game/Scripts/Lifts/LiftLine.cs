@@ -20,6 +20,15 @@ namespace Mountain
         const int FarMovedEvery = 8;            // frames
 
         Renderer[][] carrierDrawn;
+        Transform[] details;            // small parts put on each carrier once it runs
+        const float DetailsSeen = 130f;
+
+        /// <summary>A small part of a carrier (padding, footrests) that only shows from near by.</summary>
+        public void AddDetail(int carrier, Transform part)
+        {
+            details ??= new Transform[carriers.Length];
+            details[carrier] = part;
+        }
         bool[] hidden;
 
         float clock;
@@ -39,16 +48,77 @@ namespace Mountain
         int gateSide;               // which side of a cabin faces the waiting passengers, -1 or 1
         float[] swaying;            // how freely each carrier swings: 0 held still, 1 hanging free
 
-        public LiftLoop Loop { get; private set; }
+        LiftLoop loop;
+        /// <summary>Built on first use, so a line is usable even before Awake (edit-mode tests, early callers).</summary>
+        public LiftLoop Loop => loop ??= new LiftLoop(lift);
         public LiftKind Kind { get; private set; }
         public string Title => MountainShape.Lifts[lift].Name;
         /// <summary>How much faster than normal the lift is running.</summary>
         public float Rate { get; set; } = 1f;
 
+        /// <summary>Smooth 0..1 run multiplier (drops to 0 during brief safety stops when someone falls at the top).</summary>
+        public float StopFactor { get; private set; } = 1f;
+        /// <summary>True while the lift is braking, halted, or restarting after a top-unload stumble.</summary>
+        public bool EmergencyStopped => stopTimer > 0f || StopFactor < 0.95f;
+        /// <summary>Effective clock rate combining user speed-up and safety stop factor.</summary>
+        public float EffectiveRate => Rate * StopFactor;
+
+        float stopTimer, stopCooldown;
+        float stopBrakeImpulse;
+        bool playerBarOverride, playerBarWanted;
+
+        /// <summary>Raised when a lift enters (true) or clears (false) a brief top-station safety stop.</summary>
+        public static event System.Action<LiftLine, bool> OnStopStateChanged;
+        /// <summary>Raised when the player manually toggles the chairlift safety bar.</summary>
+        public static event System.Action<LiftLine, bool> OnPlayerBarToggled;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetLiftEvents()
+        {
+            OnStopStateChanged = null;
+            OnPlayerBarToggled = null;
+        }
+
+        /// <summary>Steps the smooth 0..1 emergency-stop speed multiplier (pure math for EditMode tests).</summary>
+        public static float StepStopFactor(float current, bool stopped, float dt)
+        {
+            float rate = stopped ? 0.78f : 0.56f;
+            return Mathf.MoveTowards(current, stopped ? 0f : 1f, rate * Mathf.Max(0f, dt));
+        }
+
+        /// <summary>Briefly slows the lift to a halt (e.g. when a skier falls at the top unloading ramp).</summary>
+        public bool TriggerTopStop(float durationSeconds = 5.2f)
+        {
+            if (NetSession.Online || Rate > 1.05f || stopCooldown > 0f || stopTimer > 0f) return false;
+            if (Kind != LiftKind.Chair && Kind != LiftKind.Gondola) return false;
+            stopTimer = Mathf.Clamp(durationSeconds, 2.5f, 9f);
+            stopCooldown = stopTimer + 22f;
+            OnStopStateChanged?.Invoke(this, true);
+            return true;
+        }
+
+        /// <summary>Toggles the safety bar up or down on the chair the player is currently riding.</summary>
+        public bool TogglePlayerBar()
+        {
+            if (Kind != LiftKind.Chair || ridden < 0) return false;
+            bool currentlyDown = BarLowered(ridden) > 0.5f;
+            playerBarOverride = true;
+            playerBarWanted = !currentlyDown;
+            OnPlayerBarToggled?.Invoke(this, playerBarWanted);
+            return playerBarWanted;
+        }
+
+        /// <summary>Clears any manual player safety-bar override when leaving the chair.</summary>
+        public void ClearPlayerBarOverride()
+        {
+            playerBarOverride = false;
+            playerBarWanted = false;
+        }
+
         void Awake()
         {
             Kind = MountainShape.Lifts[lift].Kind;
-            Loop = new LiftLoop(lift);
+            loop = new LiftLoop(lift);
         }
 
         void Start()
@@ -81,7 +151,8 @@ namespace Mountain
         }
 
         /// <summary>0 with a chair's bar up, 1 with it down.</summary>
-        public float BarLowered(int carrier) => barAngle == null ? 0f : 1f - barAngle[carrier] / BarRaised;
+        public float BarLowered(int carrier) =>
+            barAngle == null || carrier < 0 || carrier >= barAngle.Length ? 0f : 1f - barAngle[carrier] / BarRaised;
 
         static bool NearPlace(float distance, float place, float length, float before, float after)
         {
@@ -103,13 +174,26 @@ namespace Mountain
         public static bool BarDown(LiftLoop loop, float distance, bool occupied) =>
             occupied && loop.FromStation(distance) > LiftLoop.BoardingAt + 4f;
 
+        /// <summary>
+        /// Safety bar target with optional manual player override: always stays up near stations
+        /// so riders can safely load/unload, and respects the player's Spacebar toggle in mid-span.
+        /// </summary>
+        public static bool BarDown(LiftLoop loop, float distance, bool occupied, bool playerOverride, bool playerWanted)
+        {
+            if (!occupied || loop.FromStation(distance) <= LiftLoop.BoardingAt + 4f) return false;
+            return playerOverride ? playerWanted : true;
+        }
+
         Camera cachedCam;
 
         void MoveParts(int i, float distance, bool aboard)
         {
             if (bars[i])
             {
-                float wanted = BarDown(Loop, distance, i == ridden || aboard) ? 0f : BarRaised;
+                bool wantedDown = i == ridden
+                    ? BarDown(Loop, distance, true, playerBarOverride, playerBarWanted)
+                    : BarDown(Loop, distance, aboard);
+                float wanted = wantedDown ? 0f : BarRaised;
                 float next = Mathf.MoveTowards(barAngle[i], wanted, 110f * Time.deltaTime * Mathf.Max(1f, Rate));
                 if (!Mathf.Approximately(next, barAngle[i]))
                 {
@@ -147,7 +231,8 @@ namespace Mountain
             var wind = Breeze.Wind;
             var swing = Breeze.Swing(now, i + lift * 211, Vector3.Dot(wind, rotation * Vector3.right), wind.magnitude,
                                      Kind == LiftKind.Gondola ? 1.5f : Taken(i) ? 1.25f : 1f) * swaying[i];
-            return rotation * Quaternion.Euler(swing.x, 0f, swing.y);
+            float brakePitch = stopBrakeImpulse * Mathf.Sin(Time.time * 3.1f + i * 0.4f) * swaying[i];
+            return rotation * Quaternion.Euler(swing.x + brakePitch, 0f, swing.y);
         }
 
         /// <summary>How far round the loop a carrier is.</summary>
@@ -185,7 +270,7 @@ namespace Mountain
             for (int i = 0; i < carriers.Length; i++)
             {
                 if (!Free(i) || i == ridden) continue;
-                float s = Mathf.Repeat(due - clock - i * Loop.Period / carriers.Length, Loop.Period) / Rate;
+                float s = Mathf.Repeat(due - clock - i * Loop.Period / carriers.Length, Loop.Period) / Mathf.Max(0.01f, Rate);
                 if (s < seconds) { seconds = s; best = i; }
             }
             return best;
@@ -207,6 +292,7 @@ namespace Mountain
 
         void CastShadows(int carrier, bool on)
         {
+            if (peopleDrawn == null || peopleDrawn[carrier] == null) return;
             foreach (var drawn in peopleDrawn[carrier])
                 if (drawn) drawn.shadowCastingMode = on ? ShadowCastingMode.On : ShadowCastingMode.Off;
         }
@@ -223,11 +309,38 @@ namespace Mountain
 
         void FixedUpdate()
         {
+            if (stopCooldown > 0f) stopCooldown = Mathf.Max(0f, stopCooldown - Time.fixedDeltaTime);
+            // Online lifts share one network clock and Shift-hurried rides bypass temporary stops.
+            if (NetSession.Online || Rate > 1.05f)
+            {
+                if (stopTimer > 0f)
+                {
+                    stopTimer = 0f;
+                    OnStopStateChanged?.Invoke(this, false);
+                }
+                StopFactor = 1f;
+                stopBrakeImpulse = 0f;
+            }
+            else
+            {
+                bool wasStopped = stopTimer > 0f;
+                if (stopTimer > 0f)
+                {
+                    stopTimer = Mathf.Max(0f, stopTimer - Time.fixedDeltaTime);
+                    if (stopTimer <= 0f && wasStopped) OnStopStateChanged?.Invoke(this, false);
+                }
+                float prevFactor = StopFactor;
+                StopFactor = StepStopFactor(StopFactor, stopTimer > 0f, Time.fixedDeltaTime);
+                float decel = Mathf.Abs(StopFactor - prevFactor) / Mathf.Max(1e-4f, Time.fixedDeltaTime);
+                stopBrakeImpulse = Mathf.MoveTowards(stopBrakeImpulse, decel * 9f, 5f * Time.fixedDeltaTime);
+            }
+
             // Kept within one round of the loop: a clock left to grow for hours would lose so
             // much precision that every step, and so every carrier, would judder.
             float period = Loop.Period;
-            clock = Mathf.Repeat(clock + Time.fixedDeltaTime * Rate, period);
-            if (SharedTime < 0d || !Mathf.Approximately(Rate, 1f)) return;
+            float runRate = EffectiveRate;
+            clock = Mathf.Repeat(clock + Time.fixedDeltaTime * runRate, period);
+            if (SharedTime < 0d || !Mathf.Approximately(runRate, 1f)) return;
             float error = Mathf.Repeat((float)(SharedTime % period) - clock + period * 0.5f, period) - period * 0.5f;
             // Far out (just joined, or after hurrying a ride): jump, but never under the player.
             if (Mathf.Abs(error) > 2f) { if (ridden < 0 && !Held) clock = Mathf.Repeat(clock + error, period); }
@@ -237,6 +350,8 @@ namespace Mountain
         /// <summary>Which carrier just crossed a point during the physics step now completing, or -1.</summary>
         public int Arriving(float distance, float dt)
         {
+            float runRate = EffectiveRate;
+            if (runRate <= 1e-4f) return -1;
             float due = Loop.TimeAtDistance(distance);
             for (int i = 0; i < carriers.Length; i++)
             {
@@ -244,21 +359,53 @@ namespace Mountain
                 float offset = i * Loop.Period / carriers.Length;
                 // LiftLine.FixedUpdate advances clock before LiftSystem checks Arriving, so measure how far past due it is.
                 float past = Mathf.Repeat(clock + offset - due, Loop.Period);
-                if (past <= dt * Rate + 1e-4f) return i;
+                if (past <= dt * runRate + 1e-4f) return i;
             }
             return -1;
         }
 
         /// <summary>The world place of a passenger's feet on a carrier at a distance round the loop.</summary>
+        /// <summary>The line you are riding, or none.</summary>
+        public static LiftLine Riding { get; private set; }
+
+        /// <summary>
+        /// How far to lower a view at a spot (m) so that neither of the line's ropes crosses it close up:
+        /// a hand's breadth away, a thin cable covers half the screen.
+        /// </summary>
+        public float ClearOfRopes(Vector3 at, float room)
+        {
+            if (ridden < 0) return 0f;
+            float own = DistanceOf(ridden, clock), length = Loop.Path.Length, drop = 0f;
+            for (int side = 0; side < 2; side++)
+            {
+                float middle = side == 0 ? own : length - own;
+                var a = Loop.Path.PointAt(Mathf.Repeat(middle - 20f, length));
+                for (int k = 1; k <= 10; k++)
+                {
+                    var b = Loop.Path.PointAt(Mathf.Repeat(middle - 20f + k * 4f, length));
+                    var along = new Vector3(b.x - a.x, 0f, b.z - a.z);
+                    var to = new Vector3(at.x - a.x, 0f, at.z - a.z);
+                    float t = Mathf.Clamp01(Vector3.Dot(to, along) / Mathf.Max(along.sqrMagnitude, 1e-4f));
+                    var rope = Vector3.Lerp(a, b, t);
+                    float beside = new Vector2(at.x - rope.x, at.z - rope.z).magnitude, above = at.y - rope.y;
+                    // Well above it nothing is in the way; below it or level, down to a clear distance.
+                    if (beside < room && above < room)
+                        drop = Mathf.Max(drop, above + Mathf.Sqrt(room * room - beside * beside));
+                    a = b;
+                }
+            }
+            return drop;
+        }
+
         public Vector3 SeatAt(float distance) => Loop.Path.PointAt(distance) + Vector3.down * LiftLayout.DropFor(Kind);
 
-        /// <summary>Seconds until the next carrier reaches a point.</summary>
+        /// <summary>Seconds until the next carrier reaches a point (infinity when all carriers are taken).</summary>
         public float SecondsUntil(float distance)
         {
             float due = Loop.TimeAtDistance(distance), best = float.MaxValue;
             for (int i = 0; i < carriers.Length; i++)
                 if (Free(i)) best = Mathf.Min(best, Mathf.Repeat(due - clock - i * Loop.Period / carriers.Length, Loop.Period));
-            return best / Rate;
+            return best < float.MaxValue ? best / Mathf.Max(0.01f, Rate) + stopTimer : float.PositiveInfinity;
         }
 
         /// <summary>Whether an NPC passenger is currently seated or towed on a carrier at the given loop distance.</summary>
@@ -302,7 +449,7 @@ namespace Mountain
             // Towed riders stay on the snow and tilt with the slope however the rope sags.
             var heading = Loop.HeadingAt(distance);
             var spot = at + LiftLayout.BesideRope(Kind, heading) - heading * LiftLayout.DragTrail(Kind);
-            var ground = new Vector3(spot.x, MountainShape.Height(spot.x, spot.z), spot.z);
+            var ground = new Vector3(spot.x, SnowSurface.HeightAt(spot.x, spot.z), spot.z);
             var normal = MountainShape.Normal(ground.x, ground.z, 1f);
             var forward = Vector3.ProjectOnPlane(heading, normal);
             var slopeRot = forward.sqrMagnitude > 1e-4f ? Quaternion.LookRotation(forward, normal) : rotation;
@@ -315,14 +462,17 @@ namespace Mountain
         /// <summary>While someone rides, their carrier is drawn round them so the two can't shake apart.</summary>
         public void SetPassenger(int carrier, Transform rider)
         {
+            if (carrier < 0) ClearPlayerBarOverride();
             ridden = carrier;
+            if (carrier >= 0) Riding = this;
+            else if (Riding == this) Riding = null;
             passenger = rider;
         }
 
         void LateUpdate()
         {
             // Between physics steps, carry on smoothly from the last one.
-            float now = clock + (Time.time - Time.fixedTime - Time.fixedDeltaTime) * Rate;
+            float now = clock + (Time.time - Time.fixedTime - Time.fixedDeltaTime) * EffectiveRate;
             bool drag = LiftLayout.OnSnowAllTheWay(Kind);
             if (!cachedCam) cachedCam = Camera.main;
             var eye = cachedCam ? cachedCam.transform.position : Vector3.zero;
@@ -333,7 +483,7 @@ namespace Mountain
                 if (hidden != null && hidden[i] && i != ridden && (frame + i) % FarMovedEvery != 0) continue;
                 float d = DistanceOf(i, now);
                 var at = Loop.Path.PointAt(d);
-                if (hidden != null && eye != Vector3.zero)
+                if (hidden != null && cachedCam)
                 {
                     bool hide = i != ridden && !DistanceCuller.IsNear((at - eye).sqrMagnitude, seen, !hidden[i]);
                     if (hide != hidden[i])
@@ -342,6 +492,11 @@ namespace Mountain
                         foreach (var drawn in carrierDrawn[i])
                             if (drawn) drawn.forceRenderingOff = hide;
                     }
+                }
+                if (details != null && details[i] && cachedCam)
+                {
+                    bool near = i == ridden || DistanceCuller.IsNear((at - eye).sqrMagnitude, DetailsSeen, details[i].gameObject.activeSelf);
+                    if (near != details[i].gameObject.activeSelf) details[i].gameObject.SetActive(near);
                 }
                 var heading = Loop.HeadingAt(d);
                 var rotation = Quaternion.LookRotation(heading);
@@ -378,7 +533,7 @@ namespace Mountain
                     else if (aboard)
                     {
                         var riderAt = at - heading * LiftLayout.DragTrail(Kind);
-                        float snowY = MountainShape.Height(riderAt.x, riderAt.z);
+                        float snowY = SnowSurface.HeightAt(riderAt.x, riderAt.z);
                         wanted = Mathf.Clamp((at.y - (snowY + barHeight)) / baseLength, 0.35f, 1.35f);
                     }
                     var scale = hanger.localScale;

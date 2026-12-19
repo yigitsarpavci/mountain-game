@@ -63,7 +63,9 @@ namespace Mountain.EditorTools
             {
                 var inward = (gate.Centre - foot).normalized;
                 var at = foot + inward * (width * 0.5f + 0.05f);
-                var cloth = PrototypeSceneBuilder.Part(PrimitiveType.Cube, parent, colour, Vector3.zero, new Vector3(width, 0.75f, 0.02f));
+                var cloth = PrototypeSceneBuilder.Part(PrimitiveType.Cube, parent, FlagCloth.Of(colour), Vector3.zero, new Vector3(width, 0.75f, 1f));
+                Object.DestroyImmediate(cloth.GetComponent<Collider>());
+                cloth.GetComponent<MeshFilter>().sharedMesh = FlagCloth.Banner();
                 cloth.position = MountainShape.OnSnow(at) + Vector3.up * 1.25f;
                 cloth.rotation = Quaternion.LookRotation(new Vector3(gate.Forward.x, 0f, gate.Forward.y));
             }
@@ -85,12 +87,21 @@ namespace Mountain.EditorTools
             var across = right - left;
             across.y = 0f;
             var face = Quaternion.LookRotation(new Vector3(gate.Forward.x, 0f, gate.Forward.y));
-            var sheet = PrototypeSceneBuilder.Part(PrimitiveType.Cube, parent, banner, Vector3.zero, new Vector3(across.magnitude, 1.1f, 0.08f));
+            var sheet = PrototypeSceneBuilder.Part(PrimitiveType.Cube, parent, FlagCloth.Of(banner), Vector3.zero, new Vector3(across.magnitude - 0.5f, 1.1f, 1f));
+            Object.DestroyImmediate(sheet.GetComponent<Collider>());
+            sheet.GetComponent<MeshFilter>().sharedMesh = FlagCloth.Banner();
             sheet.SetPositionAndRotation(new Vector3(middle.x, top - 0.7f, middle.z), face);
+            // Laced to the posts: a rope along its top and bottom hems and a tie from each corner.
+            foreach (float y in new[] { 0.55f, -0.55f })
+            {
+                var rope = PrototypeSceneBuilder.Part(PrimitiveType.Cylinder, parent, steel, Vector3.zero, new Vector3(0.028f, across.magnitude * 0.5f, 0.028f));
+                Object.DestroyImmediate(rope.GetComponent<Collider>());
+                rope.SetPositionAndRotation(sheet.position + Vector3.up * y, face * Quaternion.Euler(0f, 0f, 90f));
+            }
             float yaw = face.eulerAngles.y;
             float size = Mathf.Min(0.9f, across.magnitude / Mathf.Max(4f, words.Length * 0.7f));
-            var front = sheet.position - face * Vector3.forward * 0.06f;
-            var back = sheet.position + face * Vector3.forward * 0.06f;
+            var front = sheet.position - face * Vector3.forward * 0.075f;
+            var back = sheet.position + face * Vector3.forward * 0.075f;
             SignBuilder.Text(parent, words, front, yaw, size, across.magnitude - 0.4f, Color.white);
             SignBuilder.Text(parent, words, back, yaw + 180f, size, across.magnitude - 0.4f, Color.white);
         }

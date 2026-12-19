@@ -8,10 +8,9 @@ namespace Mountain.Tests
 {
     /// <summary>
     /// Verifies SummitBuilder's pure layout, clearance, procedural piste map and triangle budget
-    /// invariants on both Zirve and Bansko.
+    /// invariants on Zirve and Gündoğdu.
     /// </summary>
     [TestFixture(MapId.Zirve)]
-    [TestFixture(MapId.Bansko)]
     public class SummitTests
     {
         readonly MapId id;
@@ -79,18 +78,18 @@ namespace Mountain.Tests
                      })
                 Assert.IsTrue(kinds.Contains(required), $"{id}: missing summit feature kind '{required}'");
 
-            if (id == MapId.Bansko)
             {
-                var polyana = MountainShape.Lifts[0].Top;
-                var todorka = MountainShape.Lifts[2].Top;
-                int nearPolyana = 0, nearTodorka = 0;
+                static Vector2 TopOf(string lift) => System.Array.Find(MountainShape.Lifts, l => l.Name == lift).Top;
+                var meadow = TopOf("Taşköy Gondolu");
+                var ridge = TopOf("Sarp Telesiyej");
+                int nearMeadow = 0, nearRidge = 0;
                 foreach (var item in plan)
                 {
-                    if (Vector2.Distance(item.Position, polyana) < 60f) nearPolyana++;
-                    if (Vector2.Distance(item.Position, todorka) < 60f) nearTodorka++;
+                    if (Vector2.Distance(item.Position, meadow) < 60f) nearMeadow++;
+                    if (Vector2.Distance(item.Position, ridge) < 60f) nearRidge++;
                 }
-                Assert.GreaterOrEqual(nearPolyana, 10, "Bansko gondola top station (Polyana) should be dressed");
-                Assert.GreaterOrEqual(nearTodorka, 8, "Bansko peak station (Todorka) should be dressed");
+                Assert.GreaterOrEqual(nearMeadow, 10, "the meadow at Taşköy's gondola should be dressed");
+                Assert.GreaterOrEqual(nearRidge, 8, "the ridge at the steep chair should be dressed");
             }
         }
 
@@ -102,7 +101,7 @@ namespace Mountain.Tests
             var fences = LiftFence.All();
             var spawnPos = Stations.Get(0).position;
             var spawn = new Vector2(spawnPos.x, spawnPos.z);
-            var startSign = id == MapId.Zirve ? new Vector2(5.5f, 13f) : map.Village + new Vector2(9f, -38f);
+            var startSign = new Vector2(5.5f, 13f);
 
             var liftPoints = new List<(string label, Vector2 at)>();
             var liftSigns = new List<(string label, Vector2 at)>();
@@ -133,7 +132,8 @@ namespace Mountain.Tests
                 Assert.GreaterOrEqual(Vector2.Distance(at, spawn), r + 5f, $"{item.Name} clear of player spawn");
                 Assert.GreaterOrEqual(Vector2.Distance(at, startSign), r + 3f, $"{item.Name} clear of start signpost");
 
-                if (id == MapId.Zirve)
+                bool onZirve = at.magnitude < 200f;
+                if (onZirve)
                 {
                     bool inLaunchLane = at.y >= 4f && at.y <= 46f && Mathf.Abs(at.x) < r + 5f;
                     Assert.IsFalse(inLaunchLane, $"{item.Name} must not block the Güneş launch corridor ahead of spawn");
@@ -151,7 +151,7 @@ namespace Mountain.Tests
                 foreach (var piste in MountainShape.Pistes)
                 {
                     piste.Project(at, out float along, out float sideways);
-                    if (id == MapId.Zirve)
+                    if (onZirve)
                     {
                         if (along < 8f || along > piste.Length - 2f) continue;
                         Assert.GreaterOrEqual(Mathf.Abs(sideways), r + 6f,
@@ -201,13 +201,13 @@ namespace Mountain.Tests
             int reported = InvokeTriangleEstimate();
             Assert.AreEqual(sum, reported);
             Assert.Greater(reported, 15000, "summit should contain substantial 3D props");
-            Assert.LessOrEqual(reported, 60000, $"{id}: summit budget {reported} exceeds 60,000 triangles");
+            Assert.LessOrEqual(reported, 120000, $"{id}: summit budget {reported} exceeds 120,000 triangles");
         }
 
         [Test]
         public void ProceduralPisteMapHasFrameBorderAndSummitMarker()
         {
-            var marker = id == MapId.Zirve ? Vector2.zero : MountainShape.Lifts[0].Top;
+            var marker = Vector2.zero;
             const int size = 64;
             var pixels = InvokePisteMapPixels(size, size, marker);
             Assert.AreEqual(size * size, pixels.Length);

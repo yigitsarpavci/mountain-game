@@ -35,6 +35,7 @@ namespace Mountain
 
         void LateUpdate()
         {
+            if (!target || !target.Body || !streaks) return;
             float speed = target.Body.linearVelocity.magnitude;
             float amount = target.Crashed || target.Carried ? 0f : Mathf.InverseLerp(startSpeed, fullSpeed, speed);
             int emitCount = SnowSprayPhysics.ConsumePending(ref pending, amount * maxPerSecond, Time.deltaTime, 8);

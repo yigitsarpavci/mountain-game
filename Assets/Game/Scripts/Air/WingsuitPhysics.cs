@@ -14,11 +14,11 @@ namespace Mountain
         public const float Air = 0.0096f;
         const float DragZero = 0.111f, Induced = 0.309f;        // best lift over drag ~2.7 at lift 0.6
         public const float LiftDive = 0.22f, LiftCruise = 0.6f, LiftFlare = 1.05f;
-        public const float MostBank = 62f;                          // deg
+        public const float MostBank = 78f;                          // deg
         public const float SafeLanding = 17f;
-        // Rocket wing: a small motor on the back that pushes along the flight path for a few seconds.
-        public const float RocketPush = 11f;                        // m/s^2
-        public const float RocketSeconds = 7f;                      // a full tank, refilled on the ground
+        // Rocket wing: a small motor on the back that pushes along the flight path for a good while.
+        public const float RocketPush = 30f;                        // m/s^2
+        public const float RocketSeconds = 50f;                     // a full tank, refilled on the ground
 
         /// <summary>The rocket's push for one step, along the air flow, while there is fuel.</summary>
         public static Vector3 Rocket(Vector3 velocity, float dt, Vector3 wind = default)
@@ -41,18 +41,59 @@ namespace Mountain
         }
 
         /// <summary>
-        /// The turn a banked suit makes: lying over on a side swings the air velocity round in the
-        /// level at up to this many degrees a second, a little speed lost in the turn.
+        /// The turn a banked suit carves, unlike the canopy's wide sweep: up to this many degrees a second, held back only by the
+        /// side pull a body can stand, so a slow suit turns tighter than a fast one. Pulling (S) tightens it. It costs speed.
         /// </summary>
-        public const float TurnRate = 62f;
+        public const float TurnRate = 135f;
+        public const float SidePull = 72f;                          // m/s^2, about 7 g
 
-        public static Vector3 Turn(Vector3 velocity, float bank, float dt, Vector3 wind = default)
+        public static float TurnRateAt(float speed, float bank, float pull = 0f)
         {
-            float lean = Mathf.Clamp(bank / (MostBank * 0.4f), -1f, 1f);   // full turn well before full bank
-            if (Mathf.Abs(lean) < 0.01f) return velocity;
+            float lean = Mathf.Sin(Mathf.Clamp(bank, -MostBank, MostBank) * Mathf.Deg2Rad) / Mathf.Sin(MostBank * Mathf.Deg2Rad);
+            float most = Mathf.Min(TurnRate, SidePull / Mathf.Max(speed, 1f) * Mathf.Rad2Deg);
+            return lean * most * (1f + 0.3f * Mathf.Clamp01(pull));
+        }
+
+        public static Vector3 Turn(Vector3 velocity, float bank, float dt, Vector3 wind = default, float pull = 0f)
+        {
             var air = velocity - wind;
-            var turned = Quaternion.AngleAxis(lean * TurnRate * dt, Vector3.up) * air;
-            return wind + turned * (1f - 0.05f * Mathf.Abs(lean) * dt);
+            float rate = TurnRateAt(air.magnitude, bank, pull);
+            if (Mathf.Abs(rate) < 0.5f) return velocity;
+            var turned = Quaternion.AngleAxis(rate * dt, Vector3.up) * air;
+            return wind + turned * (1f - 0.13f * Mathf.Abs(rate) / TurnRate * dt);
+        }
+
+        /// <summary>The steepest dive and zoom the body can be pointed into, degrees of flight path.</summary>
+        public const float SteepestDive = -72f, SteepestClimb = 42f;
+
+        /// <summary>
+        /// The nose: W points the flight path down, S pulls it up, at once rather than waiting for lift to bend it. It only
+        /// turns the flow, so a climb is paid for with the speed a dive earned. Let go, the suit finds its own glide.
+        /// </summary>
+        public static Vector3 Nose(Vector3 velocity, float pitch, float dt, Vector3 wind = default)
+        {
+            var air = velocity - wind;
+            float speed = air.magnitude;
+            var level = Vector3.Cross(Vector3.up, air);
+            if (Mathf.Abs(pitch) < 0.02f || speed < 3f || level.sqrMagnitude < 1e-3f) return velocity;
+            float path = Mathf.Asin(Mathf.Clamp(air.y / speed, -1f, 1f)) * Mathf.Rad2Deg;
+            float left = pitch > 0f ? path - SteepestDive : SteepestClimb - path;       // degrees still to go
+            if (left <= 0f) return velocity;
+            float rate = Mathf.Min(85f, 48f / speed * Mathf.Rad2Deg) * Mathf.InverseLerp(6f, 24f, speed) * Mathf.Clamp01(left / 18f);
+            return wind + Quaternion.AngleAxis(pitch * rate * dt, level.normalized) * air;
+        }
+
+        /// <summary>The body rolling toward a bank: a quick, damped throw of the arms with a little weight in it.</summary>
+        public static void Roll(ref float bank, ref float rate, float wanted, float dt)
+        {
+            const float Stiff = 95f, Damp = 17.5f;
+            // Two small steps, steady at any frame length the game runs at.
+            for (int i = 0; i < 2; i++)
+            {
+                rate += ((wanted - bank) * Stiff - rate * Damp) * dt * 0.5f;
+                rate = Mathf.Clamp(rate, -420f, 420f);
+                bank = Mathf.Clamp(bank + rate * dt * 0.5f, -MostBank - 6f, MostBank + 6f);
+            }
         }
 
         public static float Lift(float pitch) =>
@@ -76,7 +117,7 @@ namespace Mountain
             if (level.sqrMagnitude < 1e-4f) level = Vector3.right;
             level.Normalize();                                      // to the right of the flow
             var up = Vector3.Cross(along, level).normalized;        // square to the flow, upward
-            float b = Mathf.Clamp(bank, -MostBank, MostBank) * Mathf.Deg2Rad;
+            float b = Mathf.Clamp(bank, -MostBank, MostBank) * 0.72f * Mathf.Deg2Rad;     // the legs' wing keeps some lift under a steep bank
             var liftWay = up * Mathf.Cos(b) + level * Mathf.Sin(b);
             float q = Air * speed * speed;
             var accel = liftWay * (q * lift) - along * (q * (DragZero + Induced * lift * lift)) + Physics.gravity;

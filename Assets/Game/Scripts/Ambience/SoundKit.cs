@@ -78,6 +78,165 @@ namespace Mountain
             return Shot(name, data, 0.78f);
         }
 
+        /// <summary>Two skis clacking together (wood/fiberglass core + crisp steel edge ping).</summary>
+        public static AudioClip SkiClack(string name, int seed)
+        {
+            var random = new System.Random(seed);
+            var data = Burst(random, Samples(0.18f), Biquad.Band(2600f + 600f * Next(random), 1.4f), 0f, 0.0004f, 95f);
+            Scale(data, 0.65f);
+            Ring(data, random, 0f, 410f + 70f * Next(random), 48f, 0.42f);
+            Ring(data, random, 0f, 980f + 160f * Next(random), 68f, 0.30f);
+            Ring(data, random, 0f, 2240f + 320f * Next(random), 95f, 0.16f);
+            // Tiny high steel-edge click.
+            Ring(data, random, 0.001f, 4700f + 500f * Next(random), 140f, 0.10f);
+            // Subtle secondary rattle ~28 ms later as the tips rebound.
+            Add(data, Burst(random, data.Length, Biquad.Band(2200f, 1.6f), 0.026f + 0.012f * Next(random), 0.0006f, 110f), 0.25f);
+            return Shot(name, data, 0.72f);
+        }
+
+        /// <summary>Stiff ski boot striking metal stairs, grates or a lift platform.</summary>
+        public static AudioClip MetalBootStep(string name, int seed)
+        {
+            var random = new System.Random(seed);
+            var data = Burst(random, Samples(0.26f), Biquad.Band(1100f + 300f * Next(random), 1.2f), 0f, 0.0006f, 55f);
+            Scale(data, 0.45f);
+            Sweep(data, 0f, 210f + 30f * Next(random), 115f, 32f, 0.42f);
+            Ring(data, random, 0f, 520f + 90f * Next(random), 26f, 0.34f);
+            Ring(data, random, 0f, 1180f + 190f * Next(random), 34f, 0.25f);
+            Ring(data, random, 0f, 2450f + 380f * Next(random), 48f, 0.16f);
+            Ring(data, random, 0f, 3900f + 450f * Next(random), 68f, 0.08f);
+            // Heel-toe double click characteristic of rigid plastic ski boots.
+            Add(data, Burst(random, data.Length, Biquad.Band(1900f, 1.5f), 0.032f + 0.01f * Next(random), 0.0008f, 80f), 0.22f);
+            Room(data, 0.06f, 0.35f);
+            return Shot(name, data, 0.74f);
+        }
+
+        /// <summary>Entry clank when ski edges lock onto a metal park rail.</summary>
+        public static AudioClip RailClank(string name, int seed)
+        {
+            var random = new System.Random(seed);
+            var data = Burst(random, Samples(0.32f), Biquad.Band(2400f, 1.2f), 0f, 0.0004f, 70f);
+            Scale(data, 0.55f);
+            Ring(data, random, 0f, 340f + 50f * Next(random), 18f, 0.38f);
+            Ring(data, random, 0f, 890f + 120f * Next(random), 24f, 0.32f);
+            Ring(data, random, 0f, 1960f + 240f * Next(random), 32f, 0.24f);
+            Ring(data, random, 0f, 3680f + 320f * Next(random), 46f, 0.14f);
+            return Shot(name, data, 0.80f);
+        }
+
+        /// <summary>Thin wind-crust snow snapping and crackling under a ski.</summary>
+        public static AudioClip CrustCrackle(string name, int seed)
+        {
+            var random = new System.Random(seed);
+            var data = new float[Samples(0.24f)];
+            int snaps = 3 + random.Next(3);
+            for (int s = 0; s < snaps; s++)
+            {
+                float at = s * 0.028f + Next(random) * 0.022f;
+                float freq = 2200f + 3200f * Next(random);
+                float level = (0.45f + 0.55f * Next(random)) * (1f - s * 0.12f);
+                Add(data, Burst(random, data.Length, Biquad.Band(freq, 1.8f), at, 0.0005f, 95f + 55f * Next(random)), level);
+            }
+            Add(data, Burst(random, data.Length, Biquad.Low(900f), 0f, 0.004f, 22f), 0.25f);
+            return Shot(name, data, 0.68f);
+        }
+
+        /// <summary>Waterproof nylon ski jacket/pants rustle swish during body movement.</summary>
+        public static AudioClip NylonRustle(string name, int seed)
+        {
+            var random = new System.Random(seed);
+            int len = Samples(0.28f + 0.10f * Next(random));
+            var data = new float[len];
+            var fHigh = Biquad.Band(2600f + 900f * Next(random), 1.3f);
+            var fMid = Biquad.Band(950f + 250f * Next(random), 1.1f);
+            float peakAt = 0.28f + 0.22f * Next(random);
+            for (int i = 0; i < len; i++)
+            {
+                float u = i / (float)len;
+                float env = u < peakAt
+                    ? Mathf.Sin((u / peakAt) * Mathf.PI * 0.5f)
+                    : Mathf.Sin(((1f - u) / Mathf.Max(0.01f, 1f - peakAt)) * Mathf.PI * 0.5f);
+                // Slight fabric crease ripple.
+                float ripple = 0.72f + 0.28f * Mathf.Sin(u * Mathf.PI * (5f + 3f * (seed & 3)));
+                float w = White(random);
+                data[i] = (fHigh.Step(w) * 0.75f + fMid.Step(w) * 0.45f) * env * env * ripple;
+            }
+            return Shot(name, data, 0.55f);
+        }
+
+        /// <summary>Natural cold-air breathing stroke (soft inhale or longer, warmer exhale).</summary>
+        public static AudioClip Breath(string name, int seed, bool exhale)
+        {
+            var random = new System.Random(seed);
+            float dur = exhale ? 0.58f + 0.16f * Next(random) : 0.42f + 0.12f * Next(random);
+            int len = Samples(dur);
+            var data = new float[len];
+            var f1 = Biquad.Band(exhale ? 460f + 70f * Next(random) : 580f + 90f * Next(random), 1.6f);
+            var f2 = Biquad.Band(exhale ? 1250f + 180f * Next(random) : 1750f + 220f * Next(random), 1.8f);
+            var air = Biquad.Band(exhale ? 2600f : 3100f, 1.2f);
+            float peakAt = exhale ? 0.24f : 0.46f;
+            for (int i = 0; i < len; i++)
+            {
+                float u = i / (float)len;
+                float env = u < peakAt
+                    ? Mathf.SmoothStep(0f, 1f, u / peakAt)
+                    : Mathf.SmoothStep(0f, 1f, (1f - u) / Mathf.Max(0.01f, 1f - peakAt));
+                float w = White(random);
+                float body = f1.Step(w) * (exhale ? 0.65f : 0.45f)
+                           + f2.Step(w) * (exhale ? 0.48f : 0.55f)
+                           + air.Step(w) * (exhale ? 0.28f : 0.22f);
+                data[i] = body * env;
+            }
+            return Shot(name, data, 0.42f);
+        }
+
+        /// <summary>
+        /// Seamless loop of the delicate, high-altitude "ringing silence" heard on calm,
+        /// sub-zero clear alpine nights: gossamer frosty air floor with an ultra-subtle
+        /// crystalline shimmer.
+        /// </summary>
+        public static AudioClip ColdNightStillness(string name, int seed)
+        {
+            var random = new System.Random(seed);
+            const float seconds = 4.0f;
+            int len = Samples(seconds);
+            var data = new float[len];
+            var airLo = Biquad.Band(320f, 0.8f);
+            var airHi = Biquad.Band(4600f, 2.2f);
+            // Integer cycles over 4.0 s guarantee a click-free seamless loop.
+            float fA = 3420f, fB = 5140f, fC = 6820f;
+            float pA = Next(random) * Mathf.PI * 2f;
+            float pB = Next(random) * Mathf.PI * 2f;
+            float pC = Next(random) * Mathf.PI * 2f;
+            for (int i = 0; i < len; i++)
+            {
+                float t = i / (float)Rate;
+                float slowMod = 0.75f + 0.25f * Mathf.Sin(t * (Mathf.PI * 2f / seconds) * 2f + pA);
+                float shimmer = (Mathf.Sin(t * 2f * Mathf.PI * fA + pA) * 0.42f
+                               + Mathf.Sin(t * 2f * Mathf.PI * fB + pB) * 0.26f
+                               + Mathf.Sin(t * 2f * Mathf.PI * fC + pC) * 0.14f) * 0.055f * slowMod;
+                float w = White(random);
+                float frostyAir = airLo.Step(w) * 0.16f + airHi.Step(w) * 0.24f;
+                data[i] = frostyAir + shimmer;
+            }
+            // Crossfade loop seam over 0.25 s.
+            int xf = Samples(0.25f);
+            for (int i = 0; i < xf; i++)
+            {
+                float u = i / (float)xf;
+                int tail = len - xf + i;
+                data[i] = data[i] * u + data[tail] * (1f - u);
+            }
+            int trimmed = len - xf;
+            var loop = new float[trimmed];
+            float top = 1e-5f;
+            for (int i = 0; i < trimmed; i++) top = Mathf.Max(top, Mathf.Abs(data[i]));
+            for (int i = 0; i < trimmed; i++) loop[i] = data[i] * (0.30f / top);
+            var clip = AudioClip.Create(name, trimmed, 1, Rate, false);
+            clip.SetData(loop, 0);
+            return clip;
+        }
+
         // ===================================================================== the workshop
 
         /// <summary>A two-pole filter (after R. Bristow-Johnson's recipes).</summary>
@@ -130,7 +289,6 @@ namespace Mountain
         static int Samples(float seconds) => (int)(Rate * seconds);
         static float Next(System.Random random) => (float)random.NextDouble();
         static float White(System.Random random) => (float)random.NextDouble() * 2f - 1f;
-        static int Wrap(int i, int length) => ((i % length) + length) % length;
 
         /// <summary>A puff of filtered noise that comes up quickly and dies away.</summary>
         static float[] Burst(System.Random random, int length, Biquad filter, float at, float rise, float decay)
@@ -153,9 +311,10 @@ namespace Mountain
         static void Ring(float[] data, System.Random random, float at, float hertz, float decay, float level)
         {
             float phase = Next(random) * 0.4f;
-            for (int i = Samples(at); i < data.Length; i++)
+            int start = Samples(at);
+            for (int i = start; i < data.Length; i++)
             {
-                float t = (i - Samples(at)) / (float)Rate;
+                float t = (i - start) / (float)Rate;
                 data[i] += Mathf.Sin(t * 2f * Mathf.PI * hertz + phase) * Mathf.Exp(-t * decay) * level * Mathf.Min(1f, t / 0.0015f);
             }
         }
@@ -164,9 +323,10 @@ namespace Mountain
         static void Sweep(float[] data, float at, float from, float to, float decay, float level)
         {
             float phase = 0f;
-            for (int i = Samples(at); i < data.Length; i++)
+            int start = Samples(at);
+            for (int i = start; i < data.Length; i++)
             {
-                float t = (i - Samples(at)) / (float)Rate;
+                float t = (i - start) / (float)Rate;
                 phase += Mathf.Lerp(from, to, 1f - Mathf.Exp(-t * 22f)) / Rate;
                 data[i] += Mathf.Sin(phase * 2f * Mathf.PI) * Mathf.Exp(-t * decay) * level * Mathf.Min(1f, t / 0.004f);
             }
@@ -178,7 +338,7 @@ namespace Mountain
             var wet = new float[data.Length];
             foreach (float seconds in new[] { 0.0297f, 0.0371f, 0.0411f, 0.0437f })
             {
-                var line = new float[(int)(rate * seconds)];
+                var line = new float[Mathf.Max(1, (int)(rate * seconds))];
                 float damp = 0f;
                 for (int i = 0; i < data.Length; i++)
                 {

@@ -30,6 +30,9 @@ namespace Mountain
 
         // How far off people are still drawn, and how near they must be to cast shadows, m.
         const float SkierSeen = 420f, AfootSeen = 260f;
+        /// <summary>Within this squared range of the viewer skiers stand on the real snow collider; farther out the cheap formula does.</summary>
+        const float RealSnowRange = 160f * 160f;
+        static float GroundNear(Vector2 at, float rangeSq) => rangeSq < RealSnowRange ? SnowSurface.HeightAt(at.x, at.y) : MountainShape.Height(at.x, at.y);
         // People's shadows: out to where one is still plain to see (at 32 m they came and went
         // in plain view, from a lift or the helicopter above all), let go a little further out.
         const float ShadowWithin = 70f, ShadowLetGo = 78f;
@@ -38,6 +41,9 @@ namespace Mountain
         // Skiers further off than this (past where any is drawn) are moved only every few frames.
         const float CoarseBeyond = 470f;
         const int CoarseEvery = 4;
+        // A mountainside away nobody could tell: fewer looks still.
+        const float CoarserBeyond = 1000f;
+        const int CoarserEvery = 16;
         // Nobody starts off within these of where the player does, m.
         const float StartClearAfoot = 6f, StartClearSkiing = 30f;
         // How much room each needs to get by something, m.
@@ -95,6 +101,9 @@ namespace Mountain
             public bool stopping, bending;      // pulling up; taking another line than the one they wanted
             // The baked pose shown from a way off: which turn pose, how long it has been held,
             // and whether they are tucked or ploughing (each held a little past where it begins).
+            public float course, courseRate;    // which way they go, radians right of straight down, and how fast that changes
+            public Vector2 way;         // the way they really went, eased: their skis point along it
+            public float sideSpeed;     // m/s across the run, eased so that nobody changes direction in one frame
             public int poseIndex = -1;
             public float poseHeld;
             public bool tucked, wedged;
@@ -113,8 +122,7 @@ namespace Mountain
             public Vector3 target, velocity;
             public float walked, pause, headway, patience;
             public float gait;                  // how fast their legs are going: the ground they really cover
-            public int pauseStyle, hand;         // hand: which side they are passing something on
-            public float stride = 1f;            // long or short in their step
+            public int hand;                    // hand: which side they are passing something on
             public int seed;                     // for the moments at which they do things
             public Quaternion home;              // which way someone chatting stands
             // what they are about (see NpcCrowd.Life)
@@ -135,7 +143,9 @@ namespace Mountain
             public float queued, seatJitter, boardBy;   // held near the gate; where on the seat; time to get on in
             public Vector2 boardSpot;            // where on the loading line they stand
             // snow tracks
-            public float lastTrackDist;
+            public Vector3 lastTrackPos;         // where the last ski/board mark ended (world)
+            public CrowdTracks.Line lineL, lineR;
+            public bool trackOn;                 // a line is being laid; off after a jump, hide or respawn
             public int lastStep;
             public LiftKind liftKind;
             public LiftLine liftLine;
@@ -144,7 +154,8 @@ namespace Mountain
         }
 
         ObstacleMap obstacles;
-        FootprintTrail npcTracks;
+        FootprintTrail npcTracks;           // boot prints
+        CrowdTracks skiLines;               // grooves of skis and boards
 
         /// <summary>Someone on a chair, whose pose follows its safety bar.</summary>
         class ChairRider
@@ -170,6 +181,7 @@ namespace Mountain
             public Puppet figure;
             public Person person;
             public bool fresh;              // just given to someone: pose at once
+            public int wears = -1;          // which of the crowd's outfits it has on
             public int every = 1;           // posed every so many frames: less often further off
             public float waited;            // time since last posed, s
         }
@@ -183,7 +195,8 @@ namespace Mountain
         // Where everyone is, for keeping their distance. The player comes first in both lists;
         // then those on skis (with how they are moving), or those walking and standing about;
         // grounded online friends are appended dynamically in Watch().
-        readonly List<Vector2> sliding = new(), motion = new(), afoot = new(), goals = new();
+        readonly PointGrid sliding = new(), afoot = new(), goals = new();
+        readonly List<Vector2> motion = new();
         int baseSliding, baseAfoot, walkerOffset;
         Vector2 playerAt;
         bool playerKnown;
@@ -245,13 +258,21 @@ namespace Mountain
             p.renderer.sharedMaterials = look.materials;
         }
 
+        VillageSite town;         // the village whose street is alive: the one nearest to the player
+        MapDefinition builtFor;   // the map these skiers' piste indices belong to
+
         void Start()
         {
+            builtFor = MountainShape.Map;
+            town = builtFor.SiteNear(viewer ? Flat(viewer.position) : builtFor.Village);
             random = new System.Random(41 + (int)MountainShape.Map.Id);
             streetSample = () => Flat(StreetPoint());
             var effects = FindAnyObjectByType<SkiEffects>();
             if (effects && effects.trackMaterial)
-                npcTracks = new FootprintTrail("Bot Tracks", effects.trackMaterial, 2200, autoFlush: false);
+            {
+                npcTracks = new FootprintTrail("Bot Tracks", effects.trackMaterial, 1600, autoFlush: false);
+                skiLines = new CrowdTracks("Bot Ski Lines", effects.trackMaterial);
+            }
 
             obstacles = NpcSurvey.Gather();
             var home = MountainShape.Map.Spawn;
@@ -321,6 +342,7 @@ namespace Mountain
             baseSliding = sliding.Count;
 
             // Those already sitting come first: others must go round them.
+            if (seats != null)
             foreach (var seat in seats)
             {
                 var p = Spawn(Role.Sitter);
@@ -335,12 +357,14 @@ namespace Mountain
                 obstacles.Add(Footprint.Circle(Flat(hips), 0.4f));
             }
 
-            // Little groups standing talking, facing each other, each on open ground.
-            for (int g = 0; g < groups; g++)
+            // Little groups standing talking, facing each other, each on open ground, in every village.
+            var here = town;
+            for (int g = 0; g < groups * builtFor.Sites.Length; g++)
             {
-                var middle = NpcSpacing.Spread(streetSample, obstacles, GroupRadius + 0.15f, afoot, GroupRadius + 1.4f,
+                town = builtFor.Sites[g % builtFor.Sites.Length];
+                var middle = NpcSpacing.Spread(streetSample, obstacles, GroupRadius + 0.15f, afoot.Points, GroupRadius + 1.4f,
                                                keepAway: home, keepRadius: StartClearAfoot);
-                var centre = MountainShape.OnSnow(middle);
+                var centre = SnowSurface.OnSnow(middle);
                 int members = 2 + g % 2;
                 float first = Range(0f, 360f);
                 for (int i = 0; i < members; i++)
@@ -348,7 +372,7 @@ namespace Mountain
                     var p = Spawn(Role.Chatter);
                     float angle = first + i * 360f / members + Range(-14f, 14f);
                     var at = centre + Quaternion.Euler(0f, angle, 0f) * Vector3.forward * Range(0.68f, 0.88f);
-                    at.y = MountainShape.Height(at.x, at.z);
+                    at.y = SnowSurface.HeightAt(at.x, at.z);
                     var toward = centre - at;
                     toward.y = 0f;
                     p.body.SetPositionAndRotation(at, Quaternion.LookRotation(toward) * Quaternion.Euler(0f, Range(-18f, 18f), 0f));
@@ -361,12 +385,13 @@ namespace Mountain
                 obstacles.Add(Footprint.Circle(middle, GroupRadius));
             }
 
+            town = here;
             // Walkers set off from different places and head for their own destinations.
             walkerOffset = afoot.Count;
             for (int i = 0; i < villagers; i++)
             {
                 var p = Spawn(Role.Walker);
-                p.at = NpcSpacing.Spread(streetSample, obstacles, WalkerRadius + 0.2f, afoot, NpcSpacing.WalkerGap * 2f,
+                p.at = NpcSpacing.Spread(streetSample, obstacles, WalkerRadius + 0.2f, afoot.Points, NpcSpacing.WalkerGap * 2f,
                                          keepAway: home, keepRadius: StartClearAfoot);
                 p.slot = afoot.Count;
                 afoot.Add(p.at);
@@ -377,14 +402,12 @@ namespace Mountain
             {
                 if (p.role != Role.Walker) continue;
                 NewDestination(p);
-                var way = p.target - MountainShape.OnSnow(p.at);
+                var way = p.target - SnowSurface.OnSnow(p.at);
                 way.y = 0f;
                 var facing = way.sqrMagnitude > 0.01f ? Quaternion.LookRotation(way) : Quaternion.Euler(0f, Range(0f, 360f), 0f);
-                p.body.SetPositionAndRotation(MountainShape.OnSnow(p.at), facing);
+                p.body.SetPositionAndRotation(SnowSurface.OnSnow(p.at), facing);
                 p.cruise = Range(0.65f, 1.4f);
-                p.stride = Range(0.9f, 1.12f);
                 p.pause = random.NextDouble() < 0.2 ? Range(2f, 10f) : 0f;
-                p.pauseStyle = random.Next(3);
                 // No two are at the same point of their stride.
                 p.walked = Range(0f, 1f);
                 p.lastStep = Mathf.FloorToInt(p.walked * 2f);
@@ -421,7 +444,7 @@ namespace Mountain
             sliding[p.slot] = p.at;
             var d = NpcSpacing.Downhill(piste, p.distance);
             var normal = MountainShape.Normal(p.at.x, p.at.y, 1f);
-            p.body.SetPositionAndRotation(MountainShape.OnSnow(p.at),
+            p.body.SetPositionAndRotation(SnowSurface.OnSnow(p.at),
                 Quaternion.LookRotation(Vector3.ProjectOnPlane(new Vector3(d.x, 0f, d.y), normal), normal));
             var set = p.boarder ? p.clothes.board : p.clothes.ski;
             Wear(p, set[random.Next(2, set.Length - 2)]);
@@ -430,14 +453,20 @@ namespace Mountain
         static Vector2 Flat(Vector3 v) => new(v.x, v.z);
 
         /// <summary>
-        /// Where in the weave a skier is, -1..1. Experts round smoothly from side to side;
-        /// beginners hold a long straight traverse, then swing round quickly at its end.
+        /// Which way a skier means to go just now, in radians right of straight down, and how many metres of going one radian
+        /// of the weave takes. Experts round smoothly from arc to arc; beginners cross the slope a while between turns.
         /// </summary>
-        static float Weave(Person p)
+        static float Course(Person p, float glide, out float perRadian)
         {
+            float radius = Mathf.Max(p.swing * (p.boarder ? 0.95f : 0.8f), p.speed * p.speed / Mathf.Lerp(2.6f, 4.4f, p.skill));
+            float uneven = 0.75f + 0.5f * Mathf.PerlinNoise(p.phase, p.distance * 0.02f);
+            float swing = Mathf.Lerp(1.05f, 0.72f, p.skill) * (0.7f + 0.6f * Mathf.PerlinNoise(p.distance * 0.013f, p.phase + 3f));
+            // Not so wide that the run could not hold it.
+            swing = Mathf.Min(swing, Mathf.Sqrt(p.width / (0.8f * radius))) * (1f - 0.8f * glide);
+            perRadian = Mathf.Max(6f, radius * Mathf.Max(swing, 0.45f) * uneven * 1.15f);
             float s = Mathf.Sin(p.turnPhase);
-            float traverse = Mathf.Asin(s) * (2f / Mathf.PI);
-            return Mathf.Lerp(traverse, s, Mathf.SmoothStep(0f, 1f, p.skill * 1.4f));
+            float held = s * (1.35f - 0.35f * s * s);       // longer out at the sides, quicker through the middle
+            return swing * Mathf.Lerp(held, s, p.skill * 1.4f);
         }
 
         /// <summary>How much of a snowplough a skier still uses at low speed, 0..1 (only the least able).</summary>
@@ -447,14 +476,35 @@ namespace Mountain
         static float RestEvery(Person p) => Mathf.Lerp(0.6f, 1.3f, p.skill);
         static float RestFor(Person p) => Mathf.Lerp(1.4f, 0.8f, p.skill);
 
+        /// <summary>The player has gone over to the other village: the people in the street are there now.</summary>
+        void MoveTown(VillageSite to)
+        {
+            town = to;
+            FindHaunts();
+            foreach (var p in people)
+            {
+                if (p.role != Role.Walker) continue;
+                DropErrand(p);
+                p.holding = Emote.None;
+                p.holdLeft = 0f;
+                p.velocity = Vector3.zero;
+                p.gait = 0f;
+                p.at = NpcSpacing.Spread(streetSample, obstacles, WalkerRadius + 0.2f, afoot.Points, NpcSpacing.WalkerGap * 2f, self: p.slot);
+                afoot[p.slot] = p.at;
+                p.body.position = SnowSurface.OnSnow(p.at);
+            }
+            foreach (var p in people)
+                if (p.role == Role.Walker) { NewDestination(p); p.pause = Range(0f, 4f); }
+        }
+
         void NewDestination(Person p)
         {
             if (p.errand != Errand.None) DropErrand(p);
             // Somewhere open that no one else is making for or standing about at.
             int mine = p.slot - walkerOffset;     // walkers start at walkerOffset in "afoot"
-            var goal = NpcSpacing.Spread(streetSample, obstacles, WalkerRadius + 0.3f, goals, 1.8f, self: mine);
+            var goal = NpcSpacing.Spread(streetSample, obstacles, WalkerRadius + 0.3f, goals.Points, 1.8f, self: mine);
             goals[mine] = goal;
-            p.target = MountainShape.OnSnow(goal);
+            p.target = SnowSurface.OnSnow(goal);
             p.headway = float.MaxValue;
             p.patience = 0f;
             p.hand = 0;
@@ -563,8 +613,10 @@ namespace Mountain
         /// <summary>Hands go to the safety bar and boots to its rail only while it is down.</summary>
         void FollowBars()
         {
-            foreach (var rider in chairRiders)
+            // Hundreds ride; each is looked at every eighth frame, far sooner than a bar comes down.
+            for (int i = Time.frameCount % 8; i < chairRiders.Count; i += 8)
             {
+                var rider = chairRiders[i];
                 bool down = rider.line.BarLowered(rider.carrier) > 0.75f;
                 if (down == rider.barDown) continue;
                 rider.barDown = down;
@@ -577,12 +629,9 @@ namespace Mountain
         /// <summary>A spot along the village street, mostly toward its sides where people stroll.</summary>
         Vector3 StreetPoint()
         {
-            var map = MountainShape.Map;
-            var turn = Quaternion.Euler(0f, map.VillageYaw, 0f);
-            float lane = random.NextDouble() < 0.7 ? Range(2.5f, 8.2f) * (random.NextDouble() < 0.5 ? -1f : 1f) : Range(-2.5f, 2.5f);
-            var local = new Vector3(lane, 0f, Range(-44f, 46f));
-            var at = new Vector3(map.Village.x, 0f, map.Village.y) + turn * local;
-            at.y = MountainShape.Height(at.x, at.z);
+            var flat = town.ToWorld(VillagePlan.Of(town).Stroll(Range(0f, 1f), Range(0f, 1f), Range(0f, 1f)));
+            var at = new Vector3(flat.x, 0f, flat.y);
+            at.y = SnowSurface.HeightAt(at.x, at.z);
             return at;
         }
 
@@ -590,6 +639,8 @@ namespace Mountain
         /// Gives the live figures to whoever is nearest, a few times a second; and lets only
         /// those near by cast shadows.
         /// </summary>
+        Vector3 sharedFrom = Vector3.one * 1e6f;
+
         void ShareOutFigures(Vector3 eye)
         {
             bool figures = template && jackets != null;
@@ -625,7 +676,17 @@ namespace Mountain
             }
             if (!figures) return;
             nearest.Sort(Nearer);
-            int wanted = Mathf.Min(nearest.Count, LiveFigures);
+            int wanted = Mathf.Min(nearest.Count, LiveFigures), dressed = 0;
+            bool cut = (eye - sharedFrom).sqrMagnitude > 60f * 60f;
+            sharedFrom = eye;
+            if (!cut && wanted < LiveFigures && lives.Count < LiveFigures)
+            {
+                // Quiet moments are for getting the rest of the figures ready.
+                var ready = new Live { figure = MakePuppet(transform, lives.Count) };
+                ready.figure.gameObject.SetActive(false);
+                lives.Add(ready);
+                dressed++;
+            }
             chosen.Clear();
             for (int i = 0; i < wanted; i++) chosen.Add(nearest[i].person);
             foreach (var live in lives)
@@ -634,18 +695,27 @@ namespace Mountain
             {
                 var person = nearest[i].person;
                 if (person.live != null) continue;
+                int w = Mathf.Abs(person.colour);
+                int c = (w / 2) % jackets.Length;
+                int wears = w % 2 + c * 2;
+                // Someone standing by in the same clothes is ready at once; dressing one takes tens of milliseconds.
                 Live live = null;
                 foreach (var spare in lives)
-                    if (spare.person == null) { live = spare; break; }
+                    if (spare.person == null && (live == null || spare.wears == wears)) live = spare;
+                if (live == null || live.wears != wears)
+                {
+                    // One at a time, so that coming up to a crowd does not stop the picture; all together after a cut.
+                    if (!cut && dressed > 0) { sortDue = 0.04f; continue; }
+                    dressed++;
+                }
                 if (live == null)
                 {
                     if (lives.Count >= LiveFigures) break;
                     live = new Live { figure = MakePuppet(transform, person.colour) };
                     lives.Add(live);
                 }
-                int w = Mathf.Abs(person.colour);
-                int c = (w / 2) % jackets.Length;
-                live.figure.Dress(w % 2, jackets[c], trousers[c], trims[c]);
+                if (live.wears != wears) live.figure.Dress(w % 2, jackets[c], trousers[c], trims[c]);
+                live.wears = wears;
                 live.figure.gameObject.SetActive(true);
                 live.figure.transform.SetParent(person.body, false);
                 live.figure.Snap();
@@ -662,7 +732,7 @@ namespace Mountain
         /// or behind you. It still moves every frame; only its limbs wait.
         /// </summary>
         public static int PoseEvery(float range, bool behind) =>
-            behind && range > 4f ? 6 : range < 18f ? 1 : range < 32f ? 2 : 3;
+            behind && range > 6f ? 3 : range < 28f ? 1 : range < 55f ? 2 : 3;     // was 6 / 18 / 32 m: limbs visibly stepped at 30 fps
 
         void Release(Live live)
         {
@@ -912,7 +982,12 @@ namespace Mountain
             }
         }
 
-        void OnDestroy() => npcTracks?.Destroy();
+        void OnDestroy()
+        {
+            npcTracks?.Destroy();
+            skiLines?.Destroy();
+            DropBlends();
+        }
 
         /// <summary>Where you are looking from and which way, and where your own figure is.</summary>
         void Watch(float dt)
@@ -930,6 +1005,7 @@ namespace Mountain
             motion[0] = Vector2.ClampMagnitude(moved, 30f);
             sliding[0] = afoot[0] = playerAt = place;
             playerKnown = down;
+            if (builtFor.SiteNear(Flat(at)) is var near && near != town) MoveTown(near);
 
             // Friends on the snow are steered around just like the local player.
             if (sliding.Count > baseSliding)
@@ -956,6 +1032,9 @@ namespace Mountain
 
         void Update()
         {
+            // Editor tests can switch the static map while a scene plays: these piste indices then point
+            // into another map's runs. Sit still until the map is ours again instead of throwing every frame.
+            if (builtFor != null && !ReferenceEquals(MountainShape.Map, builtFor)) return;
             if (!viewer) return;
             float dt = Mathf.Min(Time.deltaTime, 0.05f);
             var eye = viewer.position;
@@ -975,9 +1054,11 @@ namespace Mountain
                 if (p.role == Role.Skier)
                 {
                     // Too far off to be drawn: they ski on, a few frames at a stride.
-                    if ((p.body.position - eye).sqrMagnitude > CoarseBeyond * CoarseBeyond)
+                    float off = (p.body.position - eye).sqrMagnitude;
+                    if (off > CoarseBeyond * CoarseBeyond)
                     {
-                        if ((Time.frameCount + p.slot) % CoarseEvery == 0) Ski(p, Mathf.Min(dt * CoarseEvery, 0.2f), eye);
+                        int every = off > CoarserBeyond * CoarserBeyond ? CoarserEvery : CoarseEvery;
+                        if ((Time.frameCount + p.slot) % every == 0) Ski(p, Mathf.Min(dt * every, 0.3f), eye);
                     }
                     else Ski(p, dt, eye);
                     continue;
@@ -985,7 +1066,7 @@ namespace Mountain
                 if (p.role == Role.Towed) { TowedTrack(p, eye); continue; }
                 if (p.role == Role.LiftRider) continue;
                 bool seen = (p.body.position - eye).sqrMagnitude < AfootSeen * AfootSeen;
-                p.renderer.enabled = seen;
+                if (p.renderer.enabled != seen) p.renderer.enabled = seen;
                 if (!seen) continue;
                 float clock = Time.time + p.phase;
                 if (p.role == Role.Walker) Stroll(p, dt, eye, clock);
@@ -1005,33 +1086,21 @@ namespace Mountain
                 }
             }
             npcTracks?.Flush();
+            skiLines?.Flush();
         }
 
         /// <summary>Stamps twin ski tracks behind nearby NPCs gliding up drag lifts.</summary>
         void TowedTrack(Person p, Vector3 eye)
         {
-            if (npcTracks == null || !p.body.gameObject.activeInHierarchy)
+            if (skiLines == null || !p.body.gameObject.activeInHierarchy)
             {
                 p.target = new Vector3(1e6f, 0f, 1e6f);
+                p.trackOn = false;
                 return;
             }
             var pos = p.body.position;
-            if ((pos - eye).sqrMagnitude >= 140f * 140f) return;
-            float movedSq = (pos - p.target).sqrMagnitude;
-            if (movedSq > 16f) { p.target = pos; return; }
-            if (movedSq < 0.72f * 0.72f) return;
-            p.target = pos;
-            var normal = MountainShape.Normal(pos.x, pos.z, 1f);
-            var forward = Vector3.ProjectOnPlane(p.body.forward, normal);
-            if (forward.sqrMagnitude < 1e-4f) return;
-            forward.Normalize();
-            var right = Vector3.Cross(normal, forward).normalized * (0.17f * p.scale);
-            var leftPt = pos - right;
-            var rightPt = pos + right;
-            leftPt.y = MountainShape.Height(leftPt.x, leftPt.z);
-            rightPt.y = MountainShape.Height(rightPt.x, rightPt.z);
-            npcTracks.Stamp(leftPt, forward, normal, 0.58f, 3.1f);
-            npcTracks.Stamp(rightPt, forward, normal, 0.58f, 3.1f);
+            if ((pos - eye).sqrMagnitude >= 140f * 140f) { p.trackOn = false; return; }
+            SkiMarks(p, pos, MountainShape.Normal(pos.x, pos.z, 1f), false);
         }
 
         /// <summary>Takes a skier off the mountain, when nobody would see them go.</summary>
@@ -1060,8 +1129,16 @@ namespace Mountain
                                                       sliding, p.slot, NpcSpacing.RestartGap, sight);
             if (distance < 0f) { p.rest = Range(0.8f, 1.6f); return; }
             p.away = false;
-            p.distance = p.lastTrackDist = distance;
-            p.side = p.dodge = p.stuck = p.turn = p.rest = 0f;
+            p.distance = distance;
+            p.trackOn = false;
+            p.side = p.dodge = p.stuck = p.turn = p.rest = p.course = p.courseRate = p.sideSpeed = 0f;
+            p.way = Vector2.zero;
+            p.poseIndex = -1;
+            p.poseHeld = 0f;
+            p.tucked = p.wedged = false;
+            p.hand = 0;
+            p.queued = 0f;
+            p.exitLine = null;
             p.speed = p.cruise * Range(0.4f, 0.8f);
             p.turnPhase = Range(0f, 6.28f);
             p.timer = Range(45f, 130f) * RestEvery(p);
@@ -1149,15 +1226,17 @@ namespace Mountain
             float onward = p.stuck <= 0f ? p.speed * dt : 0f;
             float distance = Mathf.Min(p.distance + onward, Mathf.Max(p.distance, bottom));
 
-            // Linked turns of uneven size: a weave whose width and rhythm wander.
-            // The faster they go the longer each turn, as on real skis.
-            float longer = Mathf.Lerp(0.8f, 1.3f, Mathf.InverseLerp(3f, 13f, p.speed));
-            p.turnPhase += onward / (p.swing * longer) * (0.8f + 0.4f * Mathf.PerlinNoise(p.phase, p.distance * 0.02f));
+            // Linked arcs. The skis go where they point, and the way they point swings from side to side no faster than an
+            // arc of a radius they can hold at this speed; the ones who know how make longer, flatter ones.
+            float lead = Mathf.Clamp(p.speed * 1.3f, 5f, 15f);
+            float course = Course(p, glide, out float wander);
+            p.turnPhase += onward / wander;
             // Only its sine is used: kept to one turn round so that hours of skiing lose no precision.
             p.turnPhase = Mathf.Repeat(p.turnPhase, Mathf.PI * 2f);
-            float reach = p.width * (0.5f + 0.8f * Mathf.PerlinNoise(p.distance * 0.013f, p.phase + 3f)) * (1f - 0.8f * glide);
+            // Drawn gently back toward their own line, more as the edge of the run comes near.
+            float stray = p.side / Mathf.Max(6f, p.width * 2f);
             float wantedSide = resting ? p.pull * verge
-                                       : Weave(p) * reach;
+                                       : Mathf.Clamp(p.side + Mathf.Tan(Mathf.Clamp(course - stray * 0.45f, -1.2f, 1.2f)) * lead, 2.5f - piste.HalfWidth, piste.HalfWidth - 2.5f);
             if (Mathf.Abs(shift) > 0.01f)
             {
                 float apart = p.side + shift;
@@ -1196,12 +1275,24 @@ namespace Mountain
                 if (p.stuck > 2.5f && !sight.Notices(p.at)) { Leave(p); return; }
             }
             else p.stuck = 0f;
-            float side = p.free > 0.3f
-                       ? Mathf.MoveTowards(p.side, p.dodge, NpcSteering.CrabSpeed(p.speed, p.stopping) * dt) : p.side;
+            float side = p.side;
+            if (p.free <= 0.3f) p.sideSpeed = p.courseRate = 0f;
+            else if (p.bending && p.free < 3.5f || p.speed < 1.2f)
+                // At a crawl, or right before something, they step or skid round it.
+                side = Mathf.SmoothDamp(p.side, p.dodge, ref p.sideSpeed, 0.2f, NpcSteering.CrabSpeed(p.speed, p.stopping), Mathf.Max(dt, 1e-4f));
+            else
+            {
+                float aim = Mathf.Clamp(Mathf.Atan2(p.dodge - p.side, p.bending ? Mathf.Min(lead, 7f) : lead), -1.15f, 1.15f);
+                p.course = NpcSteering.Carve(p.course, aim, ref p.courseRate, p.speed, p.skill, p.bending, dt);
+                p.sideSpeed = Mathf.Sin(p.course) * p.speed;
+                side = p.side + p.sideSpeed * dt;
+                distance = Mathf.Min(p.distance + Mathf.Cos(p.course) * onward, Mathf.Max(p.distance, bottom));
+            }
             // Whatever would take them into someone's room is not done.
             if (!NpcSpacing.Glide(piste, p.distance, p.side, ref distance, ref side, sliding, p.slot))
                 p.speed = Mathf.MoveTowards(p.speed, 0f, 10f * dt);
             float gone = distance - p.distance;
+            var left = p.at;
             p.distance = distance;
             p.side = side;
             if (dt > 1e-4f)
@@ -1218,12 +1309,21 @@ namespace Mountain
             motion[p.slot] = dt > 1e-4f ? d * (gone / dt) : Vector2.zero;
             // Stopped skiers stand across the slope so as not to slide.
             var heading = NpcSteering.SkiHeading(d, p.speed, p.drift, ref p.across);
-            var position = new Vector3(at.x, MountainShape.Height(at.x, at.y), at.y);
+            if (p.speed < 1.2f) { p.way = heading; p.course = Mathf.Atan2(p.drift, Mathf.Max(0.5f, p.advance)); }
+            else if (dt > 1e-4f)
+            {
+                // Runs bend too: the skis follow the line over the snow, not only the turn within the run.
+                var gone2 = at - left;
+                if (gone2.sqrMagnitude > 1e-6f) p.way = Vector2.Lerp(p.way, gone2.normalized, 1f - Mathf.Exp(-8f * dt));
+                if (p.way.sqrMagnitude > 0.01f) heading = Vector2.Lerp(heading, p.way.normalized, Mathf.InverseLerp(1.2f, 2.5f, p.speed)).normalized;
+            }
+            var position = new Vector3(at.x, GroundNear(at, range), at.y);
             p.renderer.enabled = range < SkierSeen * SkierSeen;
             if (!p.renderer.enabled)
             {
                 // Too far to be drawn: only kept in the right place; snap rotation when back in view.
                 p.wasHidden = true;
+                p.trackOn = false;
                 p.body.position = position;
                 return;
             }
@@ -1231,15 +1331,12 @@ namespace Mountain
             var forward = Vector3.ProjectOnPlane(new Vector3(heading.x, 0f, heading.y), normal);
 
             p.steep = 1f - normal.y;
-            // Experts are on edge right round the turn; beginners ride flat skis across the
-            // slope and only twist them round at the end of each traverse.
-            float bend = Mathf.Sin(p.turnPhase);
-            bend = Mathf.Sign(bend) * Mathf.Pow(Mathf.Abs(bend), Mathf.Lerp(4f, 1f, p.skill));
-            float weaveTurn = -bend * Mathf.Clamp01(p.speed / 6f) * (1f - 0.8f * glide);
-            float actualTurn = Mathf.Clamp(p.drift / Mathf.Max(2.5f, p.speed), -1f, 1f);
-            float sharpness = resting || p.stuck > 0f ? 0f : (p.bending || Mathf.Abs(shift) > 0.05f ? actualTurn : weaveTurn);
+            // As much on edge as the arc asks for at this speed; beginners ride flatter skis.
+            float sharpness = resting && p.speed < 2f || p.stuck > 0f ? 0f
+                            : Mathf.Clamp(p.courseRate * p.speed / Mathf.Lerp(3.6f, 4.6f, p.skill), -1f, 1f) * Mathf.Lerp(0.6f, 1f, p.skill * 1.5f);
             p.turn = Mathf.Lerp(p.turn, sharpness, 1f - Mathf.Exp(-5f * dt));
-            var rotation = Quaternion.LookRotation(forward, normal) * Quaternion.Euler(0f, 0f, -p.turn * 9f * p.style);
+            var rotation = (forward.sqrMagnitude > 1e-6f ? Quaternion.LookRotation(forward, normal) : p.body.rotation)
+                           * Quaternion.Euler(0f, 0f, -p.turn * 9f * p.style);
             if (p.wasHidden)
             {
                 p.wasHidden = false;
@@ -1265,28 +1362,30 @@ namespace Mountain
             Look look = halted || p.wedged ? (p.boarder ? set[set.Length / 2] : p.clothes.plough)
                       : p.tucked ? p.clothes.tuck
                       : set[p.poseIndex];
-            if (look != p.current) p.poseHeld = 0f;
-            Wear(p, look);
+            bool steady = halted || p.wedged || p.tucked;
+            Between(wantedPose, set.Length, false, out int poseA, out int poseB, out float poseMix);
+            if (!WearBetween(p, steady ? look : set[poseA], steady ? look : set[poseB], steady ? 0f : poseMix, 7f, range, dt))
+            {
+                if (look != p.current) p.poseHeld = 0f;
+                Wear(p, look);
+            }
 
             // Leave twin ski tracks or a snowboard carve mark behind nearby skiing bots.
-            if (npcTracks != null && range < 140f * 140f && p.speed > 1.2f && Mathf.Abs(p.distance - p.lastTrackDist) >= 0.72f)
-            {
-                p.lastTrackDist = p.distance;
-                if (p.boarder)
-                {
-                    npcTracks.Stamp(position, forward, normal, 1.45f, 3.3f);
-                }
-                else
-                {
-                    var right = Vector3.Cross(normal, forward).normalized * (0.17f * p.scale);
-                    var leftPt = position - right;
-                    var rightPt = position + right;
-                    leftPt.y = MountainShape.Height(leftPt.x, leftPt.z);
-                    rightPt.y = MountainShape.Height(rightPt.x, rightPt.z);
-                    npcTracks.Stamp(leftPt, forward, normal, 0.58f, 3.1f);
-                    npcTracks.Stamp(rightPt, forward, normal, 0.58f, 3.1f);
-                }
-            }
+            if (skiLines != null && range < 140f * 140f) SkiMarks(p, position, normal, p.boarder);
+            else p.trackOn = false;
+        }
+
+        /// <summary>Carries on the groove of a board, or of each ski, to where this person is now.</summary>
+        void SkiMarks(Person p, Vector3 position, Vector3 normal, bool board)
+        {
+            if (!p.trackOn) { p.trackOn = true; p.lineL.on = p.lineR.on = false; p.lastTrackPos = position; }
+            var way = Vector3.ProjectOnPlane(position - p.lastTrackPos, normal);
+            if (way.sqrMagnitude < 0.05f * 0.05f) return;
+            p.lastTrackPos = position;
+            if (board) { skiLines.Add(ref p.lineL, position, normal, 0.11f); return; }
+            var right = Vector3.Cross(normal, way).normalized * (0.17f * p.scale);
+            skiLines.Add(ref p.lineL, position - right, normal, 0.05f);
+            skiLines.Add(ref p.lineR, position + right, normal, 0.05f);
         }
 
         /// <summary>Heads off from the foot of a run to the nearest lift's gate, if one is close.</summary>
@@ -1347,10 +1446,11 @@ namespace Mountain
             p.speed = p.advance = speed;
             p.at = sliding[p.slot] = next;
             motion[p.slot] = dt > 1e-4f ? (p.at - from) / dt : Vector2.zero;
-            var position = MountainShape.OnSnow(p.at);
+            var position = SnowSurface.OnSnow(p.at);
             p.renderer.enabled = (position - eye).sqrMagnitude < SkierSeen * SkierSeen;
             var normal = MountainShape.Normal(p.at.x, p.at.y, 1f);
-            var rotation = Quaternion.LookRotation(Vector3.ProjectOnPlane(new Vector3(facing.x, 0f, facing.y), normal), normal);
+            var skateForward = Vector3.ProjectOnPlane(new Vector3(facing.x, 0f, facing.y), normal);
+            var rotation = skateForward.sqrMagnitude > 1e-6f ? Quaternion.LookRotation(skateForward, normal) : p.body.rotation;
             p.body.SetPositionAndRotation(position, Quaternion.Slerp(p.body.rotation, rotation, 1f - Mathf.Exp(-9f * dt)));
             p.turn = 0f;
             var set = p.boarder ? p.clothes.board : p.clothes.ski;
@@ -1365,7 +1465,7 @@ namespace Mountain
             float most = Mathf.Max(Vector2.Distance(from, to), 2.5f * dt);
             var end = NpcSpacing.KeepApart(obstacles, from, to, afoot, p.slot, NpcSpacing.WalkerGap, WalkerRadius * 0.85f, most);
             p.at = afoot[p.slot] = end;
-            var position = MountainShape.OnSnow(end);
+            var position = SnowSurface.OnSnow(end);
             p.body.position = position;
             return position;
         }
@@ -1445,7 +1545,6 @@ namespace Mountain
                 if (random.NextDouble() < 0.4)
                 {
                     p.pause = Range(2.5f, 12f);
-                    p.pauseStyle = random.Next(3);
                     p.velocity = Vector3.zero;
                     p.gait = 0f;
                     Wear(p, p.clothes.stand);
@@ -1514,7 +1613,10 @@ namespace Mountain
             float cycle = RiderPoser.WalkCycleDistance(walkAmount, 0f) * p.scale;
             p.walked += p.gait * dt / cycle;
             var frames = p.clothes.walk;
-            Wear(p, frames[(int)(Mathf.Repeat(p.walked, 1f) * frames.Length) % frames.Length]);
+            Between(Mathf.Repeat(p.walked, 1f) * frames.Length, frames.Length, true, out int stepA, out int stepB, out float stepMix);
+            float walkRange = (p.body.position - sight3).sqrMagnitude;
+            if (!WearBetween(p, frames[stepA], frames[stepB], stepMix, 24f, walkRange, dt))
+                Wear(p, frames[(int)(Mathf.Repeat(p.walked, 1f) * frames.Length) % frames.Length]);
 
             // Stamp alternating left/right boot prints at actual touchdown phase for nearby walking bots.
             int stepIndex = TrackGeometry.WalkStepIndex(p.walked, out int footSide);
@@ -1527,7 +1629,7 @@ namespace Mountain
                     var norm = MountainShape.Normal(next.x, next.z, 1f);
                     var dir = p.body.forward;
                     var foot = next + Vector3.Cross(norm, dir).normalized * (footSide * 0.14f * p.scale);
-                    foot.y = MountainShape.Height(foot.x, foot.z);
+                    foot.y = SnowSurface.HeightAt(foot.x, foot.z);
                     npcTracks.Stamp(foot, dir, norm, 1f, 1f);
                 }
             }

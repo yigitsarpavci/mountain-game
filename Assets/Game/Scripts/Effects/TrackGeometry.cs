@@ -45,6 +45,129 @@ namespace Mountain
         }
 
         /// <summary>
+        /// Groove depth factor accounting for physical sink depth in deep powder: a submerged
+        /// trench stays deeply shadowed even when broad. Zero sink matches GrooveDepth(halfWidth, softSnow).
+        /// </summary>
+        public static float GrooveDepth(float halfWidth, float softSnow, float sinkDepth)
+        {
+            float baseDepth = GrooveDepth(halfWidth, softSnow);
+            if (sinkDepth <= 0.005f) return baseDepth;
+            float sinkNorm = Mathf.Clamp01(sinkDepth / 0.45f);
+            return Mathf.Clamp(Mathf.Lerp(baseDepth, 1.15f, sinkNorm), 0.45f, 1.15f);
+        }
+
+        /// <summary>
+        /// Half-width (m) of a track in deep powder: wider when sunk deep and moving slowly
+        /// (legs and skis ploughing a broad trough), narrowing as the rider rises onto plane.
+        /// Zero sink returns baseHalfWidth unchanged. Wide enough that both legs stand in the floor.
+        /// </summary>
+        public static float PowderTrenchHalfWidth(float baseHalfWidth, float sinkDepth, float speed, bool isBoard)
+        {
+            if (sinkDepth <= 0.005f) return baseHalfWidth;
+            float sinkNorm = Mathf.Clamp01(sinkDepth / 0.55f);
+            float slow = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(2f, 18f, Mathf.Max(0f, speed)));
+            float target = (isBoard ? 0.28f : 0.26f) + (isBoard ? 0.14f : 0.12f) * slow;
+            return Mathf.Max(baseHalfWidth, Mathf.Lerp(baseHalfWidth, target, Mathf.Sqrt(sinkNorm)));
+        }
+
+        /// <summary>
+        /// Height (m) of the thrown-up snow berm crest above the surface beside a deep powder
+        /// trench (0 on groomed snow, up to 0.5 m). Higher when slow and sunk deep.
+        /// </summary>
+        public static float PowderWallHeight(float sinkDepth, float speed)
+        {
+            if (sinkDepth <= 0.01f) return 0f;
+            float pace = Mathf.Lerp(1.12f, 0.72f, Mathf.InverseLerp(2f, 20f, Mathf.Max(0f, speed)));
+            return Mathf.Clamp(sinkDepth * 0.62f * pace, 0f, MaxRim);
+        }
+
+        // ---- 3D trench cross-section shared by SkiTrack, PostholeTrail and SnowTrack.shader ----
+
+        /// <summary>Tallest berm crest above the surrounding snow (m).</summary>
+        public const float MaxRim = 0.5f;
+
+        /// <summary>Columns of a trench row, left outer edge to right outer edge.</summary>
+        public const int TrenchCols = 12;
+
+        /// <summary>Cross-section positions (-1..1 of the visual half width). Floor |u| below 0.40, steep wall to 0.47, lip 0.56, crest 0.68.</summary>
+        public static readonly float[] TrenchU =
+            { -1f, -0.84f, -0.68f, -0.56f, -0.47f, -0.40f, 0.40f, 0.47f, 0.56f, 0.68f, 0.84f, 1f };
+
+        /// <summary>Height of each column as a fraction of the berm crest height.</summary>
+        public static readonly float[] TrenchH =
+            { 0f, 0.5f, 1f, 0.85f, 0.42f, 0f, 0f, 0.42f, 0.85f, 1f, 0.5f, 0f };
+
+        /// <summary>Half-width fraction of the flat trench floor.</summary>
+        public const float TrenchFloorU = 0.40f;
+
+        /// <summary>Surface height (m above the undisturbed snow) of a trench cross-section at u with crest height rim.</summary>
+        public static float TrenchProfileHeight(float u, float rim)
+        {
+            float a = Mathf.Abs(u);
+            if (a >= 1f || rim <= 0f) return 0f;
+            int last = TrenchCols - 1;
+            // The right half of the table (indices 6..11) is the profile for a = 0.40..1.
+            if (a <= TrenchU[6]) return 0f;
+            for (int i = 7; i <= last; i++)
+            {
+                if (a > TrenchU[i]) continue;
+                float t = Mathf.InverseLerp(TrenchU[i - 1], TrenchU[i], a);
+                return rim * Mathf.Lerp(TrenchH[i - 1], TrenchH[i], t);
+            }
+            return 0f;
+        }
+
+        /// <summary>Tangent.w tag for trench rows: 2 + rim/MaxRim (never below 2.04), so the shader can tell them from plain groove depth (<= 1.15).</summary>
+        public static float PackTrench(float rim) => 2f + Mathf.Clamp(Mathf.Max(rim, 0.02f) / MaxRim, 0.04f, 1f);
+
+        public static bool IsTrenchTag(float w) => w >= 1.6f;
+
+        /// <summary>Crest height (m) back from a trench tag.</summary>
+        public static float UnpackTrenchRim(float w) => Mathf.Clamp01(w - 2f) * MaxRim;
+
+        /// <summary>
+        /// Berm size multiplier for one side (side = -1 left, +1 right). bias > 0 piles snow up on the right
+        /// (the outside of a left turn); the outside berm grows, the inside one shrinks.
+        /// </summary>
+        public static float BermScale(float bias, float side) =>
+            Mathf.Clamp(1f + 0.8f * Mathf.Clamp(bias, -1f, 1f) * Mathf.Sign(side), 0.3f, 1.8f);
+
+        /// <summary>Turn bias for BermScale from the yaw rate (deg/s, positive = turning right) and speed: the outside is left in a right turn.</summary>
+        public static float TurnBermBias(float yawRate, float speed) =>
+            -Mathf.Clamp(yawRate / 60f, -1f, 1f) * Mathf.InverseLerp(2f, 8f, Mathf.Max(0f, speed));
+
+        /// <summary>Berm crest height (m) of a boot posthole: as deep as the sink allows, capped.</summary>
+        public static float PostholeRim(float sinkDepth) =>
+            sinkDepth <= 0.03f ? 0f : Mathf.Clamp(sinkDepth * 0.55f, 0.04f, 0.32f);
+
+        /// <summary>Posthole half-width and half-length (m) of the visual outline (outer edge of the berm).</summary>
+        public static float PostholeHalfWidth(float sinkDepth) => 0.20f + 0.14f * Mathf.Clamp01(sinkDepth / 0.5f);
+        public static float PostholeHalfLength(float sinkDepth) => 0.34f + 0.20f * Mathf.Clamp01(sinkDepth / 0.5f);
+
+        /// <summary>Radius (m) of the hole round the legs of a rider standing in deep snow.</summary>
+        public static float StandHoleRadius(float sinkDepth) => 0.50f + 0.20f * Mathf.Clamp01(sinkDepth / 0.6f);
+
+        /// <summary>How far (m) a vehicle sinks in off-piste powder (0 below powder 0.25); groomed snow gives 0.</summary>
+        public static float RutSink(MoveKind kind, float powder)
+        {
+            float p = Mathf.InverseLerp(0.25f, 0.9f, Mathf.Clamp01(powder));
+            if (p <= 0f) return 0f;
+            float scale = kind switch
+            {
+                MoveKind.Car => 0.34f,
+                MoveKind.Atv => 0.30f,
+                MoveKind.Snowmobile => 0.15f,
+                MoveKind.Sled => 0.12f,
+                _ => 0f
+            };
+            return scale * p;
+        }
+
+        /// <summary>Wheel/runner half-width widened for the rut it cuts, so the tyre sits on the floor.</summary>
+        public static float RutHalfWidth(float baseHalfWidth, float rutSink) =>
+            baseHalfWidth * (1f + 0.7f * Mathf.Clamp01(rutSink / 0.3f));
+
+        /// <summary>
         /// Depression depth factor for stamped marks: boots and hooves press steep cups;
         /// elongated ski/board stamps read as smooth trenches.
         /// </summary>

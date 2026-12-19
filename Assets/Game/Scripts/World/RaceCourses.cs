@@ -57,6 +57,17 @@ namespace Mountain
         public static bool Live { get; private set; }
         /// <summary>Rows in the active multiplayer heat (0 when racing alone).</summary>
         public static int StandingCount { get; private set; }
+        /// <summary>Read-only active course state for Meta systems (ghost, next-gate beacon, challenges).</summary>
+        public static int ActiveCourseIndex { get; private set; } = -1;
+        public static float ActiveElapsed { get; private set; }
+        public static bool HasActiveNextGate { get; private set; }
+        public static Gate ActiveNextGate { get; private set; }
+        /// <summary>All gates of the running course and the number of the next one, for showing the way.</summary>
+        public static Gate[] ActiveGates { get; private set; }
+        public static int ActiveNextIndex { get; private set; } = -1;
+        public static event System.Action<CourseDef> CourseStarted;
+        public static event System.Action<CourseDef, CourseRun, bool> CourseFinished;
+        public static event System.Action CourseStopped;
 
         public static StandingView StandingAt(int index) => standingViews[index];
 
@@ -71,6 +82,13 @@ namespace Mountain
             ShownUntil = 0f;
             Live = false;
             StandingCount = 0;
+            ActiveCourseIndex = -1;
+            ActiveElapsed = 0f;
+            HasActiveNextGate = false;
+            ActiveNextGate = default;
+            CourseStarted = null;
+            CourseFinished = null;
+            CourseStopped = null;
             standingBuffer.Clear();
             System.Array.Clear(standingCaches, 0, standingCaches.Length);
         }
@@ -99,6 +117,10 @@ namespace Mountain
                 if (runs != null && active < runs.Length) runs[active].Cancel();
                 FriendRace.LocalAbandoned();
                 active = -1;
+                ActiveCourseIndex = -1;
+                ActiveElapsed = 0f;
+                HasActiveNextGate = false;
+                CourseStopped?.Invoke();
             }
             Live = false;
             Title = null;
@@ -114,7 +136,7 @@ namespace Mountain
             // A teleport or a respawn is no part of a run.
             if (!known || (at - last).sqrMagnitude > 25f * 25f || !racing)
             {
-                if (active >= 0 && known) Stop("Yarış bırakıldı");
+                if (active >= 0 && known) Stop(GameSettings.T("Yarışı bıraktın", "Race abandoned"));
                 last = at;
                 known = racing;
                 RefreshFriendRace();
@@ -127,7 +149,11 @@ namespace Mountain
                     if (runs[i].Step(last, at, dt) == CourseRun.Outcome.Started)
                     {
                         active = i;
+                        ActiveCourseIndex = i;
+                        ActiveElapsed = 0f;
+                        UpdateActiveGateState();
                         FriendRace.LocalStarted(sceneName, i);
+                        CourseStarted?.Invoke(MountainShape.Map.Courses[i]);
                         break;
                     }
             }
@@ -140,7 +166,12 @@ namespace Mountain
                         FriendRace.LocalMissed(run.Missed);
                         break;
                     case CourseRun.Outcome.Finished: Finish(); break;
-                    case CourseRun.Outcome.Abandoned: Stop("Parkurdan çıkıldı"); break;
+                    case CourseRun.Outcome.Abandoned: Stop(GameSettings.T("Parkurdan çıktın", "Left the course")); break;
+                }
+                if (active >= 0)
+                {
+                    ActiveElapsed = runs[active].Elapsed;
+                    UpdateActiveGateState();
                 }
             }
             last = at;
@@ -159,9 +190,9 @@ namespace Mountain
             if (Live && stamp == shown) return;
             shown = stamp;
             Live = true;
-            Title = course.Name;
-            string missed = run.Missed > 0 ? $"   {run.Missed} kapı kaçtı (+{run.Missed * CourseRun.MissPenalty:0} sn)" : "";
-            Line = $"{Clock(run.Elapsed)}   Kapı {Mathf.Min(run.Next, run.Gates + 1) - 1}/{run.Gates}{missed}";
+            Title = SignTranslations.Localize(course.Name);
+            string missed = run.Missed > 0 ? GameSettings.T($"  •  +{run.Missed * CourseRun.MissPenalty:0} sn ceza", $"  •  +{run.Missed * CourseRun.MissPenalty:0} s penalty") : "";
+            Line = GameSettings.T($"{Clock(run.Elapsed)}  •  Kapı {Mathf.Min(run.Next, run.Gates + 1) - 1}/{run.Gates}{missed}", $"{Clock(run.Elapsed)}  •  Gate {Mathf.Min(run.Next, run.Gates + 1) - 1}/{run.Gates}{missed}");
         }
 
         void Finish()
@@ -171,15 +202,19 @@ namespace Mountain
             float total = run.Total, best = Best(course.Name);
             bool record = best <= 0f || total < best;
             if (record) { PlayerPrefs.SetFloat(BestKey(course.Name), total); PlayerPrefs.Save(); }
-            Title = course.Name;
-            Line = record ? $"Bitiş {Clock(total)}  •  YENİ REKOR" + (best > 0f ? $" ({Clock(best - total)} daha hızlı)" : "")
-                          : $"Bitiş {Clock(total)}  •  En iyi {Clock(best)}";
-            if (run.Missed > 0) Line += $"  •  {run.Missed} kapı cezası";
+            Title = SignTranslations.Localize(course.Name);
+            Line = record ? GameSettings.T($"Bitiş {Clock(total)}  •  YENİ REKOR", $"Finish {Clock(total)}  •  NEW RECORD") + (best > 0f ? GameSettings.T($" ({Clock(best - total)} daha hızlı)", $" ({Clock(best - total)} faster)") : "")
+                          : GameSettings.T($"Bitiş {Clock(total)}  •  En iyi {Clock(best)}", $"Finish {Clock(total)}  •  Best {Clock(best)}");
+            if (run.Missed > 0) Line += GameSettings.T($"  •  {run.Missed} kapı cezası", $"  •  {run.Missed} gate penalties");
             FriendRace.LocalFinished(run.Missed, total);
             ShownUntil = Time.time + (FriendRace.HasRunningFriends() ? FriendRace.ResultLinger : 6f);
             Live = false;
             active = -1;
+            ActiveCourseIndex = -1;
+            ActiveElapsed = 0f;
+            HasActiveNextGate = false;
             lastStandingsStamp = -1;
+            CourseFinished?.Invoke(course, run, record);
         }
 
         void Stop(string why)
@@ -191,8 +226,34 @@ namespace Mountain
             ShownUntil = Time.time + 3f;
             Live = false;
             active = -1;
+            ActiveCourseIndex = -1;
+            ActiveElapsed = 0f;
+            HasActiveNextGate = false;
             StandingCount = 0;
             lastStandingsStamp = -1;
+            CourseStopped?.Invoke();
+        }
+
+        void UpdateActiveGateState()
+        {
+            if (active < 0 || gates == null || active >= gates.Length || runs == null)
+            {
+                HasActiveNextGate = false;
+                return;
+            }
+            int next = runs[active].Next;
+            var courseGates = gates[active];
+            if (next >= 0 && next < courseGates.Length)
+            {
+                ActiveNextGate = courseGates[next];
+                ActiveGates = courseGates;
+                ActiveNextIndex = next;
+                HasActiveNextGate = true;
+            }
+            else
+            {
+                HasActiveNextGate = false;
+            }
         }
 
         void RefreshFriendRace()
@@ -286,16 +347,16 @@ namespace Mountain
         {
             int minutes = tenths / 600;
             float rest = (tenths - minutes * 600) * 0.1f;
-            return minutes > 0 ? $"{minutes}:{rest:00.0}" : $"{rest:0.0} sn";
+            return $"{minutes}:{rest:00.0}";
         }
 
         public static string Clock(float seconds)
         {
-            // Rounded to the hundredth first, so 59.996 s reads 1:00.00 and never 60.00 sn.
+            // Rounded to the hundredth first, so 59.996 s reads 1:00.00 and never 0:60.00.
             int hundredths = Mathf.RoundToInt(Mathf.Max(0f, seconds) * 100f);
             int minutes = hundredths / 6000;
             float rest = (hundredths - minutes * 6000) / 100f;
-            return minutes > 0 ? $"{minutes}:{rest:00.00}" : $"{rest:0.00} sn";
+            return $"{minutes}:{rest:00.00}";
         }
     }
 }

@@ -21,7 +21,7 @@ failed=$($U --no-banner command --project-path "$PWD" script eval 'return "faile
 if [[ "$failed" == *"failed=True"* ]]; then echo "COMPILE FAILED"; tail -c 300000 Logs/Editor.log | grep -aE "error CS[0-9]{4}" | sort -u | tail -15; exit 1; fi
 if [[ "$1" != "nobuild" ]]; then
   ready
-  $U --no-banner command --project-path "$PWD" editor invoke_menu --path "Mountain/Build All Maps" --timeout 560 >/dev/null; echo "build $?"
+  $U --no-banner command --project-path "$PWD" editor invoke_menu --path "Mountain/Build All Maps" --timeout 1500 >/dev/null; echo "build $?"
   ready
   $U --no-banner command --project-path "$PWD" console get -- --level error --format json | python3 -c 'import sys,re; t=sys.stdin.read(); f=re.findall(r"(\d+),[^{}]{0,120}?((?:Bansko|Zirve)[^\\\"]{0,90}lost their mesh[^\\\"]{0,120})",t); print("latest mesh errors:", f[-2:])' 
 fi

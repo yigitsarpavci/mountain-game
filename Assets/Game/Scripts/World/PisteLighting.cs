@@ -7,6 +7,10 @@ namespace Mountain
     public static class PisteLighting
     {
         public const float Spacing = 36f, PostHeight = 7.5f, Reach = 34f;
+        public const float LampFadeStart = 0.05f, LampFadeFull = 0.85f;
+
+        static readonly Color WarmUpTint = new(1f, 0.78f, 0.48f);
+        static readonly Color FullLampTint = new(1f, 0.86f, 0.62f);
 
         /// <summary>Post foot and the point on the run the lamp is aimed at. Sides alternate.</summary>
         public static List<(Vector3 foot, Vector3 aim)> Posts()
@@ -57,5 +61,12 @@ namespace Mountain
             float t = Mathf.Clamp01(1f - distance / Reach);
             return t * t * (3f - 2f * t);
         }
+
+        /// <summary>Smooth 0..1 floodlight and headlamp fade driven by continuous darkness (SkyState.Night).</summary>
+        public static float LampGlow(float darkness) =>
+            Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(LampFadeStart, LampFadeFull, darkness));
+
+        /// <summary>Floodlight tint: warmer amber as lamps come up at twilight, warm white at full night.</summary>
+        public static Color LampColor(float glow) => Color.Lerp(WarmUpTint, FullLampTint, Mathf.Clamp01(glow));
     }
 }

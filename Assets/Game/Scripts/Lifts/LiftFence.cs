@@ -45,7 +45,6 @@ namespace Mountain
         public static Vector2[] Area(LiftLoop loop, bool top)
         {
             Vector2 Flat(Vector3 v) => new(v.x, v.z);
-            var bottomMiddle = (Flat(loop.Path.PointAt(0f)) + Flat(loop.Path.PointAt(loop.Path.Length - loop.ArcLength - loop.UpLength))) * 0.5f;
             // The middle of the line at each end lies between the up and down cables.
             Vector2 Middle(bool atTop) => atTop
                 ? (Flat(loop.Path.PointAt(loop.UpLength)) + Flat(loop.Path.PointAt(loop.UpLength + loop.ArcLength))) * 0.5f

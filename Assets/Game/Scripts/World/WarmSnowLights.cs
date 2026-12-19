@@ -30,40 +30,6 @@ namespace Mountain
             }
         }
 
-        readonly struct Chalet
-        {
-            public readonly float X, Z, Yaw, Width, Depth;
-            public readonly bool Tall;
-
-            public Chalet(float x, float z, float yaw, float width, float depth, bool tall = false)
-            {
-                X = x; Z = z; Yaw = yaw; Width = width; Depth = depth; Tall = tall;
-            }
-        }
-
-        // Matches VillageBuilder.Build and VillageBuilder.BackStreets in village-local space.
-        static readonly Chalet[] Chalets =
-        {
-            new(19f, 22f, -90f, 11f, 8f),
-            new(19f, 3f, -90f, 10f, 8f),
-            new(-19f, 3f, 90f, 11f, 8f),
-            new(-19f, -16f, 90f, 10f, 8f),
-            new(19f, -28f, -90f, 9f, 7.5f),
-            new(-19f, -33f, 90f, 8f, 7f),
-            new(19f, -45f, -90f, 8f, 7f),
-            new(-19f, 40f, 90f, 9f, 7f),
-            new(19f, 40f, -90f, 9f, 7f),
-            new(42f, 36f, -90f, 14f, 9f, true),
-            new(42f, 18f, -90f, 9f, 7.5f),
-            new(42f, -18f, -90f, 9f, 7.5f),
-            new(42f, -34f, -90f, 10f, 7.5f),
-            new(-44f, 38f, 90f, 10f, 8f),
-            new(-44f, 20f, 90f, 9f, 7.5f),
-            new(-44f, 2f, 90f, 10f, 8f),
-            new(-44f, -17f, 90f, 9f, 7.5f),
-            new(-44f, -35f, 90f, 9f, 7.5f)
-        };
-
         static readonly int VillageMapId = Shader.PropertyToID("_VillageLight");
         static readonly int VillageRectId = Shader.PropertyToID("_VillageLightRect");
         static readonly int VillageGroundYId = Shader.PropertyToID("_VillageGroundY");
@@ -71,7 +37,8 @@ namespace Mountain
         static readonly int WarmPlanesId = Shader.PropertyToID("_WarmLightPlanes");
         static readonly int WarmCountId = Shader.PropertyToID("_WarmLightCount");
 
-        static Texture2D villageTexture;
+        static readonly List<(Texture2D texture, Vector4 rect, VillageSite site)> baked = new();
+        static VillageSite lit;
         static MapId bakedMap = (MapId)(-1);
         static bool hooked;
         static readonly Vector4[] poolBuffer = new Vector4[MaxSummitPools];
@@ -83,8 +50,9 @@ namespace Mountain
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetStatics()
         {
-            if (villageTexture) Object.DestroyImmediate(villageTexture);
-            villageTexture = null;
+            foreach (var b in baked) if (b.texture) Object.DestroyImmediate(b.texture);
+            baked.Clear();
+            lit = null;
             bakedMap = (MapId)(-1);
             if (hooked)
             {
@@ -115,19 +83,16 @@ namespace Mountain
             var map = MountainShape.Map;
             if (map == null) return;
 
-            if (!villageTexture || bakedMap != map.Id)
+            if (baked.Count == 0 || !baked[0].texture || bakedMap != map.Id)
             {
-                if (villageTexture)
-                {
-                    if (Application.isPlaying) Object.Destroy(villageTexture);
-                    else Object.DestroyImmediate(villageTexture);
-                }
-                villageTexture = BakeVillageTexture(map, out var rect);
+                foreach (var b in baked)
+                    if (b.texture) { if (Application.isPlaying) Object.Destroy(b.texture); else Object.DestroyImmediate(b.texture); }
+                baked.Clear();
+                foreach (var site in map.Sites) baked.Add((BakeVillageTexture(site, out var rect), rect, site));
                 bakedMap = map.Id;
-                Shader.SetGlobalTexture(VillageMapId, villageTexture);
-                Shader.SetGlobalVector(VillageRectId, rect);
             }
-            Shader.SetGlobalFloat(VillageGroundYId, MountainShape.VillageHeight);
+            lit = null;
+            Follow(map.Village);
 
             summitScratch.Clear();
             CollectSummitPools(map, summitScratch, includeSceneHuts: true);
@@ -152,14 +117,24 @@ namespace Mountain
             Shader.SetGlobalFloat(WarmCountId, count);
         }
 
-        /// <summary>Converts a village-local XZ position into world XZ for the given map.</summary>
-        public static Vector2 VillageToWorld(MapDefinition map, Vector2 localXZ)
+        /// <summary>The lamps of the village nearest to the eye are the ones shown: only one can be near at a time.</summary>
+        public static void Follow(Vector2 eye)
         {
-            float rad = map.VillageYaw * Mathf.Deg2Rad;
-            float cos = Mathf.Cos(rad), sin = Mathf.Sin(rad);
-            return new Vector2(map.Village.x + localXZ.x * cos + localXZ.y * sin,
-                               map.Village.y - localXZ.x * sin + localXZ.y * cos);
+            if (baked.Count == 0) return;
+            var near = MountainShape.Map.SiteNear(eye);
+            if (near == lit) return;
+            foreach (var b in baked)
+                if (b.site.Name == near.Name)
+                {
+                    Shader.SetGlobalTexture(VillageMapId, b.texture);
+                    Shader.SetGlobalVector(VillageRectId, b.rect);
+                    Shader.SetGlobalFloat(VillageGroundYId, near.Height);
+                    lit = near;
+                }
         }
+
+        /// <summary>Converts a village-local XZ position into world XZ for the given map.</summary>
+        public static Vector2 VillageToWorld(VillageSite site, Vector2 localXZ) => site.ToWorld(localXZ);
 
         static Vector2 LocalToParent(Vector2 origin, float yawDeg, Vector2 offset)
         {
@@ -170,7 +145,7 @@ namespace Mountain
         }
 
         /// <summary>Populates street/lantern pools and chalet/casino window spill pools in world XZ.</summary>
-        public static void CollectVillagePools(MapDefinition map, List<Pool> lamps, List<Pool> windows)
+        public static void CollectVillagePools(VillageSite map, List<Pool> lamps, List<Pool> windows)
         {
             lamps.Clear();
             windows.Clear();
@@ -181,49 +156,26 @@ namespace Mountain
             void AddWindow(Vector2 villageLocal, float radius, float strength) =>
                 windows.Add(new Pool(VillageToWorld(map, villageLocal), radius, strength));
 
-            // Main street lamp posts and soft overhead string-light wash.
-            for (float z = -48f; z <= 48f; z += 16f)
+            var plan = VillagePlan.Of(map);
+            foreach (var lamp in plan.Lamps)
             {
-                AddLamp(new Vector2(-9.4f, z), 10.5f, 0.88f);
-                AddLamp(new Vector2(9.4f, z), 10.5f, 0.88f);
-                AddLamp(new Vector2(-3.8f, z), 7.8f, 0.30f);
-                AddLamp(new Vector2(3.8f, z), 7.8f, 0.30f);
+                AddLamp(lamp.At, 10.5f, 0.88f);
+                AddLamp(Vector2.Lerp(lamp.At, new Vector2(0f, lamp.At.y), 0.5f), 7.8f, 0.30f);     // the strings of bulbs overhead
             }
-
-            // Back-lane lamp posts (matching VillageBuilder.BackStreets).
-            for (float z = -42f; z <= 44f; z += 17f)
-            {
-                if (!(z > 6f && z < 38f)) AddLamp(new Vector2(-37.2f, z), 9.5f, 0.82f);
-                AddLamp(new Vector2(27.5f, z), 9.5f, 0.82f);
-            }
-
-            // Skating rink corner lamps.
             foreach (float sx in new[] { -5.88f, 5.88f })
             foreach (float sz in new[] { -9.88f, 9.88f })
-                AddLamp(new Vector2(34f + sx, 1f + sz), 8.0f, 0.80f);
-
-            // Street arch lanterns at (0, 52) yaw 180.
-            AddLamp(new Vector2(-7.1f, 52f), 8.5f, 0.78f);
-            AddLamp(new Vector2(7.1f, 52f), 8.5f, 0.78f);
-
-            // Cafe terrace outer corner lamps (Cafe at (19, 22), yaw -90).
-            var cafeOrigin = new Vector2(19f, 22f);
-            AddLamp(LocalToParent(cafeOrigin, -90f, new Vector2(-5.25f, 10.3f)), 7.5f, 0.72f);
-            AddLamp(LocalToParent(cafeOrigin, -90f, new Vector2(5.25f, 10.3f)), 7.5f, 0.72f);
-
-            // Food stand lanterns (Stand at (11.5, -13), yaw -90).
-            var standOrigin = new Vector2(11.5f, -13f);
-            AddLamp(LocalToParent(standOrigin, -90f, new Vector2(-1.575f, 0.8f)), 6.2f, 0.68f);
-            AddLamp(LocalToParent(standOrigin, -90f, new Vector2(1.575f, 0.8f)), 6.2f, 0.68f);
+                AddLamp(plan.Rink.At + VillagePlan.Turn(new Vector2(sx, sz), plan.Rink.Yaw), 8.0f, 0.80f);
+            foreach (float x in new[] { -7.1f, 7.1f }) AddLamp(plan.Arch.At + new Vector2(x, 0f), 8.5f, 0.78f);
+            foreach (float x in new[] { -5.25f, 5.25f }) AddLamp(plan.Cafe.Out(x, plan.Cafe.Depth * 0.5f + 6.3f), 7.5f, 0.72f);
+            foreach (float x in new[] { -1.575f, 1.575f }) AddLamp(plan.Stand.At + VillagePlan.Turn(new Vector2(x, 0.8f), plan.Stand.Yaw), 6.2f, 0.68f);
 
             // Chalet door lanterns and warm window spills onto the snow outside each wall.
-            for (int i = 0; i < Chalets.Length; i++)
+            foreach (var c in plan.Houses)
             {
-                var c = Chalets[i];
-                var origin = new Vector2(c.X, c.Z);
+                var origin = c.At;
                 float hw = c.Width * 0.5f, hd = c.Depth * 0.5f;
-                float frontStrength = c.Tall ? 0.84f : 0.70f;
-                float frontRadius = c.Tall ? 6.8f : 5.8f;
+                float frontStrength = c.Height > 7f ? 0.84f : 0.70f;
+                float frontRadius = c.Height > 7f ? 6.8f : 5.8f;
 
                 AddLamp(LocalToParent(origin, c.Yaw, new Vector2(1.18f, hd + 1.0f)), 5.4f, 0.54f);
                 AddWindow(LocalToParent(origin, c.Yaw, new Vector2(-c.Width * 0.31f, hd + 2.2f)), frontRadius, frontStrength);
@@ -239,17 +191,20 @@ namespace Mountain
                 }
             }
 
-            // Casino front windows, doorway spill and entrance lanterns ((-23.6, 22), yaw 90, hd = 9).
-            var casino = new Vector2(-23.6f, 22f);
-            const float casinoFront = 9f;
-            foreach (float x in new[] { -9f, -5.2f, 5.2f, 9f })
-                AddWindow(LocalToParent(casino, 90f, new Vector2(x, casinoFront + 2.5f)), 6.4f, 0.84f);
-            AddWindow(LocalToParent(casino, 90f, new Vector2(0f, casinoFront + 2.4f)), 6.8f, 0.74f);
-            AddLamp(LocalToParent(casino, 90f, new Vector2(-3.6f, casinoFront + 1.2f)), 7.0f, 0.74f);
-            AddLamp(LocalToParent(casino, 90f, new Vector2(3.6f, casinoFront + 1.2f)), 7.0f, 0.74f);
+            // Casino front windows, doorway spill and entrance lanterns.
+            if (plan.HasCasino)
+            {
+                var casino = plan.Casino.At;
+                const float casinoFront = 9f;
+                foreach (float x in new[] { -9f, -5.2f, 5.2f, 9f })
+                    AddWindow(LocalToParent(casino, plan.Casino.Yaw, new Vector2(x, casinoFront + 2.5f)), 6.4f, 0.84f);
+                AddWindow(LocalToParent(casino, plan.Casino.Yaw, new Vector2(0f, casinoFront + 2.4f)), 6.8f, 0.74f);
+                AddLamp(LocalToParent(casino, plan.Casino.Yaw, new Vector2(-3.6f, casinoFront + 1.2f)), 7.0f, 0.74f);
+                AddLamp(LocalToParent(casino, plan.Casino.Yaw, new Vector2(3.6f, casinoFront + 1.2f)), 7.0f, 0.74f);
+            }
 
-            // Clock tower slit windows at (0, -62) facing +z.
-            AddWindow(new Vector2(0f, -58.6f), 6.0f, 0.46f);
+            // The foot of the tower.
+            AddWindow(plan.Tower.At + VillagePlan.Turn(new Vector2(0f, plan.OldTown ? 8.4f : 3.6f), plan.Tower.Yaw), 6.0f, 0.46f);
         }
 
         /// <summary>Populates warm light pools around summit and station huts outside the village.</summary>
@@ -271,19 +226,13 @@ namespace Mountain
                 return foot + new Vector2(Mathf.Sin(rad), Mathf.Cos(rad)) * 2.4f;
             }
 
-            if (map.Id == MapId.Zirve)
-            {
-                TryAddUnique(HutPoolCentre(new Vector2(-15.5f, 13.8f), 135f), 13.5f, 0.86f);
-                var akDir = new Vector2(Mathf.Sin(297f * Mathf.Deg2Rad), Mathf.Cos(297f * Mathf.Deg2Rad));
-                TryAddUnique(HutPoolCentre(ZirveMap.AkPeak + akDir * 17f, 297f + 180f), 12.5f, 0.82f);
-                var kaDir = new Vector2(Mathf.Sin(245f * Mathf.Deg2Rad), Mathf.Cos(245f * Mathf.Deg2Rad));
-                TryAddUnique(HutPoolCentre(ZirveMap.KaPeak + kaDir * 17f, 245f + 180f), 12.5f, 0.82f);
-            }
-            else
-            {
-                TryAddUnique(HutPoolCentre(new Vector2(27.5f, 279.0f), 315f), 13.5f, 0.86f);
-                TryAddUnique(HutPoolCentre(new Vector2(-436.0f, -1028.0f), 175f), 12.0f, 0.80f);
-            }
+            TryAddUnique(HutPoolCentre(new Vector2(-15.5f, 13.8f), 135f), 13.5f, 0.86f);
+            var akDir = new Vector2(Mathf.Sin(297f * Mathf.Deg2Rad), Mathf.Cos(297f * Mathf.Deg2Rad));
+            TryAddUnique(HutPoolCentre(ZirveMap.AkPeak + akDir * 17f, 297f + 180f), 12.5f, 0.82f);
+            var kaDir = new Vector2(Mathf.Sin(245f * Mathf.Deg2Rad), Mathf.Cos(245f * Mathf.Deg2Rad));
+            TryAddUnique(HutPoolCentre(ZirveMap.KaPeak + kaDir * 17f, 245f + 180f), 12.5f, 0.82f);
+            TryAddUnique(HutPoolCentre(ZirveMap.GunPeak + new Vector2(27.5f, 279.0f), 315f), 13.5f, 0.86f);
+            TryAddUnique(HutPoolCentre(ZirveMap.GunPeak + new Vector2(-436.0f, -1028.0f), 175f), 12.0f, 0.80f);
 
             if (!includeSceneHuts) return;
 
@@ -296,13 +245,32 @@ namespace Mountain
                 if (!spot || spot.kind != PlaceKind.FoodStand) continue;
                 var p = spot.transform.position;
                 var xz = new Vector2(p.x, p.z);
-                if ((xz - map.Village).sqrMagnitude < villageSpanSq) continue;
+                if ((xz - map.SiteNear(xz).At).sqrMagnitude < villageSpanSq) continue;
                 TryAddUnique(xz, 13.0f, 0.82f);
             }
         }
 
+        /// <summary>Continuous street-lamp glow 0..1 driven by SkyState.Night (matches Snow/LampGlow shaders).</summary>
+        public static float StreetLampGlow(float darkness) => Mathf.Clamp01(darkness);
+
+        /// <summary>Continuous street-lamp glow 0..1 for a SkyState.</summary>
+        public static float StreetLampGlow(in SkyState sky) => StreetLampGlow(sky.Night);
+
+        /// <summary>
+        /// Continuous chalet-window and summit-hut glow 0..1: warms through dusk and dawn
+        /// twilight and stays bright through the night (matches Snow/SnowCap/LampGlow shaders).
+        /// </summary>
+        public static float WindowGlow(float darkness, Vector4 hourMix)
+        {
+            float dusk = Mathf.Clamp01(hourMix.z * 0.58f + hourMix.x * 0.24f);
+            return Mathf.Max(Mathf.Clamp01(darkness), dusk);
+        }
+
+        /// <summary>Continuous chalet-window and summit-hut glow 0..1 for a SkyState.</summary>
+        public static float WindowGlow(in SkyState sky) => WindowGlow(sky.Night, sky.Hour);
+
         /// <summary>Evaluates village lamp (0..1) and window spill (0..1) light at a world XZ point.</summary>
-        public static void EvaluateVillage(MapDefinition map, Vector2 worldXZ, out float lamp, out float window)
+        public static void EvaluateVillage(VillageSite map, Vector2 worldXZ, out float lamp, out float window)
         {
             lampScratch.Clear();
             windowScratch.Clear();
@@ -312,15 +280,15 @@ namespace Mountain
         }
 
         /// <summary>Bakes the village warm light texture: R = street lamps, G = window spill.</summary>
-        public static Texture2D BakeVillageTexture(MapDefinition map, out Vector4 rect)
+        public static Texture2D BakeVillageTexture(VillageSite map, out Vector4 rect)
         {
             lampScratch.Clear();
             windowScratch.Clear();
             CollectVillagePools(map, lampScratch, windowScratch);
 
             float size = VillageHalfSpan * 2f;
-            float minX = map.Village.x - VillageHalfSpan;
-            float minZ = map.Village.y - VillageHalfSpan;
+            float minX = map.At.x - VillageHalfSpan;
+            float minZ = map.At.y - VillageHalfSpan;
             rect = new Vector4(minX, minZ, 1f / size, 1f / size);
 
             var lampField = new float[TextureSize * TextureSize];

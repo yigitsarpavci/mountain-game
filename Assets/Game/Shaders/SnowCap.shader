@@ -132,7 +132,7 @@ Shader "Mountain/SnowCap"
                 half3 albedo = _BaseColor.rgb * (1.0h + patch * _Variation * 1.6h);
                 albedo *= lerp(half3(1.0h, 1.0h, 1.0h), lerp(half3(0.93h, 1.0h, 1.07h), half3(1.08h, 1.02h, 0.88h), hue), _Variation);
 
-                // Fine snow-grain relief up close. Derivatives stay outside the branch for WebGL/GLES3.
+                // Fine snow-grain relief up close. Derivatives stay outside the branch.
                 #if defined(SHADER_API_GLES3) || defined(SHADER_API_MOBILE)
                     const float reliefReach = 30.0;
                 #else

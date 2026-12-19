@@ -29,6 +29,7 @@ namespace Mountain
 
         void ShowAll()
         {
+            if (reels == null) return;
             for (int i = 0; i < reels.Length; i++) Show(i, result[i]);
         }
 
@@ -69,10 +70,14 @@ namespace Mountain
 
         void Update()
         {
+            // Idle and out of sight (far from the camera): nothing to animate. A spin always plays out.
+            if (landed && !Busy && FarFromCamera()) return;
             float t = Time.time - began;
             if (lever) lever.localRotation = Quaternion.Euler(t < 0.6f ? Mathf.Sin(t / 0.6f * Mathf.PI) * pull : 0f, 0f, 0f);      // pulled toward you
+            if (reels != null)
             for (int i = 0; i < reels.Length; i++)
             {
+                if (!reels[i]) continue;
                 bool turning = t < FirstStop + Between * i;
                 var at = reels[i].transform.localPosition;
                 if (turning)
@@ -104,10 +109,12 @@ namespace Mountain
                     }
                 }
             }
+            if (lamps == null || lamps.Length == 0) return;
             // The lamps chase while it rolls and flash on a win.
             bool win = Time.time - wonAt < 2.4f;
             for (int i = 0; i < lamps.Length; i++)
             {
+                if (!lamps[i]) continue;
                 bool lit = Busy ? (int)(Time.time * 12f) % lamps.Length == i
                          : win ? (int)(Time.time * 7f) % 2 == 0
                          : Waiting(i);

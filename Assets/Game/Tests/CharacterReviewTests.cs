@@ -58,6 +58,30 @@ namespace Mountain.Tests
         }
 
         [Test]
+        public void ASnowboardersShouldersTurnTheWayTheBoardIsTurning()
+        {
+            foreach (float sw in new[] { 0f, 1f })
+            {
+                float way = sw > 0.5f ? -1f : 1f;
+                RiderPose At(float edge, float lean) => RiderPoser.Compute(new PoseInput { Board = true, Skiing = true, Switch = sw, Edge = edge, Lean = lean * RiderPoser.FullCarveLean, Speed = 0.6f });
+                // Opening toward the nose is a negative twist riding regular, a positive one riding switch.
+                float heel = At(-1f, -1f).Twist * way, toe = At(1f, 1f).Twist * way, flat = At(0f, 0f).Twist * way;
+                Assert.Less(heel, flat - 8f, "open on the heel edge");
+                Assert.Greater(toe, flat + 5f, "closed on the toe edge");
+                Assert.Greater(At(1f, 0f).Twist * way, flat + 8f, "the shoulders go before the board does");
+                // Nothing jumps on the way from one edge to the other.
+                var last = At(-1f, -1f);
+                for (int k = 1; k <= 60; k++)
+                {
+                    var next = At(Mathf.Min(1f, -1f + k / 15f), -1f + k / 30f);
+                    foreach (var (a, b) in new[] { (last.HandL, next.HandL), (last.HandR, next.HandR), (last.KneeL, next.KneeL), (last.KneeR, next.KneeR), (last.ElbowL, next.ElbowL), (last.ElbowR, next.ElbowR) })
+                        Assert.Less(Vector3.Distance(a, b), 0.09f, $"switch {sw} step {k}");
+                    last = next;
+                }
+            }
+        }
+
+        [Test]
         public void PolesStayInOnePieceWhileSittingDownOnSkis()
         {
             var last = RiderPoser.Compute(new PoseInput { Skiing = true });
@@ -143,6 +167,25 @@ namespace Mountain.Tests
             Assert.AreEqual(0f, RiderPoser.ChairPoleHand(0.2f, true));
             Assert.AreEqual(1f, RiderPoser.ChairPoleHand(1f, true));
             Assert.AreEqual(0f, RiderPoser.ChairPoleHand(1f, false));
+        }
+
+        [Test]
+        public void RiderStyleBodyProportionsStayWithinRealisticBounds()
+        {
+            var extremeLow = new RiderStyle { Height = 0.2f, Build = -5f, SkinTone = -99 }.Clamped();
+            Assert.AreEqual(RiderStyle.MinHeight, extremeLow.Height, 1e-4f);
+            Assert.AreEqual(0f, extremeLow.Build, 1e-4f);
+            Assert.AreEqual(RiderStyle.DefaultSkinTone, extremeLow.SkinTone);
+            Assert.Greater(extremeLow.BuildScale, 0.8f);
+
+            var extremeHigh = new RiderStyle { Height = 3f, Build = 5f, SkinTone = 99, JacketSwatch = 99 }.Clamped();
+            Assert.AreEqual(RiderStyle.MaxHeight, extremeHigh.Height, 1e-4f);
+            Assert.AreEqual(1f, extremeHigh.Build, 1e-4f);
+            Assert.AreEqual(RiderStyle.SkinToneCount - 1, extremeHigh.SkinTone);
+            Assert.AreEqual(RiderStyle.SwatchCount - 1, extremeHigh.JacketSwatch);
+            Assert.Less(extremeHigh.BuildScale, 1.25f);
+
+            Assert.AreEqual(RiderStyle.ForNpc(42), RiderStyle.ForNpc(42), "NPC outfit style is deterministic");
         }
 
         static void AssertClose(in RiderPose a, in RiderPose b, string what)

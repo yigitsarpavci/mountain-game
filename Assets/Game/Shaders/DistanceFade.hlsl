@@ -7,7 +7,7 @@
 // bit 8 set for the picture coming from the other side, which takes exactly the pixels the
 // first one leaves. 0 means "not fading": drawn whole, no cost but one branch.
 // The pattern is fixed on the screen (interleaved gradient noise), float-only maths, so it is
-// the same on Metal, D3D and WebGL 2.
+// the same on Metal and D3D.
 //
 // The discard is only compiled in the _MOUNTAIN_DISTANCE_FADE variant, which DistanceCuller turns
 // on globally for the half second a zone is switching: a shader that may discard loses early

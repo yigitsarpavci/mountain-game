@@ -7,7 +7,7 @@ namespace Mountain.EditorTools
 {
     /// <summary>
     /// Dresses the mountain's summit arrival and start areas (station 0 of Zirve, plus the
-    /// top gondola hub at Banderishka Polyana and the Todorka peak station on Bansko) with a
+    /// and the two high stations of Gündoğdu) with a
     /// solid timber-and-stone alpine hut, ski racks, benches, roofed piste map and info boards,
     /// safety nets with padded posts, a weather mast, snow banks, a parked piste groomer,
     /// thick 3D flags and small groups of standing/seated skiers drawn from NpcBuilder's crowd.
@@ -16,7 +16,7 @@ namespace Mountain.EditorTools
     /// </summary>
     public static class SummitBuilder
     {
-        public const int MaxTriangleBudget = 60000;
+        public const int MaxTriangleBudget = 120000;
         const int EstimatedCrowdFigureTriangles = 2600;
 
         struct PlannedItem
@@ -195,7 +195,7 @@ namespace Mountain.EditorTools
             var map = MountainShape.Map;
 
             // Mirror SignBuilder.StartSign placement so we never collide with it.
-            var startSign = map.Id == MapId.Zirve ? new Vector2(5.5f, 13f) : map.Village + new Vector2(9f, -38f);
+            var startSign = new Vector2(5.5f, 13f);
             signSpots.Add(startSign);
 
             for (int l = 0; l < MountainShape.Lifts.Length; l++)
@@ -254,7 +254,7 @@ namespace Mountain.EditorTools
         static List<PlannedItem> BuildPlan(bool checkOccupancy)
         {
             var map = MountainShape.Map;
-            bool isZirve = map.Id == MapId.Zirve;
+            bool isZirve = true;        // the hub of Zirve itself; Gündoğdu's two stations, below, are judged as open hillside
             GatherMapKeepOuts(out var fences, out var liftZones, out var signSpots);
 
             var items = new List<PlannedItem>();
@@ -362,69 +362,71 @@ namespace Mountain.EditorTools
                 TryAdd("Snow Bank Groomer", "SnowBank", new Vector2(17.4f, -29.0f), 1.35f, 335f, 340, variant: 2, allowNestle: true);
                 TryAdd("Snow Bank Mast", "SnowBank", new Vector2(-15.2f, -29.6f), 1.35f, 15f, 340, variant: 0, allowNestle: true);
             }
-            else
+            isZirve = false;
             {
-                // Bansko: dress BOTH Lift 0's top station (Banderishka Polyana, the main gondola hub)
-                // AND Lift 2's top station (Todorka Peak at 2540 m, the true alpine summit).
-                var polyana = MountainShape.Lifts[0].Top;       // (10, 256.25)
-                var todorka = MountainShape.Lifts[2].Top;       // (-440, -1007.5)
+                // Gündoğdu: the meadow at the top of its gondola
+                // and the top of the steep chair, its true summit.
+                static Vector2 On(float x, float z) => ZirveMap.GunPeak + new Vector2(x, z);
+                Vector2 TopOf(string lift) => System.Array.Find(MountainShape.Lifts, l => l.Name == lift).Top;
+                var meadow = TopOf("Taşköy Gondolu");
+                var ridge = TopOf("Sarp Telesiyej");
 
-                // --- 1. Banderishka Polyana (Bansko Gondolu top station) ---
-                // East arrival terrace (clear of Gondola fence/gate/exit and south of Kayak Yolu):
-                TryAdd("Polyana Hut", "Hut", new Vector2(27.5f, 279.0f), 3.6f, 315f, 1680,
-                       variant: 0, title: "POLYANA DAĞ EVİ", subtitle: "Sıcak içecek • Pist danışma");
-                TryAdd("Polyana Rack E", "SkiRack", new Vector2(22.2f, 271.5f), 1.45f, 310f, 520, variant: 0);
-                TryAdd("Polyana Bench E1", "Bench", new Vector2(21.4f, 277.8f), 1.15f, 285f, 170 + EstimatedCrowdFigureTriangles, variant: 1, title: "Polyana Bankı");
-                TryAdd("Polyana Bench E2", "Bench", new Vector2(26.5f, 272.2f), 1.15f, 330f, 170, variant: 0, title: "Manzara Bankı");
-                TryAdd("Polyana Crowd E", "Crowd", new Vector2(23.2f, 275.0f), 1.2f, 315f, 3 * EstimatedCrowdFigureTriangles, variant: 3);
-                TryAdd("Polyana Weather Mast", "WeatherMast", new Vector2(33.5f, 286.5f), 1.6f, 180f, 760, variant: 0);
+                // --- 1. The meadow (Taşköy Gondolu's top station) ---
+                // East arrival terrace (clear of Gondola fence/gate/exit and south of Köy Yolu):
+                TryAdd("Meadow Hut", "Hut", On(27.5f, 279.0f), 3.6f, 315f, 1680,
+                       variant: 0, title: "YAYLA DAĞ EVİ", subtitle: "Sıcak içecek • Pist danışma");
+                TryAdd("Meadow Rack E", "SkiRack", On(22.2f, 271.5f), 1.45f, 310f, 520, variant: 0);
+                TryAdd("Meadow Bench E1", "Bench", On(21.4f, 277.8f), 1.15f, 285f, 170 + EstimatedCrowdFigureTriangles, variant: 1, title: "Yayla Bankı");
+                TryAdd("Meadow Bench E2", "Bench", On(26.5f, 272.2f), 1.15f, 330f, 170, variant: 0, title: "Manzara Bankı");
+                TryAdd("Meadow Crowd E", "Crowd", On(23.2f, 275.0f), 1.2f, 315f, 3 * EstimatedCrowdFigureTriangles, variant: 3);
+                TryAdd("Meadow Weather Mast", "WeatherMast", On(33.5f, 286.5f), 1.6f, 180f, 760, variant: 0);
 
-                // West arrival terrace (clear of Gondola fence and east of Stara Pista):
-                TryAdd("Polyana Map Board", "MapBoard", new Vector2(-2.2f, 268.2f), 1.75f, 45f, 380,
-                       title: "PİST HARİTASI  •  BANSKO",
+                // West arrival terrace (clear of Gondola fence and east of Eski Pist):
+                TryAdd("Meadow Map Board", "MapBoard", On(-2.2f, 268.2f), 1.75f, 45f, 380,
+                       title: "PİST HARİTASI  •  GÜNDOĞDU",
                        subtitle: "Mavi: Kolay  •  Kırmızı: Orta  •  Siyah: Zor  •  Bağlantı",
-                       mapMarker: polyana);
-                TryAdd("Polyana Info Board", "InfoBoard", new Vector2(-4.4f, 272.8f), 1.55f, 65f, 360,
-                       title: "BANDERİTSA BİLGİ PANOSU",
-                       subtitle: "Rakım: 1635 m  •  Kar: 145 cm\nSıcaklık: -4 °C  •  Rüzgar: 12 km/s B\nZirve çıkışı: Banderitsa 1 & 2\nAcil Dağ Kurtarma: 112");
-                TryAdd("Polyana Rack W", "SkiRack", new Vector2(-1.4f, 276.6f), 1.45f, 75f, 520, variant: 1);
-                TryAdd("Polyana Bench W", "Bench", new Vector2(-5.6f, 277.5f), 1.15f, 70f, 170, variant: 0, title: "Zirve Bankı");
-                TryAdd("Polyana Groomer", "Groomer", new Vector2(-1.8f, 286.2f), 3.3f, 25f, 2850, variant: 0);
-                TryAdd("Polyana Map Readers", "Crowd", new Vector2(0.2f, 270.4f), 1.15f, 225f, 2 * EstimatedCrowdFigureTriangles, variant: 2, allowNestle: true);
-                TryAdd("Polyana Crowd W", "Crowd", new Vector2(1.4f, 274.2f), 1.15f, 260f, 2 * EstimatedCrowdFigureTriangles, variant: 2);
+                       mapMarker: meadow);
+                TryAdd("Meadow Info Board", "InfoBoard", On(-4.4f, 272.8f), 1.55f, 65f, 360,
+                       title: "YAYLA BİLGİ PANOSU",
+                       subtitle: "Kar: 145 cm\nSıcaklık: -4 °C  •  Rüzgar: 12 km/s B\nZirve çıkışı: Dereboyu ve Yayla Telesiyej\nAcil Dağ Kurtarma: 112");
+                TryAdd("Meadow Rack W", "SkiRack", On(-1.4f, 276.6f), 1.45f, 75f, 520, variant: 1);
+                TryAdd("Meadow Bench W", "Bench", On(-5.6f, 277.5f), 1.15f, 70f, 170, variant: 0, title: "Zirve Bankı");
+                TryAdd("Meadow Groomer", "Groomer", On(-1.8f, 286.2f), 3.3f, 25f, 2850, variant: 0);
+                TryAdd("Meadow Map Readers", "Crowd", On(0.2f, 270.4f), 1.15f, 225f, 2 * EstimatedCrowdFigureTriangles, variant: 2, allowNestle: true);
+                TryAdd("Meadow Crowd W", "Crowd", On(1.4f, 274.2f), 1.15f, 260f, 2 * EstimatedCrowdFigureTriangles, variant: 2);
 
-                TryAdd("Polyana Flag 1", "Flag", new Vector2(21.6f, 269.0f), 0.6f, 120f, 145, variant: 1);
-                TryAdd("Polyana Flag 2", "Flag", new Vector2(24.6f, 268.8f), 0.6f, 125f, 145, variant: 0);
-                TryAdd("Polyana Flag 3", "Flag", new Vector2(0.8f, 265.2f), 0.6f, 115f, 145, variant: 2);
-                TryAdd("Polyana Flag 4", "Flag", new Vector2(-4.2f, 264.6f), 0.6f, 110f, 145, variant: 3);
+                TryAdd("Meadow Flag 1", "Flag", On(21.6f, 269.0f), 0.6f, 120f, 145, variant: 1);
+                TryAdd("Meadow Flag 2", "Flag", On(24.6f, 268.8f), 0.6f, 125f, 145, variant: 0);
+                TryAdd("Meadow Flag 3", "Flag", On(0.8f, 265.2f), 0.6f, 115f, 145, variant: 2);
+                TryAdd("Meadow Flag 4", "Flag", On(-4.2f, 264.6f), 0.6f, 110f, 145, variant: 3);
 
-                TryAddNet("Polyana Net E", new Vector2(33.0f, 274.5f), new Vector2(34.0f, 283.0f), 3);
-                TryAddNet("Polyana Net W", new Vector2(-7.8f, 281.5f), new Vector2(-5.4f, 290.0f), 3);
+                TryAddNet("Meadow Net E", On(33.0f, 274.5f), On(34.0f, 283.0f), 3);
+                TryAddNet("Meadow Net W", On(-7.8f, 281.5f), On(-5.4f, 290.0f), 3);
 
-                TryAdd("Polyana Bank E1", "SnowBank", new Vector2(30.2f, 284.2f), 1.35f, 35f, 340, variant: 0, allowNestle: true);
-                TryAdd("Polyana Bank E2", "SnowBank", new Vector2(30.4f, 273.0f), 1.3f, 110f, 260, variant: 1, allowNestle: true);
-                TryAdd("Polyana Bank W1", "SnowBank", new Vector2(0.2f, 281.4f), 1.35f, 20f, 340, variant: 2, allowNestle: true);
-                TryAdd("Polyana Bank W2", "SnowBank", new Vector2(-7.6f, 274.5f), 1.3f, 70f, 260, variant: 1, allowNestle: true);
+                TryAdd("Meadow Bank E1", "SnowBank", On(30.2f, 284.2f), 1.35f, 35f, 340, variant: 0, allowNestle: true);
+                TryAdd("Meadow Bank E2", "SnowBank", On(30.4f, 273.0f), 1.3f, 110f, 260, variant: 1, allowNestle: true);
+                TryAdd("Meadow Bank W1", "SnowBank", On(0.2f, 281.4f), 1.35f, 20f, 340, variant: 2, allowNestle: true);
+                TryAdd("Meadow Bank W2", "SnowBank", On(-7.6f, 274.5f), 1.3f, 70f, 260, variant: 1, allowNestle: true);
 
-                // --- 2. Todorka Peak Summit (2540 m, Lift 2 top station) ---
-                TryAdd("Todorka Shelter", "Hut", new Vector2(-436.0f, -1028.0f), 3.0f, 175f, 1120,
-                       variant: 1, title: "TODORKA KURTARMA", subtitle: "2540 m • Zirve İstasyonu");
-                TryAdd("Todorka Map Board", "MapBoard", new Vector2(-443.5f, -1024.5f), 1.75f, 160f, 380,
-                       title: "PİST HARİTASI  •  TODORKA 2540 m",
-                       subtitle: "Todorka • Balkaniada • Tomba",
-                       mapMarker: todorka);
-                TryAdd("Todorka Info Board", "InfoBoard", new Vector2(-429.2f, -1024.8f), 1.55f, 195f, 360,
-                       title: "TODORKA ZİRVE BİLGİ",
-                       subtitle: "Rakım: 2540 m  •  Kar: 210 cm\nSıcaklık: -9 °C  •  Rüzgar: 26 km/s B\nDik yamaçlara dikkat\nAcil Dağ Kurtarma: 112");
-                TryAdd("Todorka Rack", "SkiRack", new Vector2(-440.5f, -1022.5f), 1.45f, 175f, 520, variant: 2);
-                TryAdd("Todorka Bench", "Bench", new Vector2(-431.8f, -1022.2f), 1.15f, 180f, 170, variant: 0, title: "Todorka Bankı");
-                TryAdd("Todorka Mast", "WeatherMast", new Vector2(-445.5f, -1029.8f), 1.6f, 180f, 760, variant: 0);
-                TryAdd("Todorka Crowd", "Crowd", new Vector2(-436.0f, -1021.8f), 1.2f, 175f, 3 * EstimatedCrowdFigureTriangles, variant: 3);
-                TryAdd("Todorka Flag 1", "Flag", new Vector2(-441.5f, -1029.8f), 0.6f, 130f, 145, variant: 0);
-                TryAdd("Todorka Flag 2", "Flag", new Vector2(-429.8f, -1029.6f), 0.6f, 140f, 145, variant: 1);
-                TryAddNet("Todorka Net", new Vector2(-443.5f, -1034.2f), new Vector2(-429.0f, -1034.8f), 4);
-                TryAdd("Todorka Bank 1", "SnowBank", new Vector2(-440.5f, -1032.4f), 1.35f, 10f, 340, variant: 0, allowNestle: true);
-                TryAdd("Todorka Bank 2", "SnowBank", new Vector2(-431.8f, -1032.0f), 1.3f, 155f, 260, variant: 1, allowNestle: true);
+                // --- 2. The ridge (Sarp Telesiyej's top station) ---
+                TryAdd("Ridge Shelter", "Hut", On(-436.0f, -1028.0f), 3.0f, 175f, 1120,
+                       variant: 1, title: "SARP KURTARMA", subtitle: "Zirve İstasyonu");
+                TryAdd("Ridge Map Board", "MapBoard", On(-443.5f, -1024.5f), 1.75f, 160f, 380,
+                       title: "PİST HARİTASI  •  SARP",
+                       subtitle: "Sarp • Şahin • Kurt Boğazı",
+                       mapMarker: ridge);
+                TryAdd("Ridge Info Board", "InfoBoard", On(-429.2f, -1024.8f), 1.55f, 195f, 360,
+                       title: "SARP ZİRVE BİLGİ",
+                       subtitle: "Kar: 210 cm\nSıcaklık: -9 °C  •  Rüzgar: 26 km/s B\nDik yamaçlara dikkat\nAcil Dağ Kurtarma: 112");
+                TryAdd("Ridge Rack", "SkiRack", On(-440.5f, -1022.5f), 1.45f, 175f, 520, variant: 2);
+                TryAdd("Ridge Bench", "Bench", On(-431.8f, -1022.2f), 1.15f, 180f, 170, variant: 0, title: "Sarp Bankı");
+                TryAdd("Ridge Mast", "WeatherMast", On(-445.5f, -1029.8f), 1.6f, 180f, 760, variant: 0);
+                TryAdd("Ridge Crowd", "Crowd", On(-436.0f, -1021.8f), 1.2f, 175f, 3 * EstimatedCrowdFigureTriangles, variant: 3);
+                TryAdd("Ridge Flag 1", "Flag", On(-441.5f, -1029.8f), 0.6f, 130f, 145, variant: 0);
+                TryAdd("Ridge Flag 2", "Flag", On(-429.8f, -1029.6f), 0.6f, 140f, 145, variant: 1);
+                TryAddNet("Ridge Net", On(-443.5f, -1034.2f), On(-429.0f, -1034.8f), 4);
+                TryAdd("Ridge Bank 1", "SnowBank", On(-440.5f, -1032.4f), 1.35f, 10f, 340, variant: 0, allowNestle: true);
+                TryAdd("Ridge Bank 2", "SnowBank", On(-431.8f, -1032.0f), 1.3f, 155f, 260, variant: 1, allowNestle: true);
             }
 
             return items;
@@ -502,8 +504,9 @@ namespace Mountain.EditorTools
                              297f, 125f, 45f, 215f);
                 BuildPeakTop(root, crowd, seed + 7, ZirveMap.KaPeak, "Karadoruk",
                              "Geçit pisti: en kolay iniş\nKarakış ve Kuzey Duvarı: yalnız uzmanlar", 245f, 145f, 35f, 305f);
-                BuildWesternStations(root, crowd, seed + 200);
             }
+            BuildParkVenues(root, crowd, seed + 400);
+            BuildWesternStations(root, crowd, seed + 200);
         }
 
         /// <summary>
@@ -526,7 +529,6 @@ namespace Mountain.EditorTools
             for (int l = 0; l < MountainShape.Lifts.Length; l++)
             {
                 var def = MountainShape.Lifts[l];
-                if (def.Top.x > -900f && def.Top.y > -900f && def.Top.magnitude < 1400f) continue;      // Zirve's own: hand-placed above
                 var down = LiftLayout.Direction(l);
                 var side = Vector3.Cross(Vector3.up, down);
                 var flatDown = new Vector2(down.x, down.z).normalized;
@@ -581,7 +583,6 @@ namespace Mountain.EditorTools
             {
                 if (piste.Grade == Grade.Road || piste.Points.Length == 0) continue;
                 var start = piste.PointAt(0f);
-                if (start.magnitude < 1400f) continue;
                 for (float d = 140f; d < piste.Length - 80f; d += 95f)
                 {
                     var at = piste.PointAt(d);
@@ -589,7 +590,7 @@ namespace Mountain.EditorTools
                     var perp = new Vector2(dir.y, -dir.x);
                     foreach (float sgn in new[] { -1f, 1f })
                     {
-                        var spot = at + perp * sgn * (piste.HalfWidth + 3.5f + (seed % 3));
+                        var spot = at + perp * sgn * (piste.HalfWidthAt(d) + 3.5f + (seed % 3));
                         if (!Place(spot, 1.4f)) continue;
                         float yaw = Mathf.Atan2(dir.x, dir.y) * Mathf.Rad2Deg + (sgn > 0 ? 90f : -90f);
                         if ((int)(d / 95f) % 3 == 0) BuildFlag(root, piste.Name + " Flag", MountainShape.OnSnow(spot), yaw, seed & 3);
@@ -599,6 +600,89 @@ namespace Mountain.EditorTools
                 }
             }
             Debug.Log($"Western stations: {n} pieces");
+        }
+
+        static readonly (string title, string line)[] MountainCafes =
+        {
+            ("KARTAL YUVASI KAFE", "Sıcak içecek • Manzara"), ("ÇAM ALTI", "Salep • Çorba"), ("BUZ SAATİ", "Kahve • Tost"), ("SON VİRAJ", "Sıcak çikolata • Dinlenme"),
+            ("KIRAĞI KULÜBESİ", "Çay • Sıcak şarap"), ("PATİKA KAFE", "Kahve • Kek"), ("RÜZGARALTI", "Çorba • Çay"), ("DAĞ EVİ", "Salep • Simit")
+        };
+
+        /// <summary>
+        /// Places to stop all over the mountain: a hut, deckside benches, racks, flags and watchers at every snow park, and
+        /// along each run every few hundred metres a small cafe or a spot to look out from.
+        /// </summary>
+        static void BuildParkVenues(Transform root, NpcCrowd crowd, int seed)
+        {
+            static bool OnSomeRun(Vector2 at, float reach)
+            {
+                foreach (var piste in MountainShape.Pistes)
+                {
+                    piste.Project(at, out float along, out float sideways);
+                    if (along > 0.5f && along < piste.Length - 0.5f && Mathf.Abs(sideways) < piste.HalfWidthAt(along) + reach) return true;
+                }
+                return false;
+            }
+            int n = 0, cafe = 0;
+            bool Try(Piste run, float d, float side, float beyond, float radius, float level, Action<Vector2, Vector3, float> build)
+            {
+                foreach (float move in new[] { 0f, 12f, -12f, 24f, -24f })
+                foreach (float more in new[] { 0f, 3.5f })
+                {
+                    float at = Mathf.Clamp(d + move, 5f, run.Length - 5f);
+                    var dir = run.DirectionAt(at);
+                    var across = new Vector2(dir.y, -dir.x) * side;
+                    var spot = run.PointAt(at) + across * (run.HalfWidthAt(at) + beyond + more);
+                    if (OnSomeRun(spot, radius + 0.8f)) continue;
+                    if (!Occupancy.Free(spot, radius + 1f) || Uneven(spot, radius) > level) continue;
+                    Occupancy.Claim(spot, radius + 1.2f);
+                    build(spot, MountainShape.OnSnow(spot), Mathf.Atan2(-across.x, -across.y) * Mathf.Rad2Deg);
+                    n++; seed += 13;
+                    return true;
+                }
+                return false;
+            }
+            foreach (int index in MountainShape.Map.Parks)
+            {
+                var run = MountainShape.Pistes[index];
+                string title = run.Name.ToUpper(new System.Globalization.CultureInfo("tr-TR"));
+                for (float d = 30f; d < run.Length - 30f; d += 70f)
+                foreach (float side in new[] { -1f, 1f })
+                {
+                    int turn = (int)(d / 70f) + (side > 0f ? 2 : 0);
+                    if (turn % 4 == 0)
+                        Try(run, d, side, 6.5f, 3.8f, 2.6f, (_, foot, yaw) => BuildHut(root, run.Name + " Kafe " + (int)d, foot, yaw, d > 100f, title + " KAFE", "Sıcak içecek • Müzik"));
+                    if (turn % 4 == 1) Try(run, d, side, 3f, 1.15f, 0.5f, (_, foot, yaw) => BuildBench(root, run.Name + " Bench " + (int)d, foot, yaw, "Bank", true, crowd, seed));
+                    if (turn % 4 == 2) Try(run, d, side, 3f, 1.45f, 0.55f, (_, foot, yaw) => BuildSkiRack(root, run.Name + " Rack " + (int)d, foot, yaw, seed));
+                    if (turn % 2 == 1) Try(run, d + 20f, side, 2.2f, 1.2f, 1f, (at, _, yaw) => BuildCrowdGroup(root, run.Name + " Crowd " + (int)d, at, yaw, 3, crowd, seed));
+                    Try(run, d + 35f, side, 1.4f, 0.6f, 1f, (_, foot, yaw) => BuildFlag(root, run.Name + " Flag " + (int)d, foot, yaw, seed & 3));
+                }
+            }
+            for (int i = 0; i < MountainShape.Pistes.Length; i++)
+            {
+                var run = MountainShape.Pistes[i];
+                if (run.Grade is Grade.Road or Grade.Park) continue;
+                int stop = i;
+                for (float d = 170f + i * 37f % 90f; d < run.Length - 90f; d += 290f, stop++)
+                {
+                    float side = stop % 2 == 0 ? 1f : -1f;
+                    if (stop % 2 == 0 && cafe < 14)
+                    {
+                        var (title, line) = MountainCafes[cafe % MountainCafes.Length];
+                        if (Try(run, d, side, 6.5f, 3.8f, 2.6f, (_, foot, yaw) => BuildHut(root, "Mountain Cafe " + cafe, foot, yaw, true, title, line)))
+                        {
+                            cafe++;
+                            Try(run, d + 9f, side, 5f, 1.45f, 0.6f, (_, foot, yaw) => BuildSkiRack(root, run.Name + " Cafe Rack", foot, yaw, seed));
+                            Try(run, d - 9f, side, 5f, 1.15f, 0.55f, (_, foot, yaw) => BuildBench(root, run.Name + " Cafe Bench", foot, yaw, "Bank", false, crowd, seed));
+                            Try(run, d - 12f, side, 4f, 1.2f, 1f, (at, _, yaw) => BuildCrowdGroup(root, run.Name + " Cafe Crowd", at, yaw, 3, crowd, seed));
+                            continue;
+                        }
+                    }
+                    Try(run, d, side, 5f, 1.15f, 0.55f, (_, foot, yaw) => BuildBench(root, run.Name + " Lookout", foot, yaw + 180f, "Bank", stop % 3 == 0, crowd, seed));
+                    Try(run, d + 6f, side, 4f, 0.6f, 1f, (_, foot, yaw) => BuildFlag(root, run.Name + " Lookout Flag", foot, yaw, seed & 3));
+                }
+            }
+            Debug.Log($"Park venues: {n} pieces, {cafe} mountain cafes");
         }
 
         /// <summary>What stands on a western top: a warming hut, a weather mast and a place to look out from.</summary>
@@ -906,6 +990,10 @@ namespace Mountain.EditorTools
                 use.kind = PlaceKind.FoodStand;
                 use.title = title;
                 use.reach = 2.6f;
+                // On a slope the customer stands lower than the hut's own floor.
+                var stood = use.transform.position;
+                stood.y = Mathf.Min(stood.y, MountainShape.Height(stood.x, stood.z));
+                use.transform.position = stood;
             }
             else
             {
@@ -956,26 +1044,6 @@ namespace Mountain.EditorTools
         // ---------------------------------------------------------------- 2. Ski Racks with Skis
 
         /// <summary>A rack model's two meshes (paint and dark) from Models/Blender; false if either is missing.</summary>
-        static bool RackModel(string prefix, out Mesh paint, out Mesh dark)
-        {
-            if (!groomerMeshes.TryGetValue(prefix + "Paint", out paint) || !paint)
-                paint = groomerMeshes[prefix + "Paint"] = SpruceModels.LoadSingle(prefix + "Paint");
-            if (!groomerMeshes.TryGetValue(prefix + "Dark", out dark) || !dark)
-                dark = groomerMeshes[prefix + "Dark"] = SpruceModels.LoadSingle(prefix + "Dark");
-            return paint && dark;
-        }
-
-        static void RackPiece(Transform parent, Mesh mesh, Material material, Vector3 at, Quaternion turn, Vector3 scale)
-        {
-            var go = new GameObject(mesh.name);
-            go.transform.SetParent(parent, false);
-            go.transform.localPosition = at;
-            go.transform.localRotation = turn;
-            go.transform.localScale = scale;
-            go.AddComponent<MeshFilter>().sharedMesh = mesh;
-            go.AddComponent<MeshRenderer>().sharedMaterial = material;
-        }
-
         static void BuildSkiRack(Transform parent, string name, Vector3 foot, float yaw, int seed)
         {
             var rack = Child(parent, name, foot, yaw);
@@ -1009,23 +1077,9 @@ namespace Mountain.EditorTools
                 var tilt = Quaternion.Euler(lean, ((float)rng.NextDouble() - 0.5f) * 6f, 0f);
                 var at = new Vector3(x, 0.18f + tall * 0.46f, side * 0.14f);
 
-                if (RackModel("RackSki", out var skiPaint, out var skiDark))
-                {
-                    // Modelled ski (Tools/Blender/rack_parts.py): sidecut, curled shovel, bindings.
-                    var turn = tilt * (side < 0f ? Quaternion.Euler(0f, 180f, 0f) : Quaternion.identity);
-                    var scale = new Vector3(1f, tall / 1.7f, 1f);
-                    RackPiece(rack, skiPaint, colour, at, turn, scale);
-                    RackPiece(rack, skiDark, dark, at, turn, scale);
-                }
-                else
-                {
-                // Thick ski plank, turned-up tip and binding block.
-                Box(rack, colour, at, new Vector3(0.095f, tall, 0.026f)).localRotation = tilt;
-                Box(rack, colour, at + tilt * new Vector3(0f, tall * 0.5f + 0.06f, side * 0.03f),
-                    new Vector3(0.082f, 0.18f, 0.024f)).localRotation = tilt * Quaternion.Euler(-side * 24f, 0f, 0f);
-                Box(rack, dark, at + tilt * new Vector3(0f, -0.06f, side * 0.035f),
-                    new Vector3(0.095f, 0.26f, 0.055f)).localRotation = tilt;
-                }
+                // Modelled ski (Tools/Blender/rack_parts.py): sidecut, curled shovel, bindings, graphics.
+                RackGear.Ski(rack, colour, i % 3 == 0 ? dark : snow, dark, at, tilt * (side < 0f ? Quaternion.Euler(0f, 180f, 0f) : Quaternion.identity),
+                             new Vector3(1f, tall / 1.7f, 1f));
 
                 // Pair of ski poles leaning beside every second ski.
                 if (i % 2 == 0)
@@ -1041,19 +1095,7 @@ namespace Mountain.EditorTools
             var boardCol = accentColours[(seed + 2) % accentColours.Length];
             var boardTilt = Quaternion.Euler(-10f, 6f, 0f);
             var bAt = new Vector3(halfW - 0.26f, 0.88f, -0.15f);
-            if (RackModel("RackBoard", out var boardPaint, out var boardDark))
-            {
-                RackPiece(rack, boardPaint, boardCol, bAt, boardTilt, Vector3.one);
-                RackPiece(rack, boardDark, dark, bAt, boardTilt, Vector3.one);
-            }
-            else
-            {
-            Box(rack, boardCol, bAt, new Vector3(0.28f, 1.38f, 0.034f)).localRotation = boardTilt;
-            foreach (float end in new[] { -0.68f, 0.68f })
-                Cyl(rack, boardCol, bAt + boardTilt * new Vector3(0f, end, 0f), 0.28f, 0.034f, boardTilt * Quaternion.Euler(90f, 0f, 0f));
-            foreach (float by in new[] { -0.24f, 0.24f })
-                Box(rack, dark, bAt + boardTilt * new Vector3(0f, by, -0.045f), new Vector3(0.21f, 0.13f, 0.06f)).localRotation = boardTilt;
-            }
+            RackGear.Board(rack, boardCol, snow, dark, bAt, boardTilt);
 
             SolidBox(rack, "Rack Bounds", new Vector3(0f, 0.72f, 0f), new Vector3(width + 0.2f, 1.45f, 0.96f), obstacle: true);
         }
@@ -1402,6 +1444,13 @@ namespace Mountain.EditorTools
                                      : groomerMeshes[parts[i].part] = SpruceModels.LoadSingle("VehGroomer" + parts[i].part);
             if (modelled)
             {
+                if (!UnityEngine.Object.FindAnyObjectByType<GroomerModel>())
+                {
+                    var model = new GameObject("Groomer Model").AddComponent<GroomerModel>();
+                    model.meshes = meshes;
+                    model.materials = System.Array.ConvertAll(parts, x => x.material);
+                    model.lampPart = System.Array.FindIndex(parts, x => x.part == "Lamp");
+                }
                 for (int i = 0; i < parts.Length; i++)
                 {
                     var go = new GameObject("Groomer " + parts[i].part);
@@ -1528,7 +1577,7 @@ namespace Mountain.EditorTools
             Shape(pole, FlagCloth.Of(mat), FlagCloth.Sheet("Summit Flag", 0f, 1.45f, -0.42f, 0.42f, 1.45f), hoist, Quaternion.identity, Vector3.one);
             // Contrasting stripe band along the top/middle of the banner for alpine resort identity.
             foreach (float face in new[] { -1f, 1f })
-                Shape(pole, FlagCloth.Of(snow), FlagCloth.Sheet(face < 0f ? "Summit Band Back" : "Summit Band Front", 0.16f, 0.58f, -0.09f, 0.09f, 1.45f, face * 0.006f),
+                Shape(pole, FlagCloth.Of(snow), FlagCloth.Sheet(face < 0f ? "Summit Band Back" : "Summit Band Front", 0.16f, 0.58f, -0.09f, 0.09f, 1.45f, face * 0.009f),
                       hoist, Quaternion.identity, Vector3.one);
 
             SolidBox(pole, "Pole Bounds", new Vector3(0f, 1.3f, 0f), new Vector3(0.28f, 2.6f, 0.28f), obstacle: true);

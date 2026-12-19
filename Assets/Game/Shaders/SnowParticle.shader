@@ -1,6 +1,6 @@
 // Lightweight volumetric snow particle shader: per-vertex alpine hemisphere lighting,
 // sun forward-scattering lift, soft self-shaded procedural sprite volume, night floodlight
-// pickup and fog integration. Zero shadow-map taps so it stays fast on WebGL 2.
+// pickup and fog integration. Zero shadow-map taps so it stays fast.
 Shader "Mountain/SnowParticle"
 {
     Properties

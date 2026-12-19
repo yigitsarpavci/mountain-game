@@ -10,7 +10,7 @@ namespace Mountain
     [DefaultExecutionOrder(40)]         // after the rider has been posed
     public class WingVisual : MonoBehaviour
     {
-        const int Cells = 18, Chord = 4;
+        const int Cells = 18;
         const float Span = 5.6f, Depth = 1.7f, Arc = 1.35f, LineLength = 2.75f;
         const float LiftsOffFrom = 2.5f, OverheadAt = 8.5f;     // m/s
 
@@ -120,12 +120,18 @@ namespace Mountain
             return mesh;
         }
 
+        static Mesh sharedCanopy;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics() => sharedCanopy = null;
+
         void Start()
         {
             animator = GetComponent<RiderAnimator>();
             canopy = new GameObject("Canopy").transform;
             canopy.SetParent(transform, false);
-            canopy.gameObject.AddComponent<MeshFilter>().sharedMesh = BuildCanopy();
+            if (!sharedCanopy) sharedCanopy = BuildCanopy();
+            canopy.gameObject.AddComponent<MeshFilter>().sharedMesh = sharedCanopy;
             canopy.gameObject.AddComponent<MeshRenderer>().sharedMaterials = new[] { first, second, line };
 
             cords = new Transform[AcrossAt.Length * BackAt.Length];
@@ -151,7 +157,7 @@ namespace Mountain
         /// <summary>The height of the snow, floor or deck under a point (not the rider or the wing).</summary>
         float GroundBelow(Vector3 at)
         {
-            float best = MountainShape.Height(at.x, at.z);
+            float best = SnowSurface.HeightAt(at.x, at.z);
             int n = Physics.RaycastNonAlloc(at + Vector3.up * 4f, Vector3.down, hits, 12f, ~0, QueryTriggerInteraction.Ignore);
             float top = float.NegativeInfinity;
             for (int i = 0; i < n; i++)
@@ -225,7 +231,9 @@ namespace Mountain
             // Lying down the cloth is flat on the snow; flying it faces the way of travel.
             var flying = turn * Quaternion.Euler(-4f + surge * 0.6f, 0f, bank + rock * 1.3f);
             var snowUp = MountainShape.Normal(centre.x, centre.z);
-            var lying = Quaternion.LookRotation(Vector3.ProjectOnPlane(turn * Vector3.forward, snowUp), snowUp) * Quaternion.Euler(8f, 0f, 0f);
+            var flatForward = Vector3.ProjectOnPlane(turn * Vector3.forward, snowUp);
+            if (flatForward.sqrMagnitude < 1e-6f) flatForward = turn * Vector3.forward;
+            var lying = Quaternion.LookRotation(flatForward, snowUp) * Quaternion.Euler(8f, 0f, 0f);
             var rotation = Quaternion.Slerp(lying, flying, filled);
             // A ripple while filling.
             float flutter = (1f - Mathf.Abs(filled * 2f - 1f)) * Mathf.Sin(Time.time * 17f) * 3f;

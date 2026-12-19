@@ -179,6 +179,7 @@ namespace Mountain.EditorTools
             disc.SetFloat("_EnvironmentReflections", 0f);
             disc.EnableKeyword("_SPECULARHIGHLIGHTS_OFF");
             disc.EnableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
+            EditorUtility.SetDirty(disc);
 
             var root = new GameObject("Helicopter").transform;
             // The craft's origin is where the passenger's feet are: the cabin floor.
@@ -240,6 +241,7 @@ namespace Mountain.EditorTools
                 var lamp = material(x < 0 ? "NavRed" : "NavGreen", colour, 0.5f);
                 lamp.EnableKeyword("_EMISSION");
                 lamp.SetColor("_EmissionColor", colour * 3f);
+                EditorUtility.SetDirty(lamp);
                 Add(hull, PrimitiveType.Sphere, lamp, new Vector3(x, 0.62f, -0.95f), Vector3.one * 0.09f);
             }
             var beacon = new GameObject("Beacon").AddComponent<Light>();

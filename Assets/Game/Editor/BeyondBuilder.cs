@@ -6,14 +6,14 @@ using UnityEngine.Rendering;
 namespace Mountain.EditorTools
 {
     /// <summary>
-    /// The country beyond the edge of the map: snow that carries on from where the playable
-    /// ground stops, rolling away downhill into hills and thin woods, so the world fades into
-    /// the distance instead of ending at a line. Only for looking at.
+    /// The country beyond the edge of the playable map: valley snow and forested foothills that
+    /// carry on smoothly from the terrain edge, transitioning into the surrounding 3–15 km alpine
+    /// mountain ranges built by FarRangeBuilder. Visual only (no colliders, shadows off).
     /// </summary>
     static class BeyondBuilder
     {
-        const int Around = 560, Rings = 22;
-        const float Reach = 2100f, Overlap = 10f;
+        const int Around = 640, Rings = 28;
+        const float Reach = 1950f, Overlap = 10f;
 
         /// <summary>A point on the rectangular edge of the detailed ground, t going once round (0..1).</summary>
         static Vector2 EdgePoint(float t, float minX, float maxX, float minZ, float maxZ)
@@ -27,20 +27,30 @@ namespace Mountain.EditorTools
                  : new Vector2(minX, Mathf.Lerp(maxZ, minZ, f));
         }
 
-        /// <summary>The ground a distance out from a point on the edge.</summary>
+        /// <summary>
+        /// The foothill & valley ground a distance out from a point on the map edge: carves
+        /// natural glacial valleys and forested spurs instead of uniform bumps, sloping cleanly
+        /// toward the base of the surrounding alpine ranges.
+        /// </summary>
         public static Vector3 Ground(Vector2 edge, float edgeHeight, float distance, Vector2 centre = default)
         {
             var outward = (edge - centre).normalized;
             var at = edge + outward * distance;
-            float grown = Mathf.SmoothStep(0f, 1f, distance / 420f);
-            float hills = (Mathf.PerlinNoise(at.x * 0.0021f + 13.1f, at.y * 0.0021f + 4.7f) - 0.45f) * 150f
-                          + (Mathf.PerlinNoise(at.x * 0.0083f + 91.3f, at.y * 0.0083f + 27.9f) - 0.5f) * 30f;
-            // Falls away gently toward the far valleys.
-            return new Vector3(at.x, edgeHeight - distance * 0.09f + hills * grown, at.y);
+            float grown = Mathf.SmoothStep(0f, 1f, distance / 380f);
+
+            // Domain-warped valley spurs & eroded hollows so the foothills look alpine, not blobby.
+            float ridge = TerrainNoise.WarpedRidged(at.x, at.y, 0.0011f, 3, 0.55f, 0.45f, 9.1f);
+            float gully = TerrainNoise.WarpedRidged(at.x, at.y, 0.0028f, 2, 0.45f, 0.55f, 21.4f);
+            float foothills = (TerrainNoise.ErosionShape(ridge, gully) - 0.42f) * 165f
+                            + TerrainNoise.Fbm(at.x * 0.0045f + 41.3f, at.y * 0.0045f + 17.9f, 2) * 24f;
+
+            // Gentle descent into the surrounding valley floor before the far ranges climb out of it.
+            float valleyDrop = distance * 0.105f + Mathf.Max(0f, distance - 950f) * 0.06f;
+            return new Vector3(at.x, edgeHeight - valleyDrop + foothills * grown, at.y);
         }
 
         /// <summary>The distance out from the edge of a ring of the far ground (ring 1 is at the edge).</summary>
-        static float RingDistance(int ring) => Mathf.Pow((ring - 1f) / (Rings - 2f), 1.7f) * Reach;
+        static float RingDistance(int ring) => Mathf.Pow((ring - 1f) / (Rings - 2f), 1.65f) * Reach;
 
         /// <summary>
         /// The point of the far ground's drawn triangles at a place round the edge (in edge
@@ -61,6 +71,16 @@ namespace Mountain.EditorTools
             // The quad is drawn as two triangles, split along its v10 - v01 diagonal.
             return u + w <= 1f ? v00 + (v10 - v00) * u + (v01 - v00) * w
                                : v11 + (v01 - v11) * (1f - u) + (v10 - v11) * (1f - w);
+        }
+
+        static Vector3 DrawnNormal(Vector3[] vertices, float along, float distance)
+        {
+            var c = OnDrawn(vertices, along, distance);
+            var a = OnDrawn(vertices, along + 0.35f, distance);
+            var b = OnDrawn(vertices, along, Mathf.Min(Reach - 1f, distance + 18f));
+            var n = Vector3.Cross(a - c, b - c);
+            if (n.y < 0f) n = -n;
+            return n.sqrMagnitude > 1e-6f ? n.normalized : Vector3.up;
         }
 
         public static void Build(string folder, Material snow, float textureTile, Material bark, Material pine, Material snowCap)
@@ -125,7 +145,10 @@ namespace Mountain.EditorTools
             landRenderer.sharedMaterial = snow;
             landRenderer.shadowCastingMode = ShadowCastingMode.Off;
 
-            // Woods out there, in drifts; no trunks to bump into, nobody can reach them.
+            // Real surrounding alpine mountain ranges (3–15 km), single material, no colliders, shadows off.
+            FarRangeBuilder.Build(folder, parent);
+
+            // Lower-valley conifer woods across the near foothills, respecting slope and treeline altitude.
             var trees = AssetDatabase.LoadAssetAtPath<Mesh>($"{folder}/PineTree.asset");
             if (!trees) return;
             trees = WorldBuilder.PlainPine(trees);          // nobody ever gets close to these
@@ -133,27 +156,30 @@ namespace Mountain.EditorTools
             woods.SetParent(parent, false);
             var random = new System.Random(23);
             float Range(float a, float b) => a + (float)random.NextDouble() * (b - a);
+            float treeLineMaxY = -120f;
             int planted = 0;
-            for (int clump = 0; clump < 2600 && planted < 7000; clump++)
+            for (int clump = 0; clump < 3000 && planted < 8200; clump++)
             {
                 int a = random.Next(Around);
-                float d = Mathf.Pow(Range(0f, 1f), 1.4f) * 900f + 14f;
-                var (point, height) = edges[a];
+                float d = Mathf.Pow(Range(0f, 1f), 1.35f) * 1050f + 16f;
+                var (point, _) = edges[a];
                 var outward = (point - centre).normalized;
                 var centreAt = point + outward * d;
-                if (Mathf.PerlinNoise(centreAt.x * 0.006f + 2f, centreAt.y * 0.006f + 8f) < 0.43f) continue;
-                int count = random.Next(5, 20);
+                if (ForestCover.Patchiness(centreAt.x, centreAt.y) < 0.44f) continue;
+                int count = random.Next(5, 22);
                 for (int i = 0; i < count; i++)
                 {
-                    // Stood on the drawn ground itself: its rings are far apart out here, and the
-                    // smooth hills between them (or the hills a step to the side) are metres off
-                    // the flat triangles that are actually drawn.
-                    var spot = OnDrawn(vertices, a + Range(-1.5f, 1.5f), d + Range(-22f, 22f));
+                    float al = a + Range(-1.6f, 1.6f);
+                    float dd = d + Range(-24f, 24f);
+                    var spot = OnDrawn(vertices, al, dd);
+                    // Keep trees below the alpine treeline and off steep rocky valley walls.
+                    if (spot.y > treeLineMaxY + TerrainNoise.SNoise(spot.x * 0.002f, spot.z * 0.002f) * 55f) continue;
+                    if (DrawnNormal(vertices, al, dd).y < 0.72f) continue;
                     var tree = new GameObject("Far Tree");
                     tree.transform.SetParent(woods, false);
                     tree.transform.position = spot + Vector3.down * 1.2f;
                     tree.transform.rotation = Quaternion.Euler(0f, Range(0f, 360f), 0f);
-                    tree.transform.localScale = Vector3.one * Range(1.2f, 2.3f);
+                    tree.transform.localScale = Vector3.one * Range(1.15f, 2.35f);
                     tree.AddComponent<MeshFilter>().sharedMesh = trees;
                     var renderer = tree.AddComponent<MeshRenderer>();
                     renderer.sharedMaterials = new[] { bark, pine, snowCap };

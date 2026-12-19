@@ -18,7 +18,7 @@ namespace Mountain.EditorTools
         static System.Func<string, Color, float, Material> make;
         static string folder;
         static Material wall, wood, darkWood, gold, felt, feltRed, velvet, metal, black, white, cream, skinGreen;
-        static Material bulbOn, bulbOff, window, carpet, roofing, snowCap, glass;
+        static Material bulbOn, bulbOff, window, carpet, roofing, snowCap;
         static readonly List<Transform> standing = new(), seated = new(), idlers = new();
 
         static Material Glow(string name, Color day, Color night)
@@ -32,6 +32,7 @@ namespace Mountain.EditorTools
             }
             material.SetColor("_DayColor", day);
             material.SetColor("_NightColor", night);
+            EditorUtility.SetDirty(material);
             return material;
         }
 
@@ -173,6 +174,7 @@ namespace Mountain.EditorTools
             carpet = material("CasinoCarpet", Color.white, 0.02f);
             carpet.SetTexture("_BaseMap", Carpet());
             carpet.SetTextureScale("_BaseMap", new Vector2(Width / 1.6f, Depth / 1.6f));
+            EditorUtility.SetDirty(carpet);
 
             root = Child(village, "Casino", position, yaw);
             // The village's still things are fused into big meshes; the casino is kept apart
@@ -266,6 +268,7 @@ namespace Mountain.EditorTools
             foreach (float y in new[] { 0f, 1f })
                 room.Encapsulate(casino.TransformPoint(new Vector3(x * Width, y * Height, z * Depth)));
             StaticMerger.Cull(room, inside, InsideSeen);
+            ShopInsides.GlazeCasino(folder, room, InsideSeen);
             return meshes;
         }
 
@@ -277,7 +280,7 @@ namespace Mountain.EditorTools
 
             void WallPiece(Vector3 at, Vector3 size)
             {
-                Box(fixtures, wall, at, size);
+                Box(fixtures, wall, at, size).name = "Cut";
                 Solid(root, at, size, true);
             }
             WallPiece(new Vector3(0f, Height * 0.5f, -hd), new Vector3(Width + Wall, Height, Wall));
@@ -292,45 +295,18 @@ namespace Mountain.EditorTools
             {
                 var m = y > 1f ? gold : darkWood;
                 var h = y > 1f ? 0.05f : 1.1f;
-                Box(fixtures, m, new Vector3(0f, y, -hd + 0.19f), new Vector3(Width - Wall, h, 0.07f));
-                foreach (float x in new[] { -hw + 0.19f, hw - 0.19f }) Box(fixtures, m, new Vector3(x, y, 0f), new Vector3(0.07f, h, Depth - Wall));
+                Box(fixtures, m, new Vector3(0f, y, -hd + 0.19f), new Vector3(Width - Wall, h, 0.07f)).name = "Cut";
+                foreach (float x in new[] { -hw + 0.19f, hw - 0.19f }) Box(fixtures, m, new Vector3(x, y, 0f), new Vector3(0.07f, h, Depth - Wall)).name = "Cut";
                 foreach (float x in new[] { -(Door + side) * 0.5f, (Door + side) * 0.5f })
-                    Box(fixtures, m, new Vector3(x, y, hd - 0.19f), new Vector3(side - 0.15f, h, 0.07f));
+                    Box(fixtures, m, new Vector3(x, y, hd - 0.19f), new Vector3(side - 0.15f, h, 0.07f)).name = "Cut";
             }
 
             // Ceiling with beams, and the roof above it.
             Box(fixtures, darkWood, new Vector3(0f, Height, 0f), new Vector3(Width, 0.16f, Depth));
-            Solid(root, new Vector3(0f, Height + 1.1f, 0f), new Vector3(Width + 0.6f, 2.2f, Depth + 0.6f), true);
+            Solid(root, new Vector3(0f, Height + 1.9f, 0f), new Vector3(Width + 0.9f, 3.8f, Depth + 0.9f), true);
             for (float x = -9f; x <= 9f; x += 4.5f)
                 Box(fixtures, wood, new Vector3(x, Height - 0.17f, 0f), new Vector3(0.22f, 0.2f, Depth - Wall));
-            float rise = 2.4f, half = hd + 0.9f;
-            float slope = Mathf.Atan2(rise, half) * Mathf.Rad2Deg, run = Mathf.Sqrt(half * half + rise * rise);
-            foreach (float s in new[] { -1f, 1f })
-            {
-                var at = new Vector3(0f, Height + 0.1f + rise * 0.5f, s * half * 0.5f);
-                Box(fixtures, roofing, at, new Vector3(Width + 1.2f, 0.22f, run), new Vector3(s * slope, 0f, 0f));
-                Box(fixtures, snowCap, at + new Vector3(0f, 0.22f, 0f), new Vector3(Width + 1f, 0.22f, run - 0.25f), new Vector3(s * slope, 0f, 0f));
-            }
-            // The gable ends: one board following the underside of the roof (four stacked boxes
-            // made a staircase under it).
-            var gable = Gable(hd, Height + 0.1f + rise * (1f - hd / half) - 0.12f, Height + 0.1f + rise - 0.12f, 0.16f);
-            foreach (float x in new[] { -hw + 0.1f, hw - 0.1f })
-            {
-                var end = new GameObject("Gable");
-                end.transform.SetParent(fixtures, false);
-                end.transform.localPosition = new Vector3(x, 0f, 0f);
-                end.AddComponent<MeshFilter>().sharedMesh = gable;
-                end.AddComponent<MeshRenderer>().sharedMaterial = wood;
-            }
-
-            // The front: lit windows, open doors, the sign.
-            foreach (float x in new[] { -9f, -5.2f, 5.2f, 9f })
-            {
-                Box(fixtures, window, new Vector3(x, 2f, hd + 0.17f), new Vector3(2.2f, 1.5f, 0.05f));
-                Box(fixtures, gold, new Vector3(x, 2.8f, hd + 0.2f), new Vector3(2.4f, 0.1f, 0.06f));
-                Box(fixtures, darkWood, new Vector3(x, 2f, hd + 0.2f), new Vector3(0.09f, 1.55f, 0.05f));
-                Box(fixtures, snowCap, new Vector3(x, 1.2f, hd + 0.3f), new Vector3(2.4f, 0.1f, 0.28f));
-            }
+            // The house round this room, its roof, windows and sign, is built in the village's own style (VillageCasino).
             foreach (float s in new[] { -1f, 1f })
             {
                 // The doors stand open against the outside wall.
@@ -338,18 +314,8 @@ namespace Mountain.EditorTools
                 Box(fixtures, gold, new Vector3(s * (Door * 0.5f + 0.2f), 1.4f, hd + 0.34f), new Vector3(0.06f, 0.4f, 0.06f));
                 Box(fixtures, gold, new Vector3(s * (Door * 0.5f + 0.04f), DoorHeight * 0.5f, hd), new Vector3(0.12f, DoorHeight, Wall + 0.08f));
             }
-            var planks = make("SignWood", Color.white, 0.05f);
-            planks.SetTexture("_BaseMap", SignBuilder.WoodTexture(folder));
-            for (int plank = 0; plank < 3; plank++)
-                Box(fixtures, planks, new Vector3(0f, 3.62f + plank * 0.42f, hd + 0.28f), new Vector3(10f - (plank % 2) * 0.2f, 0.4f, 0.1f));
-            Words(root, "ŞANSLI AYI", new Vector3(0f, 4.3f, hd + 0.36f), 180f, 0.82f, new Color(1f, 0.82f, 0.35f));
-            Words(root, "KUMARHANE • yalnızca oyun parası • Hoş Geldiniz", new Vector3(0f, 3.68f, hd + 0.36f), 180f, 0.3f);
-            for (int i = 0; i <= 24; i++)
-                Part(PrimitiveType.Sphere, fixtures, i % 2 == 0 ? bulbOn : gold, new Vector3(-5.2f + i * (10.4f / 24f), 4.95f, hd + 0.36f), Vector3.one * 0.13f);
-            // A mat and two lanterns at the door.
+            // A mat at the door.
             Box(fixtures, feltRed, new Vector3(0f, 0.02f, hd + 0.9f), new Vector3(Door - 0.2f, 0.03f, 1.5f));
-            foreach (float x in new[] { -Door * 0.5f - 1.9f, Door * 0.5f + 1.9f })
-                Part(PrimitiveType.Sphere, fixtures, bulbOn, new Vector3(x, 3f, hd + 0.4f), Vector3.one * 0.3f);
 
             // Light: three warm lamps, each under a chandelier.
             foreach (var at in new[] { new Vector3(-6.4f, 4.2f, -2.4f), new Vector3(5f, 4.2f, -2.4f), new Vector3(0f, 4.2f, 5f) })
@@ -364,71 +330,6 @@ namespace Mountain.EditorTools
                 for (int i = 0; i < 8; i++)
                     Part(PrimitiveType.Sphere, fixtures, bulbOn, at + Quaternion.Euler(0f, i * 45f, 0f) * new Vector3(0f, 0.36f, 0.52f), Vector3.one * 0.13f);
             }
-        }
-
-        /// <summary>
-        /// A board shaped like a gable end, across x: from the wall top up to the roof's
-        /// underside at the eaves and the ridge. Faces are wound outward from its middle.
-        /// </summary>
-        static Mesh Gable(float halfDepth, float eave, float apex, float thickness)
-        {
-            var outline = new[]
-            {
-                new Vector2(-halfDepth, Height), new Vector2(halfDepth, Height), new Vector2(halfDepth, eave),
-                new Vector2(0f, apex), new Vector2(-halfDepth, eave)
-            };
-            var faces = new List<Vector3[]>();
-            var near = new Vector3[outline.Length];
-            var far = new Vector3[outline.Length];
-            for (int i = 0; i < outline.Length; i++)
-            {
-                near[i] = new Vector3(-thickness * 0.5f, outline[i].y, outline[i].x);
-                far[i] = new Vector3(thickness * 0.5f, outline[i].y, outline[i].x);
-            }
-            faces.Add(near);
-            faces.Add(far);
-            for (int i = 0; i < outline.Length; i++)
-            {
-                int next = (i + 1) % outline.Length;
-                faces.Add(new[] { near[i], near[next], far[next], far[i] });
-            }
-            var middle = new Vector3(0f, (Height + apex) * 0.5f, 0f);
-            var vertices = new List<Vector3>();
-            var normals = new List<Vector3>();
-            var uvs = new List<Vector2>();
-            var triangles = new List<int>();
-            foreach (var face in faces)
-            {
-                var corners = (Vector3[])face.Clone();
-                var normal = Vector3.Cross(corners[1] - corners[0], corners[2] - corners[0]).normalized;
-                var centre = Vector3.zero;
-                foreach (var corner in corners) centre += corner / corners.Length;
-                if (Vector3.Dot(normal, centre - middle) < 0f)
-                {
-                    System.Array.Reverse(corners);
-                    normal = -normal;
-                }
-                int start = vertices.Count;
-                foreach (var p in corners)
-                {
-                    vertices.Add(p);
-                    normals.Add(normal);
-                    uvs.Add(Mathf.Abs(normal.x) > 0.5f ? new Vector2(p.z, p.y) : new Vector2(p.x + p.z, p.y));
-                }
-                for (int i = 1; i < corners.Length - 1; i++)
-                {
-                    triangles.Add(start);
-                    triangles.Add(start + i);
-                    triangles.Add(start + i + 1);
-                }
-            }
-            var mesh = new Mesh { name = "Casino Gable" };
-            mesh.SetVertices(vertices);
-            mesh.SetNormals(normals);
-            mesh.SetUVs(0, uvs);
-            mesh.SetTriangles(triangles, 0);
-            mesh.RecalculateBounds();
-            return mesh;
         }
 
         // ----- things that are copied while the game runs -----
@@ -485,7 +386,7 @@ namespace Mountain.EditorTools
             var machine = SlotMachine.All[index];
             var colours = new[] { new Color(0.62f, 0.4f, 0.06f), new Color(0.12f, 0.45f, 0.12f), new Color(0.08f, 0.24f, 0.55f), new Color(0.4f, 0.08f, 0.48f) };
             var paint = make($"Slot{index}", colours[index], 0.55f);
-            var slot = Child(root, machine.Name, at, 90f);          // its front faces into the room
+            var slot = Child(root, machine.NameTr, at, 90f);          // its front faces into the room
             Box(slot, paint, new Vector3(0f, 0.48f, 0f), new Vector3(1.1f, 0.96f, 0.62f));
             Box(slot, paint, new Vector3(0f, 1.52f, -0.05f), new Vector3(1.04f, 1.12f, 0.5f));
             Box(slot, gold, new Vector3(0f, 0.98f, 0.01f), new Vector3(1.14f, 0.07f, 0.66f));
@@ -493,9 +394,9 @@ namespace Mountain.EditorTools
             foreach (float y in new[] { 1.24f, 1.62f }) Box(slot, gold, new Vector3(0f, y, 0.23f), new Vector3(0.94f, 0.05f, 0.06f));
             foreach (float x in new[] { -0.45f, -0.145f, 0.145f, 0.45f }) Box(slot, gold, new Vector3(x, 1.43f, 0.225f), new Vector3(0.025f, 0.36f, 0.035f));
             Box(slot, darkWood, new Vector3(0f, 1.87f, 0.215f), new Vector3(0.94f, 0.3f, 0.03f));
-            Words(slot, machine.Name.ToUpper(new System.Globalization.CultureInfo("tr-TR")), new Vector3(0f, 1.9f, 0.24f), 180f, 0.115f, new Color(1f, 0.85f, 0.4f));
+            Words(slot, machine.NameTr.ToUpper(new System.Globalization.CultureInfo("tr-TR")), new Vector3(0f, 1.9f, 0.24f), 180f, 0.115f, new Color(1f, 0.85f, 0.4f));
             Words(slot, $"büyük ödül {machine.Top}x", new Vector3(0f, 1.78f, 0.24f), 180f, 0.065f);
-            var tray = Box(slot, gold, new Vector3(0f, 1.045f, 0.4f), new Vector3(0.66f, 0.03f, 0.22f));
+            Box(slot, gold, new Vector3(0f, 1.045f, 0.4f), new Vector3(0.66f, 0.03f, 0.22f));
             Box(slot, gold, new Vector3(0f, 1.075f, 0.505f), new Vector3(0.66f, 0.06f, 0.02f));
             Solid(slot, new Vector3(0f, 1.05f, 0f), new Vector3(1.16f, 2.1f, 0.66f), false);
 
@@ -507,8 +408,9 @@ namespace Mountain.EditorTools
             {
                 // The reel's place holds the symbol; the symbol alone moves up and down in it.
                 var window_ = Spot(slot, "Reel " + i, new Vector3((i - 1) * 0.295f, 1.43f, 0.225f));
-                Words(window_, machine.Symbols[i], Vector3.zero, 180f, 0.082f, new Color(0.1f, 0.05f, 0.2f));
+                Words(window_, machine.SymbolsTr[i], Vector3.zero, 180f, 0.082f, new Color(0.1f, 0.05f, 0.2f));
                 station.reels[i] = window_.GetComponentInChildren<TextMesh>();
+                if (station.reels[i].TryGetComponent<LocalizedSign>(out var reelSign)) Object.DestroyImmediate(reelSign);      // the machine writes the reels itself
             }
             var lever = Spot(slot, "Lever", new Vector3(0.62f, 1.22f, 0.02f));
             Box(lever, metal, new Vector3(0f, 0.24f, 0f), new Vector3(0.04f, 0.48f, 0.04f));
@@ -520,7 +422,7 @@ namespace Mountain.EditorTools
             station.lamps = lamps.ToArray();
             station.lampOn = bulbOn;
             station.lampOff = bulbOff;
-            PlaySeat(slot, new Vector3(0f, 0f, 0.96f), 180f, machine.Name, station);
+            PlaySeat(slot, new Vector3(0f, 0f, 0.96f), 180f, machine.NameTr, station);
         }
 
         // ----- roulette -----
@@ -646,6 +548,7 @@ namespace Mountain.EditorTools
             var shown = Spot(table, "Number Board", new Vector3(1.28f, TableTop + 0.28f, -0.468f));
             Words(shown, "-", Vector3.zero, 180f, 0.16f, new Color(1f, 0.85f, 0.35f));
             station.display = shown.GetComponentInChildren<TextMesh>();
+            if (station.display.TryGetComponent<LocalizedSign>(out var displaySign)) Object.DestroyImmediate(displaySign);       // the table writes the number itself
             station.betSpots = spots;
 
             PlaySeat(table, new Vector3(0.45f, 0f, 0.76f), 180f, "Rulet masası", station);

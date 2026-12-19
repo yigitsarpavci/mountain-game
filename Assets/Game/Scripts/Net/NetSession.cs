@@ -208,7 +208,9 @@ namespace Mountain
         }
 
         /// <summary>The other players as drawn here.</summary>
-        public IReadOnlyDictionary<ulong, RemoteRider> Others => remotes;
+        // The concrete type, so callers that walk .Values every frame (crowd, helicopter) get the struct
+        // enumerator instead of a boxed IEnumerator allocated on each foreach.
+        public Dictionary<ulong, RemoteRider> Others => remotes;
 
         /// <summary>Who is where, for logs and tests.</summary>
         public string Describe()
@@ -227,7 +229,7 @@ namespace Mountain
             if (phase == Phase.Starting) return;
             await Begin(GameSettings.T("Oyun kuruluyor…", "Setting up the game…"),
                         Phase.Hosting,
-                        GameSettings.T("Davet kodunu arkadaşlarınızla paylaşın", "Give your friends this code"),
+                        GameSettings.T("Kodu arkadaşlarına gönder", "Send this code to your friends"),
                         async () => await MultiplayerService.Instance.CreateSessionAsync(
                             new SessionOptions { MaxPlayers = MaxPlayers, IsPrivate = true }.WithRelayNetwork()));
         }
@@ -236,7 +238,7 @@ namespace Mountain
         {
             if (phase == Phase.Starting) return;
             code = (code ?? "").Trim().ToUpperInvariant();
-            if (code.Length < 4) { Status = GameSettings.T("Davet kodunu girin", "Type the code"); return; }
+            if (code.Length < 4) { Status = GameSettings.T("Davet kodunu yaz", "Enter the invite code"); return; }
             await Begin(GameSettings.T("Bağlanılıyor…", "Connecting…"),
                         Phase.Joined,
                         GameSettings.T("Bağlantı kuruldu", "Connected"),
@@ -297,7 +299,8 @@ namespace Mountain
             phase = Phase.Offline;
             Code = "";
             Status = status;
-            await StopSession();
+            try { await StopSession(); }
+            catch (Exception e) { Debug.LogWarning("Online stop: " + e.Message); }
             if (this && phase == Phase.Offline) Status = status;
         }
 
@@ -310,6 +313,7 @@ namespace Mountain
         async Task StopSessionNow()
         {
             UnregisterHandlers();
+            LiftLine.SharedTime = -1d;
             warnedVersion = false;
             nameSent = false;
             steppedAside = false;
@@ -358,6 +362,7 @@ namespace Mountain
             if (instance != this) return;
             sessionGen++;
             UnregisterHandlers();
+            LiftLine.SharedTime = -1d;
             if (manager)
             {
                 manager.OnClientDisconnectCallback -= OnDisconnected;
@@ -387,8 +392,8 @@ namespace Mountain
             string text = all.ToString();
             Debug.LogWarning("Online reason: " + text);
             if (text.Contains("project", StringComparison.OrdinalIgnoreCase) && text.Contains("id", StringComparison.OrdinalIgnoreCase))
-                return GameSettings.T("Oyun Unity Cloud'a bağlı değil (proje kimliği yok)", "The game is not linked to Unity Cloud (no project id)");
-            if (e is SessionException) return GameSettings.T("Oturum bulunamadı ya da dolu: kodu kontrol edin", "Session not found or full: check the code");
+                return GameSettings.T("Çevrimiçi oyun şu an kapalı", "Online play is unavailable");
+            if (e is SessionException) return GameSettings.T("Oyun bulunamadı ya da dolu", "Game not found or full");
             return GameSettings.T("Bağlanamadı: ", "Could not connect: ") + (e.InnerException ?? e).Message;
         }
 
@@ -440,7 +445,7 @@ namespace Mountain
                 if (manager.ShutdownInProgress) return;
                 if (client == manager.LocalClientId)
                 {
-                    LeaveSaying(GameSettings.T("Oyun kapandı ya da bağlantı koptu", "The game closed or the connection dropped"));
+                    LeaveSaying(GameSettings.T("Bağlantı koptu", "Connection lost"));
                     return;
                 }
                 Drop(client);
@@ -458,7 +463,7 @@ namespace Mountain
             else if (phase == Phase.Joined && (client == manager.LocalClientId || client == NetworkManager.ServerClientId))
             {
                 // Lost the host.
-                LeaveSaying(GameSettings.T("Oyun kapandı ya da bağlantı koptu", "The game closed or the connection dropped"));
+                LeaveSaying(GameSettings.T("Bağlantı koptu", "Connection lost"));
             }
         }
 
@@ -482,7 +487,7 @@ namespace Mountain
             if (lostFor > 4f)
             {
                 lostFor = 0f;
-                LeaveSaying(GameSettings.T("Oyun kapandı ya da bağlantı koptu", "The game closed or the connection dropped"));
+                LeaveSaying(GameSettings.T("Bağlantı koptu", "Connection lost"));
                 return;
             }
             if (!Online || !manager || !manager.IsListening) return;
@@ -574,7 +579,7 @@ namespace Mountain
             if (own.Body && own.Body.linearVelocity.sqrMagnitude > 0.25f) return;
             if (!SomeoneAt(own.transform.position, 1.2f)) return;
             var at = own.transform.position + own.transform.right * Party.Beside();
-            at.y = Mathf.Max(MountainShape.Height(at.x, at.z), own.transform.position.y) + 0.1f;
+            at.y = Mathf.Max(SnowSurface.HeightAt(at.x, at.z), own.transform.position.y) + 0.1f;
             own.PlaceAt(at, own.Heading);
         }
 
@@ -635,8 +640,8 @@ namespace Mountain
             if (warnedVersion) return;
             warnedVersion = true;
             string message = who == ulong.MaxValue
-                ? GameSettings.T("Bir arkadaşınızın oyun sürümü farklı", "A friend has a different game version")
-                : GameSettings.T($"{NameOf(who)} farklı bir oyun sürümü kullanıyor", $"{NameOf(who)} has a different game version");
+                ? GameSettings.T("Arkadaşının sürümü farklı", "A friend is on a different version")
+                : GameSettings.T($"{NameOf(who)} farklı bir sürümde", $"{NameOf(who)} is on a different version");
             Status = message;
             FindAnyObjectByType<InteractionSystem>()?.Say(message);
         }

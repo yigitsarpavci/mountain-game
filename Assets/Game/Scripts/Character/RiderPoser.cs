@@ -16,6 +16,7 @@ namespace Mountain
         public bool Chair;          // sitting on a chairlift, which has a bar and a footrest
         public float Bar;           // 0..1, how far down the chairlift's safety bar is
         public bool Sledging, Mounted;      // sitting on a sledge; astride a horse
+        public float BodyScale;     // how big the drawn body is (RiderStyle height, an NPC's size); 0 = not told, 1. Seats, handlebars and stirrups are built at 1 m, so their anchors are divided by it
         public float Bounce;                // the horse's back rising and falling, m
         public float Wing;          // 0..1, hands up on the wing's toggles
         public float Fly;           // 0..1, in the wingsuit: arms and legs spread to fill its wings
@@ -23,6 +24,7 @@ namespace Mountain
         public float Hold;          // 0..1, something held in the right hand
         public float Sip;           // 0..1, how far that hand is toward the mouth
         public bool Eating;         // what is held is food: lean in to the bite, not back as to a cup
+        public bool Stick;          // what is held is a stick over a fire: its far end comes to the mouth, not the fist
         public float Chew;          // 0..1, the jaw working after a bite
         public float Tuck, Walk, Push, Brake, Air, Grab;
         public float Edge;          // -1..1
@@ -37,6 +39,8 @@ namespace Mountain
         public float Breath;        // radians round one breath; the chest and shoulders rise and fall
         public float PushPhase;     // 0..1, one pole plant and skate cycle
         public float Herringbone;   // 0..1, climbing a slope on skis in a V stance
+        public float Poleless;      // 0..1, the poles have been let go of
+        public float SideStep;      // 0..1, climbing side on without poles, uphill to the left
         public Vector3 Grip;        // where a drag lift's pole is held, in the body's space (zero: DragGrip)
 
         // What the moment adds on top of the pose, from how the body is really moving (see BodyDynamics).
@@ -59,6 +63,34 @@ namespace Mountain
         public Gesture Gesture;     // something done with the arms in passing
         public float Act;           // 0..1, how far into the gesture
         public float Idle;          // radians, a slow clock for weight shifts and glances (wraps at RiderPoser.IdleWrap)
+
+        // Richer skiing, air, butter and rail cues (all default to 0 / None so existing callers stay unchanged).
+        public GrabKind GrabStyle;  // which grab when Grab > 0 (None defaults to Safety)
+        public float Tweak;         // 0..1, grab style/tweak intensity growing as a grab is held
+        public float WindUp;        // -1..1, pre-spin shoulder lead/coil (positive = winding right)
+        public float SlowSpin;      // 0..1, arms opening wide in the air to check/slow rotation
+        public float SpotYaw;       // deg, head turning toward the upcoming landing heading
+        public float SpotPitch;     // deg, head pitching down to spot the landing snow
+        public float Pop;           // -1..1, pre-jump crouch/load (< 0) then explosive takeoff extension (> 0)
+        public float Landing;       // 0..1, landing impact absorption severity
+        public float Bump;          // 0..1, bump absorption share (legs fold under a steadier upper body)
+        public float Unstable;      // 0..1, balance wobble on snow/air (arms flare and mini-windmill)
+        public float Press;         // -1..1, butter/press weight shift (-1 tail .. +1 nose)
+        public float RailWobble;    // -1..1, active side-to-side balance wobble on a rail or box
+        public float RailSwitch;    // 0..1, mid-switch-up hop and quick pivot on a rail
+
+        // Section A rider realism cues (all default to 0 so existing callers and tests stay unchanged).
+        public float Unweight;      // 0..1, turn-initiation up-unweighting / extension during edge change
+        public float Skid;          // 0..1, skidding/pivoting vs clean rail carving
+        public float Fatigue;       // 0..1, tired rider: more upright stance, heavier breathing, tired arms
+        public float SkiBoots;      // 0..1, walking in stiff alpine ski boots (locked ankles, clunky waddle)
+        public float Ice;           // 0..1, on an ice wall with an axe in each hand
+        public float IceCycle;      // strokes there, 0..1 round
+        public float IceTilt;       // how far the wall goes in for each metre up
+        public float ShoulderCarry; // 0..1, carrying skis resting over the right shoulder
+        public float GoggleWipe;    // 0..1, right hand wiping snow off the goggles
+        public float OwnEyes;       // 0..1, seen from the rider's own eyes: the hands are held where they show
+        public float BindingClick;  // 0..1, stepping left/right boot down to click into ski bindings
     }
 
     /// <summary>Joint positions in the rider's own space: y = 0 is the snow, z is forward.</summary>
@@ -90,9 +122,9 @@ namespace Mountain
     /// </summary>
     public struct BodyDynamics
     {
-        public const float MostLag = 0.12f, MostHandLag = 0.14f;
+        public const float MostLag = 0.15f, MostHandLag = 0.19f;
         const float Stiffness = 90f, Damping = 10.5f, HandStiffness = 52f, HandDamping = 6f;
-        static readonly Vector3 LagPerAccel = new(0.005f, 0.006f, 0.008f), HandPerAccel = new(0.006f, 0.008f, 0.009f);
+        static readonly Vector3 LagPerAccel = new(0.007f, 0.008f, 0.010f), HandPerAccel = new(0.009f, 0.012f, 0.013f);
 
         public Vector3 Lag, HandLag;        // m, in the rider's space
         Vector3 lagSpeed, handSpeed, lastVelocity, pushed, felt;
@@ -151,16 +183,23 @@ namespace Mountain
     /// </summary>
     public struct PolePlanter
     {
-        public const float Duration = 0.45f;                // one whole plant, s
-        public const float Starts = 0.35f, Ends = 0.15f;    // edge at which a turn begins, and is over
-        public const float LongestWait = 0.15f;             // how late a plant may still start, s
+        public const float Duration = 0.62f;                // one whole plant, s
+        public const float Touches = 0.36f;                 // how far through it the tip meets the snow
+        public const float Starts = 0.2f, Ends = 0.1f;      // edge at which a turn begins, and is over
+        public const float LongestWait = 0.2f;              // how late a plant may still start, s
 
         public float Plant;     // 0..1 through the plant; 0 = none
         public float Side;      // which pole, -1 left or 1 right
         float turn, waiting, waited;
 
+        /// <summary>How long the tip stays in the snow, as a share of the plant: until the skier has gone by it.</summary>
+        public static float Stay(float metresPerSecond) => Mathf.Clamp(0.74f / (Mathf.Max(metresPerSecond, 1f) * Duration), 0.05f, 0.3f);
+
         /// <param name="allowed">Whether this is skiing in which poles are planted at all.</param>
-        public void Step(float edge, bool allowed, float dt)
+        public void Step(float edge, bool allowed, float dt) => Step(edge, allowed, dt, 0f);
+
+        /// <param name="fatigue">0..1 rider fatigue: slows pole plant cadence smoothly when tired.</param>
+        public void Step(float edge, bool allowed, float dt, float fatigue)
         {
             if (!allowed) waiting = 0f;
             else if (Mathf.Abs(edge) > Starts)
@@ -179,7 +218,10 @@ namespace Mountain
             }
             if (Plant > 0f)
             {
-                Plant += dt / Duration;
+                float dur = Duration * (1f + 0.35f * Mathf.Clamp01(fatigue));
+                // A quick turn the other way: the arm hurries home, so the other pole comes in time.
+                if (waiting != 0f) dur *= 0.5f;
+                Plant += dt / dur;
                 if (Plant >= 1f) Plant = 0f;
             }
         }
@@ -197,10 +239,18 @@ namespace Mountain
         const float Tau = Mathf.PI * 2f;
 
         public const float HockeyAngle = 76f;
-        public const float PoleLength = 1.12f, SnowLine = 0.03f;
+        public const float PoleLength = 1.12f;
+        /// <summary>How far above the tip the modelled basket sits, m (rider_gear: 1.04 of 1.20 m, squeezed 0.933).</summary>
+        public const float BasketRise = 0.149f;
+        /// <summary>The lowest a planted tip goes on hard snow, relative to the surface (negative = into the snow), m.
+        /// The spike bites a few cm; powder lets it go deeper (see <see cref="PlantFloor"/>).</summary>
+        public const float SnowLine = -0.05f;
+        /// <summary>Where a planted tip rests relative to the surface: SnowLine on hard snow, deeper in powder by the
+        /// sink depth until the basket rests on the surface (tip = -BasketRise).</summary>
+        public static float PlantFloor(float sink) => -Mathf.Min(BasketRise, -SnowLine + Mathf.Max(0f, sink));
         // A pole plant: where the tip touches, as an angle from straight ahead out to its own
         // side, and the steepest the pole may stand, deg.
-        const float PlantHeading = 58f, SteepestPlant = 58f, PlantDepth = 0f;
+        const float PlantHeading = 26.5f, LeaveHeading = 138f, SteepestPlant = 77f, PlantDepth = 0f;
         public const float IdleWrap = Tau * 100f;      // the idle clock's period: every rate on it is a multiple of 0.01
 
         /// <summary>The ATV's handlebar: the middle it turns about, and how far out each grip is.</summary>
@@ -220,22 +270,38 @@ namespace Mountain
             var pose = Posed(i);
             Shift(ref pose, i);
             Inertia(ref pose, i);
+            Lively(ref pose, i);
+            SeenOnBoard(ref pose, i);
             Glance(ref pose, i);
             Hillside(ref pose, i);
             if (i.Hold > 0.01f) HandToMouth(ref pose, i);
             if (i.Act > 0.01f && i.Gesture != Gesture.None) Gesturing(ref pose, i);
+            if (i.GoggleWipe > 0.001f) WipeGoggles(ref pose, i);
             // Standing, a pole is rigid and full length. Sitting down, taking a rope or climbing
             // it is carried some other way: that hand-over is eased, since switching at one
             // instant snapped the pole's length as the body passed halfway onto a seat.
             float rigid = PoleHeld(i);
             if (i.Skiing && !i.Board && rigid > 0f)
             {
-                var keptL = KeepPole(pose.HandL, ClearBody(pose.HandL, pose.PoleTipL, -1f, pose));
-                var keptR = KeepPole(pose.HandR, ClearBody(pose.HandR, pose.PoleTipR, 1f, pose));
+                var keptL = KeepOnSnow(pose.HandL, pose.PoleTipL, KeepPole(pose.HandL, ClearBody(pose.HandL, pose.PoleTipL, -1f, pose)));
+                var keptR = KeepOnSnow(pose.HandR, pose.PoleTipR, KeepPole(pose.HandR, ClearBody(pose.HandR, pose.PoleTipR, 1f, pose)));
                 pose.PoleTipL = Vector3.Lerp(pose.PoleTipL, keptL, rigid);
                 pose.PoleTipR = Vector3.Lerp(pose.PoleTipR, keptR, rigid);
             }
             return pose;
+        }
+
+        /// <summary>A tip that rested on the snow stays on it when the body push-out swings the pole aside
+        /// (a hard carve pushed a planted tip 2-3 cm up into the air): slide it along the pole's reach back to the snow.</summary>
+        static Vector3 KeepOnSnow(Vector3 hand, Vector3 before, Vector3 kept)
+        {
+            if (before.y > SnowLine + 0.01f || kept.y <= SnowLine + 1e-4f) return kept;
+            float drop = hand.y - SnowLine;
+            float reach = Mathf.Sqrt(Mathf.Max(0f, PoleLength * PoleLength - drop * drop));
+            var flat = new Vector3(kept.x - hand.x, 0f, kept.z - hand.z);
+            if (flat.sqrMagnitude < 1e-6f) return kept;
+            flat = flat.normalized * reach;
+            return new Vector3(hand.x + flat.x, SnowLine, hand.z + flat.z);
         }
 
         /// <summary>1 while the poles are held as poles, easing to 0 as the body sits, takes a rope or climbs.</summary>
@@ -310,18 +376,23 @@ namespace Mountain
             if (s < 0.01f || i.Sit > 0.01f || i.Mounted || i.Sledging || i.Atv || i.Wing > 0.5f
                 || i.Rope > 0.5f || i.Drag > 0.5f) return;
             float w = Mathf.Sin(i.Idle * 0.31f) * 0.75f + Mathf.Sin(i.Idle * 0.13f + 2f) * 0.25f;     // + = on the right leg
-            var hips = new Vector3(w * 0.045f, -Mathf.Abs(w) * 0.012f, 0f) * s;
+            var hips = new Vector3(w * 0.058f, -Mathf.Abs(w) * 0.015f, 0f) * s;
             p.Hip += hips;
             p.HipL += hips + Vector3.down * (Mathf.Max(0f, w) * 0.022f * s);
             p.HipR += hips + Vector3.down * (Mathf.Max(0f, -w) * 0.022f * s);
-            p.KneeL = SolveJoint(p.HipL, p.FootL, Thigh, Shin, p.KneeHint);
-            p.KneeR = SolveJoint(p.HipR, p.FootR, Thigh, Shin, p.KneeHint);
+            // The unweighted knee softens slightly forward as weight settles onto the standing leg.
+            var kneeHintL = p.KneeHint + new Vector3(0f, 0f, Mathf.Max(0f, w) * 0.18f * s);
+            var kneeHintR = p.KneeHint + new Vector3(0f, 0f, Mathf.Max(0f, -w) * 0.18f * s);
+            p.KneeL = SolveJoint(p.HipL, p.FootL, Thigh, Shin, kneeHintL);
+            p.KneeR = SolveJoint(p.HipR, p.FootR, Thigh, Shin, kneeHintR);
             var upper = hips * 0.55f;
             var tilt = Vector3.up * (w * 0.012f * s);
             p.Chest += upper; p.Head += upper;
             p.ShoulderL += upper + tilt; p.ShoulderR += upper - tilt;
             p.ElbowL += upper + tilt; p.ElbowR += upper - tilt;
-            Rehand(ref p, i, p.HandL + upper * 0.8f, p.HandR + upper * 0.8f);
+            // Subtle natural hand relaxation / occasional weight-shift drift while standing on skis.
+            var sway = i.Skiing && !i.Board ? new Vector3(w * 0.018f, -0.015f, -0.012f * Mathf.Sin(i.Idle * 0.47f)) * s : Vector3.zero;
+            Rehand(ref p, i, p.HandL + upper * 0.8f + sway, p.HandR + upper * 0.8f + sway);
         }
 
         /// <summary>
@@ -347,12 +418,13 @@ namespace Mountain
         }
 
         /// <summary>
-        /// Where the head looks: into a turn, round ahead of a spin, and, standing about,
-        /// slowly from one thing to the next.
+        /// Where the head looks: into a turn, round ahead of a spin, spotting a landing in the
+        /// last part of a rotation, and, standing about, slowly from one thing to the next.
         /// </summary>
         static void Glance(ref RiderPose p, in PoseInput i)
         {
-            float yaw = i.Look + i.Turn * 22f + i.Spin * 48f * i.Air, pitch = 0f;
+            float yaw = i.Look + i.Turn * 22f + (i.Spin * 48f + i.WindUp * 26f) * i.Air + i.SpotYaw * i.Air;
+            float pitch = i.SpotPitch * i.Air;
             if (i.Still > 0.001f)
             {
                 yaw += i.Still * (Mathf.Sin(i.Idle * 0.23f) * 30f + Mathf.Sin(i.Idle * 0.61f + 1.3f) * 14f);
@@ -364,6 +436,7 @@ namespace Mountain
             if (Mathf.Abs(yaw) >= 0.01f || Mathf.Abs(pitch) >= 0.01f)
             {
                 yaw = Mathf.Clamp(yaw, -80f, 80f);
+                pitch = Mathf.Clamp(pitch, -45f, 55f);
                 var flat = Vector3.ProjectOnPlane(p.Gaze, Vector3.up);
                 var right = flat.sqrMagnitude > 1e-4f ? Vector3.Cross(Vector3.up, flat.normalized) : Vector3.right;
                 p.Gaze = Quaternion.AngleAxis(yaw, Vector3.up) * (Quaternion.AngleAxis(pitch, right) * p.Gaze);
@@ -557,8 +630,8 @@ namespace Mountain
         {
             if (!i.Skiing || i.Pitch < 0.01f || i.Sit > 0f || i.Board || i.Drag > 0.999f) return;
             float amount = i.Pitch * (1f - i.Tuck * 0.7f) * (1f - Mathf.Clamp01(i.Drag));
-            var drop = new Vector3(0f, -0.065f, 0.045f) * amount;
-            var upper = drop + new Vector3(0f, -0.02f, 0.09f) * amount;
+            var drop = new Vector3(0f, -0.035f, 0.04f) * amount;
+            var upper = drop + new Vector3(0f, -0.012f, 0.075f) * amount;
             p.Hip += drop; p.HipL += drop; p.HipR += drop;
             p.Chest += upper; p.Head += upper;
             p.ShoulderL += upper; p.ShoulderR += upper;
@@ -576,32 +649,52 @@ namespace Mountain
 
         /// <summary>
         /// The legs take up the shocks: the hips sink (or rise) while the feet stay where
-        /// they are, the knees follow, and the upper body folds forward a little as it drops.
+        /// they are, the knees follow, and the upper body folds forward proportionally on landings
+        /// while staying level and quiet over bumps.
         /// </summary>
         static void Absorb(ref RiderPose p, in PoseInput i)
         {
-            if (Mathf.Abs(i.Compress) < 0.002f || i.Sit > 0f || i.Mounted || i.Sledging || i.Atv) return;
+            float land = Mathf.Clamp01(i.Landing);
+            if ((Mathf.Abs(i.Compress) < 0.002f && land < 0.005f) || i.Sit > 0f || i.Mounted || i.Sledging || i.Atv) return;
+            float bump = Mathf.Clamp01(i.Bump) * (1f - land);
             float give = i.Drag > 0.5f
                 ? Mathf.Clamp(i.Compress, -0.025f, 0.08f)
-                : Mathf.Clamp(i.Compress, -LegSpring.MostStretch, LegSpring.MostGive);
+                : Mathf.Clamp(i.Compress + land * 0.06f, -LegSpring.MostStretch, LegSpring.MostGive + 0.04f);
             // Never so low that the knees would have to fold into the snow.
             float lowest = Mathf.Max(p.FootL.y, p.FootR.y) + 0.34f;
             give = Mathf.Min(give, Mathf.Max(0f, p.Hip.y - lowest));
             var drop = Vector3.down * give;
-            var fold = new Vector3(0f, 0f, Mathf.Max(0f, give) * 0.45f);
+            // Over bumps the legs fold while the trunk stays upright and level; on a heavy
+            // landing the torso folds forward proportionally to absorb the impact.
+            float foldFactor = Mathf.Lerp(0.45f, 0.18f, bump) + land * 0.38f;
+            var fold = new Vector3(0f, bump * Mathf.Max(0f, give) * 0.26f, Mathf.Max(0f, give) * foldFactor);
             p.Hip += drop; p.HipL += drop; p.HipR += drop;
             var upper = drop + fold;
-            p.Chest += upper; p.Head += upper;
+            p.Chest += upper; p.Head += upper + Vector3.up * (bump * Mathf.Max(0f, give) * 0.08f);
             p.ShoulderL += upper; p.ShoulderR += upper;
             p.ElbowL += upper; p.ElbowR += upper;
-            // Hands ride a little steadier than the body, and reach forward and up for balance
-            // as the legs fold (unless they are holding on to a lift).
-            var balance = i.Rope > 0.5f || i.Drag > 0.5f ? Vector3.zero : new Vector3(0f, 0.3f, 0.45f) * Mathf.Max(0f, give);
+            // Keep torso length intact when bump leveling lifts the chest slightly relative to hips.
+            if (bump > 0.01f && give > 0f)
+            {
+                var spine = p.Chest - p.Hip;
+                if (spine.sqrMagnitude > 1e-6f)
+                {
+                    var fix = p.Hip + spine.normalized * Torso - p.Chest;
+                    p.Chest += fix; p.Head += fix;
+                    p.ShoulderL += fix; p.ShoulderR += fix;
+                    p.ElbowL += fix; p.ElbowR += fix;
+                }
+            }
+            // Hands ride a little steadier than the body, and flare forward/wide on a heavy landing.
+            var balance = i.Rope > 0.5f || i.Drag > 0.5f
+                ? Vector3.zero
+                : new Vector3(0f, 0.3f, 0.45f) * Mathf.Max(0f, give);
+            var landFlare = i.Rope > 0.5f || i.Drag > 0.5f ? 0f : land * 0.14f;
             var oldL = p.HandL; var oldR = p.HandR;
             bool leftOnDrag = i.Drag > 0.5f && !i.Platter && i.DragSide > 0f;
             bool rightOnDrag = i.Drag > 0.5f && (i.Platter || i.DragSide <= 0f);
-            if (!leftOnDrag) p.HandL += upper * 0.7f + balance;
-            if (!rightOnDrag) p.HandR += upper * 0.7f + balance;      // the pole hand stays on the pole
+            if (!leftOnDrag) p.HandL += upper * 0.7f + balance + new Vector3(-landFlare, land * 0.04f, land * 0.08f);
+            if (!rightOnDrag) p.HandR += upper * 0.7f + balance + new Vector3(landFlare, land * 0.04f, land * 0.08f);
             p.ElbowL = SolveJoint(p.ShoulderL, p.HandL = Reach(p.ShoulderL, p.HandL), UpperArm, ForeArm, p.ElbowL - p.ShoulderL);
             p.ElbowR = SolveJoint(p.ShoulderR, p.HandR = Reach(p.ShoulderR, p.HandR), UpperArm, ForeArm, p.ElbowR - p.ShoulderR);
             p.PoleTipL += p.HandL - oldL;
@@ -610,37 +703,65 @@ namespace Mountain
             p.KneeR = SolveJoint(p.HipR, p.FootR, Thigh, Shin, p.KneeHint);
         }
 
-        /// <summary>Nobody holds quite still: the chest lifts with each breath, and the head with it.</summary>
+        /// <summary>Nobody holds quite still: the chest lifts with each breath, and heavier when fatigued.</summary>
         static void Breathe(ref RiderPose p, in PoseInput i)
         {
             if (i.Breath == 0f) return;
-            float rise = Mathf.Sin(i.Breath) * 0.007f;
-            var up = Vector3.up * rise;
+            float fatigue = Mathf.Clamp01(i.Fatigue);
+            float s = Mathf.Sin(i.Breath);
+            float rise = s * (0.007f * (1f + 1.45f * fatigue));
+            var up = new Vector3(0f, rise, s * 0.0045f * fatigue);
             p.Chest += up;
             p.ShoulderL += up * 1.25f;
             p.ShoulderR += up * 1.25f;
-            p.Head += up;
+            p.Head += new Vector3(0f, rise, 0f);
             p.ElbowL += up * 0.5f;
             p.ElbowR += up * 0.5f;
         }
 
+        /// <summary>Right hand sweeps left-to-right across the goggles to clear snow buildup.</summary>
+        static void WipeGoggles(ref RiderPose p, in PoseInput i)
+        {
+            if (i.Sit > 0.5f || i.Atv || i.Mounted || i.Sledging || i.Grab > 0.2f || i.Hold > 0.2f) return;
+            float t = Mathf.Clamp01(i.GoggleWipe);
+            float lift = Mathf.SmoothStep(0f, 1f, t / 0.24f) * (1f - Mathf.SmoothStep(0f, 1f, (t - 0.78f) / 0.22f));
+            if (lift <= 0.001f) return;
+
+            var flat = Vector3.ProjectOnPlane(p.Gaze, Vector3.up);
+            var fwd = flat.sqrMagnitude > 1e-4f ? flat.normalized : Vector3.forward;
+            var across = Vector3.Cross(Vector3.up, fwd);
+            float sweep = Mathf.Lerp(-0.085f, 0.095f, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.22f, 0.78f, t)));
+            var target = p.Head + across * sweep + fwd * 0.145f + Vector3.up * 0.006f;
+
+            p.Gaze = Quaternion.AngleAxis(8f * lift, across) * p.Gaze;
+            var was = p.HandR;
+            var bend = Vector3.Lerp(BendOf(p.ElbowR - p.ShoulderR, was - p.ShoulderR, 1f), (across * 0.85f + Vector3.down * 0.45f + fwd * 0.25f).normalized, lift);
+            p.HandR = Reach(p.ShoulderR, Vector3.Lerp(was, target, lift));
+            p.ElbowR = SolveJoint(p.ShoulderR, p.HandR, UpperArm, ForeArm, bend);
+            p.PoleTipR += p.HandR - was;
+        }
+
         /// <summary>Ground covered in one full 2-step walk/run cycle, m, matching FootStride so planted feet do not slide.</summary>
-        public static float WalkCycleDistance(float walk, float run)
+        public static float WalkCycleDistance(float walk, float run) => WalkCycleDistance(walk, run, 0f);
+
+        /// <summary>Walk cycle distance accounting for stiff ski boots (shorter clunky steps).</summary>
+        public static float WalkCycleDistance(float walk, float run, float skiBoots)
         {
             float r = Mathf.Clamp01(run);
-            float length = Mathf.Lerp(0.4f, 0.5f, r);
+            float length = Mathf.Lerp(0.4f, 0.5f, r) * Mathf.Lerp(1f, 0.80f, Mathf.Clamp01(skiBoots));
             float duty = Mathf.Lerp(0.60f, 0.32f, r);
             float scale = Mathf.Max(0.35f, Mathf.Clamp01(walk));
             return 2f * length * scale / duty;
         }
 
         /// <summary>One foot's offset through a walk/run cycle (u = 0 is touchdown, u in [0, duty] is constant-speed stance).</summary>
-        static Vector3 FootStride(float u, float run, float walk)
+        static Vector3 FootStride(float u, float run, float walk, float skiBoots = 0f)
         {
             float r = Mathf.Clamp01(run);
-            float length = Mathf.Lerp(0.4f, 0.5f, r);
+            float boots = Mathf.Clamp01(skiBoots);
+            float length = Mathf.Lerp(0.4f, 0.5f, r) * Mathf.Lerp(1f, 0.80f, boots);
             float duty = Mathf.Lerp(0.60f, 0.32f, r);
-            float raise = Mathf.Lerp(0.125f, 0.36f, r);
+            float raise = Mathf.Lerp(0.125f, 0.36f, r) * Mathf.Lerp(1f, 1.05f, boots);   // stiff boots: a shuffle, knees not hauled up into the coat
             float y, z;
             if (u <= duty)
             {
@@ -710,7 +831,9 @@ namespace Mountain
             // Gear carried in the right hand holds only that arm still: the left swings freely.
             // (Both used to be held back, and the free arm hung like a straight stick.)
             float amount = i.Walk;
-            float amountR = i.Walk * (1f - i.HandCarry * 0.6f);
+            float rightCarry = Mathf.Clamp01(Mathf.Max(i.HandCarry, i.ShoulderCarry));
+            float amountR = i.Walk * (1f - rightCarry * 0.65f);
+            float boots = Mathf.Clamp01(i.SkiBoots);
             // swing = -1 as the left heel strikes (left foot ahead), over = -1 at the middle of the
             // right foot's stance (left foot passing in the air). These were the other way round,
             // half a step out: the left shoulder came forward with the left foot while the left
@@ -719,7 +842,7 @@ namespace Mountain
             float run = Mathf.Clamp01(i.Run);
             // The shoulders turn with the arms, against the legs: right shoulder forward as the left
             // foot reaches out (about 7 degrees walking).
-            float twist = swing * (7f + 7f * run) * i.Walk;
+            float twist = swing * (9f + 8f * run) * i.Walk;
             p.Twist += twist;
             // The shoulder line also tips against the pelvis (the hip of the swinging leg drops,
             // its shoulder rises), and the trunk nods a little at each push-off: without these
@@ -729,7 +852,7 @@ namespace Mountain
             Vector3 Turn(Vector3 v) => chest + shoulders * (v - chest);
             p.ShoulderL = Turn(p.ShoulderL);
             p.ShoulderR = Turn(p.ShoulderR);
-            float nod = (0.5f - 0.5f * Mathf.Cos(i.WalkPhase * 2f)) * Mathf.Lerp(0.014f, 0.03f, run) * i.Walk;
+            float nod = (0.5f - 0.5f * Mathf.Cos(i.WalkPhase * 2f)) * Mathf.Lerp(0.019f, 0.036f, run) * i.Walk;
             var trunk = new Vector3(-over * Mathf.Lerp(0.011f, 0.006f, run) * i.Walk, 0f, nod);
             p.Chest += trunk;
             p.ShoulderL += trunk;
@@ -738,7 +861,8 @@ namespace Mountain
             p.Head += trunk * 0.6f;
 
             // Hips: toward the foot that is down, and turning the other way from the shoulders.
-            var sway = new Vector3(-over * Mathf.Lerp(0.024f, 0.012f, run) * i.Walk, 0f, 0f);
+            // In stiff ski boots the locked ankles create a distinct side-to-side waddle.
+            var sway = new Vector3(-over * (Mathf.Lerp(0.024f, 0.012f, run) + 0.018f * boots) * i.Walk, 0f, 0f);
             // The hip of the leg reaching forward goes forward with it (about 5 degrees), and the
             // hip of the leg in the air drops (pelvic list, about 4 degrees).
             var hips = Quaternion.Euler(0f, -swing * (5f + 4f * run) * i.Walk, -over * Mathf.Lerp(4f, 2f, run) * i.Walk);
@@ -757,13 +881,13 @@ namespace Mountain
             // and the hand trails the forearm again: three parts moving one after another rather
             // than one stiff rod. Each person swings a little more or less, bent a little more or less.
             float style = Mathf.Clamp(i.Style, -1f, 1f);
-            float reach = 1f + 0.22f * style;
+            float reach = (1f + 0.22f * style) * (1f - 0.18f * boots);
             Vector3 Arm(Vector3 shoulder, float side, float s, float sFore, out Vector3 bend)
             {
                 // The arm goes back further than it comes forward, as a runner's does.
                 // Walking, the arm swings about 15 degrees forward and 25 back of a line hanging just
                 // behind the hip (gait studies), so the hand never punches out ahead like a march.
-                float angle = (s > 0f ? s * Mathf.Lerp(15f, 33f, run) : s * Mathf.Lerp(24f, 48f, run)) * reach - Mathf.Lerp(3f, 2f, run);
+                float angle = (s > 0f ? s * Mathf.Lerp(19f, 37f, run) : s * Mathf.Lerp(28f, 52f, run)) * reach - Mathf.Lerp(3f, 2f, run);
                 // Running the elbow is folded to about a right angle, closing as the hand comes up
                 // and opening as the arm drives back.
                 // Walking the elbow never straightens: about 25 degrees behind, 55 in front, the
@@ -792,10 +916,13 @@ namespace Mountain
             float handSwing = Mathf.Sin(armPhase - Mathf.Lerp(0.95f, 0.6f, run));
             float relaxed = Mathf.Lerp(10f, 4f, run);
             p.WristL = (relaxed + handSwing * Mathf.Lerp(12f, 8f, run)) * amount;
-            p.WristR = (relaxed - handSwing * Mathf.Lerp(12f, 8f, run)) * amount * (1f - i.HandCarry);
+            p.WristR = (relaxed - handSwing * Mathf.Lerp(12f, 8f, run)) * amount * (1f - rightCarry);
         }
 
         /// <summary>The right hand carries something at chest height and lifts it to the mouth.</summary>
+        /// <summary>Wrist to the middle of a closed glove's grip, m.</summary>
+        public const float FingerReach = 0.08f;
+
         static void HandToMouth(ref RiderPose p, in PoseInput i)
         {
             // The head tips back to meet the cup, and the chest leans back a little with it.
@@ -833,14 +960,24 @@ namespace Mountain
             }
             var flat = Vector3.ProjectOnPlane(p.Gaze, Vector3.up);
             var across = flat.sqrMagnitude > 1e-4f ? Vector3.Cross(Vector3.up, flat.normalized) : Vector3.right;
-            p.Gaze = Quaternion.AngleAxis(-18f * tip, across) * p.Gaze;
+            p.Gaze = Quaternion.AngleAxis(i.Stick ? 4f * tip + 3f * i.Chew : -18f * tip, across) * p.Gaze;
             var low = new Vector3(0.27f, p.Hip.y + 0.25f, p.Hip.z + 0.34f);
             var mouth = p.Head + p.Gaze * 0.17f + new Vector3(0.035f, -0.1f, 0f);
-            var held = Vector3.Lerp(low, mouth, i.Sip);
-            var hand = Reach(p.ShoulderR, Vector3.Lerp(p.HandR, held, i.Hold));
+            // Where the held thing goes (glass, mug, cigarette); the wrist stands back from it by the
+            // length of the fingers, along the forearm, because the thing sits in the closed fingers
+            // (RiderAnimator.HoldInGlove) and not at the wrist.
+            if (i.Stick) mouth += new Vector3(0.13f, -0.09f, 0.12f);
+            var held = Vector3.Lerp(low, mouth, i.Sip) + new Vector3(-0.01f, 0.045f, 0.045f);
+            var off = Vector3.zero;
+            var hand = p.HandR;
+            for (int k = 0; k < 2; k++)
+            {
+                hand = Reach(p.ShoulderR, Vector3.Lerp(p.HandR, held - off, i.Hold));
+                p.ElbowR = SolveJoint(p.ShoulderR, hand, UpperArm, ForeArm, new Vector3(0.7f, -0.8f, 0.1f));
+                var f = hand - p.ElbowR;
+                if (f.sqrMagnitude > 1e-6f) off = f.normalized * FingerReach;
+            }
             p.HandR = hand;
-            // The elbow drops and swings out as the hand comes up.
-            p.ElbowR = SolveJoint(p.ShoulderR, hand, UpperArm, ForeArm, new Vector3(0.7f, -0.8f, 0.1f));
         }
 
         static RiderPose Body(in PoseInput i)
@@ -864,6 +1001,13 @@ namespace Mountain
                 var full = i;
                 full.Wing = 1f;
                 return Between(Body(plain), UnderWing(full), Mathf.SmoothStep(0f, 1f, i.Wing));
+            }
+            if (i.Ice > 0.999f) return OnIce(i);
+            if (i.Ice > 0.001f)
+            {
+                var off = i;
+                off.Ice = 0f;
+                return Between(Body(off), OnIce(i), Mathf.SmoothStep(0f, 1f, i.Ice));
             }
             if (i.Sit > 0.999f) return OnSeat(i);
             if (i.Sit > 0.001f)
@@ -903,11 +1047,22 @@ namespace Mountain
 
             // Hips and torso lean.
             // Standing, the legs are all but straight: knees just unlocked.
-            // On foot the knees are all but straight (a leg reaches 0.9 m above a 0.15 m ankle).
+            // Skiing uses a modest athletic knee bend (not a deep squat); carving bends mainly the inside leg.
             float hipY = 1.04f, hipZ = 0f, lean = 6f;
-            if (i.Skiing) { hipY = 0.93f; lean = 18f; }
+            if (i.Skiing) { hipY = 0.985f; lean = 16f; }
 
-            lean += i.Walk * (1f + 9f * i.Run);      // walking upright, about 7 degrees in all      // runners lean from the ankles, not fold at the waist
+            float boots = !i.Skiing ? Mathf.Clamp01(i.SkiBoots) : 0f;
+            float fatigue = Mathf.Clamp01(i.Fatigue) * (1f - i.Tuck) * (1f - i.Air);
+            float unweight = i.Skiing ? Mathf.Clamp01(i.Unweight) * (1f - i.Tuck) * (1f - i.Air) : 0f;
+            float skid = i.Skiing ? Mathf.Clamp01(i.Skid) * (1f - i.Tuck) * (1f - i.Air) : 0f;
+
+            lean += i.Walk * (1f + 9f * i.Run);      // walking upright, about 7 degrees in all
+            if (boots > 0.001f)
+            {
+                // Stiff alpine ski-boot cuffs pitch the shins forward and keep knees lightly flexed.
+                hipY -= 0.022f * boots;
+                lean += 4.5f * boots;
+            }
 
             float cycle = i.PushPhase * Tau;
             float skate = Mathf.Sin(cycle);
@@ -919,9 +1074,40 @@ namespace Mountain
 
             if (i.Skiing)
             {
-                // Faster, the skier gets lower and further forward.
-                hipY -= 0.03f * i.Speed * (1f - i.Tuck);
-                lean += 7f * i.Speed * (1f - i.Tuck);
+                // Faster, the skier settles forward slightly without collapsing into a squat.
+                hipY -= 0.022f * i.Speed * (1f - i.Tuck);
+                lean += 6f * i.Speed * (1f - i.Tuck);
+                // Turn-initiation up-unweighting extends tall briefly as edges release.
+                hipY += 0.042f * unweight;
+                lean -= 4.5f * unweight;
+                // Fatigue brings a slightly taller, less aggressive upright stance.
+                hipY += 0.024f * fatigue;
+                lean -= 6.5f * fatigue;
+            }
+
+            // Pre-jump crouch (Pop < 0) coils the body; takeoff extension (Pop > 0) opens tall.
+            float pop = Mathf.Clamp(i.Pop, -1f, 1f) * (1f - i.Tuck);
+            if (pop < 0f)
+            {
+                float coil = -pop;
+                hipY -= 0.14f * coil;
+                hipZ -= 0.06f * coil;
+                lean += 16f * coil;
+            }
+            else if (pop > 0f)
+            {
+                hipY += 0.055f * pop;
+                hipZ += 0.04f * pop;
+                lean -= 9f * pop;
+            }
+
+            // Ground butter / press (Shift + W/S): shift hips over nose (+) or tail (-).
+            float press = i.Skiing ? Mathf.Clamp(i.Press, -1f, 1f) * (1f - i.Air) * (1f - i.Tuck) : 0f;
+            if (Mathf.Abs(press) > 0.001f)
+            {
+                hipZ += press * 0.18f;
+                hipY -= Mathf.Abs(press) * 0.08f;
+                lean += press * 14f;
             }
 
             hipY = Mathf.Lerp(hipY, 0.64f, i.Tuck);
@@ -930,14 +1116,47 @@ namespace Mountain
 
             hipY = Mathf.Lerp(hipY, 0.86f, i.Brake);
             hipY = Mathf.Lerp(hipY, 0.82f, i.Air * (1f - i.Tuck));
-            hipY = Mathf.Lerp(hipY, 0.78f, i.Grab);
-            lean = Mathf.Lerp(lean, 45f, i.Grab);
-            // Flipping, the body balls up: folded over the knees going forward, arched going back.
+
+            GrabKind grabStyle = i.GrabStyle == GrabKind.None ? GrabKind.Safety : i.GrabStyle;
+            float grab = Mathf.Clamp01(i.Grab);
+            float tweak = Mathf.Clamp01(i.Tweak) * grab;
+            // A shape made with the whole body (spread eagle, daffy...) has no hand on the ski.
+            float shape = grabStyle >= GrabKind.Eagle ? Mathf.SmoothStep(0f, 1f, grab) * i.Air : 0f;
+            if (grabStyle >= GrabKind.Eagle) grab = 0f;
+            if (shape > 0.001f)
+            {
+                hipY = Mathf.Lerp(hipY, 0.88f, shape);
+                lean = Mathf.Lerp(lean, grabStyle switch { GrabKind.Daffy => 9f, GrabKind.BackScratcher => -7f, GrabKind.IronCross => 3f, GrabKind.Twister => 20f, _ => 7f }, shape);
+            }
+            if (grab > 0.001f)
+            {
+                float grabHipY = grabStyle switch
+                {
+                    GrabKind.Nose => 0.72f,
+                    GrabKind.Tail => 0.69f,
+                    GrabKind.Japan => 0.75f,
+                    GrabKind.Critical => 0.70f,
+                    _ => 0.74f
+                };
+                float grabLean = grabStyle switch
+                {
+                    GrabKind.Nose => 62f + 6f * tweak,
+                    GrabKind.Tail => 28f,
+                    GrabKind.Japan => 34f - 6f * tweak,
+                    GrabKind.Critical => 56f + 6f * tweak,
+                    GrabKind.Mute => 52f + 4f * tweak,
+                    _ => 48f + 4f * tweak
+                };
+                hipY = Mathf.Lerp(hipY, grabHipY, grab);
+                lean = Mathf.Lerp(lean, grabLean, grab);
+            }
+
+            // Flipping, the body balls up: tight cannonball going forward, layout-tuck going back.
             float flip = Mathf.Clamp01(Mathf.Abs(i.Flip)) * i.Air;
-            hipY = Mathf.Lerp(hipY, 0.74f, flip);
-            lean = Mathf.Lerp(lean, i.Flip > 0f ? 64f : 26f, flip);
+            hipY = Mathf.Lerp(hipY, i.Flip > 0f ? 0.72f : 0.76f, flip);
+            lean = Mathf.Lerp(lean, i.Flip > 0f ? 68f : 22f, flip);
             lean += 9f * i.Land * i.Air * (1f - i.Tuck);        // chest over the feet for the landing
-            hipY -= 0.07f * Mathf.Abs(i.Edge) * (1f - i.Tuck);
+            hipY -= 0.025f * Mathf.Abs(i.Edge) * (1f - i.Tuck);
             // Walking rises at mid-stance (inverted pendulum); running sinks at mid-stance and springs into flight.
             float run01 = Mathf.Clamp01(i.Run);
             // Walking the standing leg is almost straight at mid-stance, so the hips ride high and vault over it.
@@ -945,52 +1164,86 @@ namespace Mountain
             // knees stay soft all the way through and never snap straight.
             hipY += i.Walk * (Mathf.Lerp(0.019f, -0.02f, run01) * Mathf.Cos(i.WalkPhase * 2f) - Mathf.Lerp(0.04f, 0.075f, run01));
 
-            // Carving: the legs incline into the turn (feet swing out, hips drop inside)
-            // while the upper body stays much more upright.
-            float carve = Mathf.Clamp(i.Lean / FullCarveLean, -1f, 1f);
+            // Carving: legs incline into the turn on a pendulum arc so the outside leg stays long
+            // with modest knee bend while only the inside leg shortens; skidding stays more upright.
+            float effLean = i.Lean * (1f - 0.32f * skid);
+            float carve = Mathf.Clamp(effLean / FullCarveLean, -1f, 1f);
             float amount = Mathf.Abs(carve);
-            float inclination = Mathf.Sin(i.Lean * Mathf.Deg2Rad);
-            hipY -= 0.2f * amount * (1f - 0.7f * i.Tuck);
+            float angulation = Mathf.Clamp01(amount * (0.55f + 0.45f * i.Speed)) * (1f - 0.45f * skid);
+            float inclination = Mathf.Sin(effLean * Mathf.Deg2Rad);
+            float cosLean = Mathf.Cos(effLean * Mathf.Deg2Rad);
+            hipY -= (0.48f * (1f - cosLean) + 0.02f * amount) * (1f - 0.7f * i.Tuck);
+            hipY += 0.022f * skid;
+            hipY = Mathf.Min(hipY, AnkleHeight + LongestLeg);
+
+            // Binding step-in weight shift (first onto right to stomp left, then onto left to stomp right).
+            float click = i.Skiing ? Mathf.Clamp01(i.BindingClick) * (1f - i.Air) : 0f;
+            float clickLeftLift = click > 0f ? Mathf.Sin(Mathf.Clamp01(click / 0.46f) * Mathf.PI) * 0.075f : 0f;
+            float clickRightLift = click > 0.48f ? Mathf.Sin(Mathf.Clamp01((click - 0.48f) / 0.48f) * Mathf.PI) * 0.075f : 0f;
+            float clickShiftX = (clickLeftLift - clickRightLift) * 0.55f;
 
             // Skating, the weight goes over the gliding ski.
-            p.Hip = new Vector3(i.Edge * 0.03f + inclination * 0.42f + skate * 0.05f * i.Push, hipY, hipZ);
+            p.Hip = new Vector3(i.Edge * 0.03f + inclination * 0.42f + skate * (0.05f + 0.07f * Mathf.Clamp01(i.Poleless)) * i.Push * (1f - Mathf.Clamp01(i.SideStep)) + clickShiftX, hipY, hipZ);
             float rad = lean * Mathf.Deg2Rad;
-            // Grabbing, the spine curls down toward the grabbing hand.
-            var upperTilt = Quaternion.Euler(0f, 0f, -i.Lean * 0.3f - i.Grab * 10f);
+            // Angulation counters inclination at speed; grabs curl the trunk toward the grabbed ski.
+            float grabTilt = grab * grabStyle switch
+            {
+                GrabKind.Mute => 8f + 6f * tweak,
+                GrabKind.Critical => 12f + 6f * tweak,
+                GrabKind.Nose => 6f,
+                GrabKind.Japan => -14f - 6f * tweak,
+                GrabKind.Tail => -11f - 4f * tweak,
+                _ => -11f - 4f * tweak
+            };
+            float trunkLeanShare = Mathf.Lerp(0.32f, 0.14f, angulation);
+            var upperTilt = Quaternion.Euler(0f, 0f, -effLean * trunkLeanShare + grabTilt);
             var spine = upperTilt * new Vector3(0f, Mathf.Cos(rad), Mathf.Sin(rad));
-            // Gear carried in the right hand: the trunk leans away from its weight.
-            p.Chest = p.Hip + spine * Torso + new Vector3(-0.035f * i.HandCarry, 0f, 0f);
+            // Gear carried in the right hand or on the right shoulder: the trunk balances away slightly.
+            float carryTilt = Mathf.Max(i.HandCarry, i.ShoulderCarry * 0.8f);
+            p.Chest = p.Hip + spine * Torso + new Vector3(-0.035f * carryTilt, 0f, 0f);
             p.Head = p.Chest + new Vector3(0f, 0.2f, 0.05f);
 
             // Feet.
             float hb = i.Skiing ? Mathf.Clamp01(i.Herringbone) : 0f;
-            float stance = i.Skiing ? 0.15f : Mathf.Lerp(0.11f, 0.09f, run01 * i.Walk);
+            float stance = i.Skiing ? 0.15f : Mathf.Lerp(0.11f, 0.09f, run01 * i.Walk) + 0.035f * boots;
             // A wing's flare pulls the brakes with the hands; the skis stay parallel in the air.
             float footBrake = i.Brake * (1f - Mathf.Clamp01(i.Wing * i.Air * 2f));
             stance = Mathf.Lerp(stance, 0.34f, footBrake * (1f - Mathf.Abs(i.Edge)));
             stance = Mathf.Lerp(stance, 0.28f, hb);
-            var footL = new Vector3(-stance, AnkleHeight, 0f);
-            var footR = new Vector3(stance, AnkleHeight, 0f);
+            var footL = new Vector3(-stance, AnkleHeight + clickLeftLift, 0f);
+            var footR = new Vector3(stance, AnkleHeight + clickRightLift, 0f);
 
             // Walking and running: constant-speed stance prevents foot sliding; swing lifts smoothly into flight.
             if (i.Walk > 0.001f)
             {
                 float uL = Mathf.Repeat((i.WalkPhase - Mathf.PI * 0.5f) / Tau, 1f);
                 float uR = Mathf.Repeat((i.WalkPhase + Mathf.PI * 0.5f) / Tau, 1f);
-                footL += FootStride(uL, run01, i.Walk);
-                footR += FootStride(uR, run01, i.Walk);
-                // Heel to toe: the foot lands on its heel, rolls flat, and the heel lifts to push off.
-                p.FootPitchL = FootRoll(uL, run01, out float liftL, out float shiftL) * i.Walk;
-                p.FootPitchR = FootRoll(uR, run01, out float liftR, out float shiftR) * i.Walk;
-                footL.y += liftL * i.Walk;
-                footR.y += liftR * i.Walk;
-                footL.z += shiftL * i.Walk;
-                footR.z += shiftR * i.Walk;
+                footL += FootStride(uL, run01, i.Walk, boots);
+                footR += FootStride(uR, run01, i.Walk, boots);
+                // Heel to toe: stiff alpine ski boots lock the ankle, cutting roll by ~75%.
+                float ankleFlex = Mathf.Lerp(1f, 0.25f, boots);
+                p.FootPitchL = FootRoll(uL, run01, out float liftL, out float shiftL) * i.Walk * ankleFlex;
+                p.FootPitchR = FootRoll(uR, run01, out float liftR, out float shiftR) * i.Walk * ankleFlex;
+                footL.y += liftL * i.Walk * ankleFlex;
+                footR.y += liftR * i.Walk * ankleFlex;
+                footL.z += shiftL * i.Walk * ankleFlex;
+                footR.z += shiftR * i.Walk * ankleFlex;
             }
 
             // Skating: each leg in turn pushes out and back, then returns.
             float left = Mathf.Max(0f, skate), right = Mathf.Max(0f, -skate);
-            float skatePush = i.Push * (1f - hb);
+            float sideStep = i.Skiing && !i.Board ? Mathf.Clamp01(i.SideStep) : 0f;
+            // With no poles to help, the legs do all of it: longer, wider strides.
+            float bare = i.Skiing ? Mathf.Clamp01(i.Poleless) : 0f;
+            float skatePush = i.Push * (1f - hb) * (1f - sideStep) * (1f + 0.5f * bare);
+            if (sideStep > 0.001f)
+            {
+                // Up the ladder: the upper ski steps up, takes the weight, and the lower one comes up beside it.
+                global::Mountain.Uphill.SideStep(i.PushPhase, out float upper, out float lower, out float upperLift, out float lowerLift);
+                float stepping = sideStep * Mathf.Clamp01(i.Push);
+                footL += stepping * new Vector3(-upper, 0.11f * upperLift, 0f);
+                footR += stepping * new Vector3(-lower, 0.11f * lowerLift, 0f);
+            }
             footL += skatePush * new Vector3(-0.2f * left, 0.06f * right, -0.18f * left);
             footR += skatePush * new Vector3(0.2f * right, 0.06f * left, -0.18f * right);
 
@@ -1001,30 +1254,93 @@ namespace Mountain
                 footR += hb * new Vector3(0.07f, 0.11f * right, 0.12f * right - 0.06f * left);
             }
 
-            // In a turn the feet swing to the outside and the inside ski runs ahead.
-            footL.x -= inclination * 0.22f;
-            footR.x -= inclination * 0.22f;
-            footL.z += (carve < 0f ? 0.2f : -0.03f) * amount;
-            footR.z += (carve > 0f ? 0.2f : -0.03f) * amount;
+            // In a turn the feet swing to the outside and the inside ski leads forward (short leg / long leg).
+            footL.x -= inclination * 0.20f;
+            footR.x -= inclination * 0.20f;
+            footL.z += (carve < 0f ? 0.20f : -0.03f) * amount;
+            footR.z += (carve > 0f ? 0.20f : -0.03f) * amount;
 
             // Airborne: knees come up, more so while grabbing or flipping; close to the
-            // snow the legs reach down for it again.
-            float tucked = Mathf.Max(Mathf.Max(i.Air * 0.18f, i.Grab * 0.34f), flip * 0.4f);
-            tucked *= 1f - 0.6f * i.Land * (1f - i.Grab);
+            // snow the legs reach down for it again, and takeoff pop extends the legs off the lip.
+            float tucked = Mathf.Max(Mathf.Max(i.Air * 0.18f, grab * 0.36f), flip * (i.Flip > 0f ? 0.44f : 0.38f));
+            tucked *= 1f - 0.6f * i.Land * (1f - grab);
+            tucked *= 1f - Mathf.Max(0f, pop) * 0.75f * (1f - grab);
             footL.y += tucked;
             footR.y += tucked;
+            if (flip > 0.01f && i.Flip > 0f)
+            {
+                footL.z += 0.09f * flip;
+                footR.z += 0.09f * flip;
+            }
+
+            // Grab-specific leg styling (crosses, boned-out extensions and shifty tweaks).
+            float grabYawL = 0f, grabYawR = 0f, grabRollL = 0f, grabRollR = 0f;
+            var grabKneeOffset = Vector3.zero;
+            if (grab > 0.001f)
+            {
+                switch (grabStyle)
+                {
+                    case GrabKind.Nose:
+                        footL += grab * new Vector3(-0.02f, 0.10f, 0.22f);
+                        footR += grab * new Vector3(0.03f, -0.05f * tweak, -0.10f - 0.10f * tweak);
+                        grabYawL = (8f + 12f * tweak) * grab;
+                        grabYawR = (-6f - 8f * tweak) * grab;
+                        grabRollL = (10f + 10f * tweak) * grab;
+                        break;
+                    case GrabKind.Tail:
+                        footR += grab * new Vector3(0.05f, 0.16f, -0.05f);
+                        footL += grab * new Vector3(-0.03f, -0.04f - 0.05f * tweak, 0.12f + 0.10f * tweak);
+                        grabYawR = (12f + 14f * tweak) * grab;
+                        grabRollR = (-16f - 8f * tweak) * grab;
+                        break;
+                    case GrabKind.Mute:
+                        footR += grab * new Vector3(-0.04f, 0.10f, 0.14f);
+                        footL += grab * new Vector3(0.03f, 0.04f, -0.06f - 0.05f * tweak);
+                        grabYawL = (20f + 14f * tweak) * grab;
+                        grabYawR = (-24f - 14f * tweak) * grab;
+                        grabRollR = (14f + 8f * tweak) * grab;
+                        break;
+                    case GrabKind.Japan:
+                        footR += grab * new Vector3(0.14f, 0.15f + 0.05f * tweak, -0.06f);
+                        footL += grab * new Vector3(-0.05f, -0.06f - 0.05f * tweak, 0.10f + 0.08f * tweak);
+                        grabYawR = (26f + 14f * tweak) * grab;
+                        grabRollR = (-32f - 14f * tweak) * grab;
+                        grabKneeOffset = new Vector3(-0.55f - 0.25f * tweak, 0f, 0f) * grab;
+                        break;
+                    case GrabKind.Critical:
+                        footL += grab * new Vector3(0.05f, 0.13f, 0.12f);
+                        footR += grab * new Vector3(-0.03f, 0.08f, -0.08f - 0.06f * tweak);
+                        grabYawL = (30f + 16f * tweak) * grab;
+                        grabYawR = (-32f - 16f * tweak) * grab;
+                        grabRollL = (18f + 10f * tweak) * grab;
+                        grabRollR = (-18f - 10f * tweak) * grab;
+                        grabKneeOffset = new Vector3(0.35f * tweak, 0f, 0f) * grab;
+                        break;
+                    default: // Safety
+                        footR += grab * new Vector3(0.04f, 0.06f, 0.06f);
+                        footL += grab * new Vector3(-0.02f, -0.03f * tweak, -0.04f * tweak);
+                        grabYawL = (-4f + 22f * tweak) * grab;
+                        grabYawR = (6f + 22f * tweak) * grab;
+                        grabRollR = (-10f - 14f * tweak) * grab;
+                        break;
+                }
+                footL.y = Mathf.Max(AnkleHeight, footL.y);
+                footR.y = Mathf.Max(AnkleHeight, footR.y);
+            }
+
+            if (shape > 0.001f) ShapeLegs(grabStyle, shape, 1f + 0.12f * tweak, p.Hip, ref footL, ref footR, ref grabYawL, ref grabYawR, ref grabKneeOffset);
 
             p.FootL = footL;
             p.FootR = footR;
-            var hipHalf = Quaternion.Euler(0f, 0f, -i.Lean * 0.4f) * new Vector3(0.095f, 0f, 0f);
+            // Pelvis tilts so the outside hip sits slightly higher (long outside leg) and the inside hip drops (short inside leg).
+            var hipHalf = Quaternion.Euler(0f, 0f, -effLean * (0.48f + 0.12f * i.Speed)) * new Vector3(0.095f, 0f, 0f);
             p.HipL = p.Hip - hipHalf;
             p.HipR = p.Hip + hipHalf;
-            var kneeBend = new Vector3(carve * 0.9f, 0f, 1f);       // knees drive into the turn
+            var kneeBend = new Vector3(carve * (0.45f + 0.2f * i.Speed), 0f, 1f) + grabKneeOffset;       // knees drive into the turn, gently
             p.KneeL = SolveJoint(p.HipL, p.FootL, Thigh, Shin, kneeBend);
             p.KneeR = SolveJoint(p.HipR, p.FootR, Thigh, Shin, kneeBend);
 
-            // In the swing of a stride the boot hangs from the shin, toes down as the heel kicks
-            // up behind, rather than keeping a fixed tilt: the foot follows the leg it is on.
+            // In the swing of a stride the boot hangs from the shin (suppressed in stiff alpine ski boots).
             if (i.Walk > 0.001f)
             {
                 float duty = Mathf.Lerp(0.60f, 0.32f, run01);
@@ -1040,39 +1356,62 @@ namespace Mountain
                 }
                 float uL2 = Mathf.Repeat((i.WalkPhase - Mathf.PI * 0.5f) / Tau, 1f);
                 float uR2 = Mathf.Repeat((i.WalkPhase + Mathf.PI * 0.5f) / Tau, 1f);
-                p.FootPitchL = Mathf.Lerp(p.FootPitchL, Hang(uL2, p.KneeL, p.FootL, p.FootPitchL), i.Walk);
-                p.FootPitchR = Mathf.Lerp(p.FootPitchR, Hang(uR2, p.KneeR, p.FootR, p.FootPitchR), i.Walk);
+                float hangScale = i.Walk * Mathf.Lerp(1f, 0.18f, boots);
+                p.FootPitchL = Mathf.Lerp(p.FootPitchL, Hang(uL2, p.KneeL, p.FootL, p.FootPitchL), hangScale);
+                p.FootPitchR = Mathf.Lerp(p.FootPitchR, Hang(uR2, p.KneeR, p.FootR, p.FootPitchR), hangScale);
             }
 
             // Skis: snowplough when braking straight, swung across when braking in a turn,
-            // angled outward by the skating leg, or splayed in a V when herringbone climbing.
+            // angled outward by the skating leg, splayed in a V when herringbone climbing, pivoted when skidding, or crossed in a grab.
             float plough = footBrake * (1f - Mathf.Abs(i.Edge)) * 17f;
             float hockey = i.Brake * i.Edge * 38f;
-            p.SkiYawL = plough + hockey - skatePush * left * 18f - hb * 28f;
-            p.SkiYawR = -plough + hockey + skatePush * right * 18f + hb * 28f;
+            float skidPivot = skid * Mathf.Sign(Mathf.Abs(i.Edge) > 0.05f ? i.Edge : (carve >= 0f ? 1f : -1f)) * 14f;
+            p.SkiYawL = plough + hockey + skidPivot - skatePush * left * 18f - hb * 28f + grabYawL;
+            p.SkiYawR = -plough + hockey + skidPivot + skatePush * right * 18f + hb * 28f + grabYawR;
 
             // Each ski has its own edge angle and bend. The outside ski carries the weight
             // and leads the edge change, so the two are not mirror images during a turn.
             bool rightTurn = i.CarveL + i.CarveR >= 0f;
-            p.SkiRollL = i.CarveL * MaxEdgeAngle * (rightTurn ? 1f : 0.85f) + plough * 0.9f + hb * 22f;
-            p.SkiRollR = i.CarveR * MaxEdgeAngle * (rightTurn ? 0.85f : 1f) - plough * 0.9f - hb * 22f;
-            p.SkiBendL = i.CarveL * MaxSkiBend * (rightTurn ? 1f : 1.15f);
-            p.SkiBendR = i.CarveR * MaxSkiBend * (rightTurn ? 1.15f : 1f);
+            float skidEdgeScale = 1f - 0.32f * skid;
+            p.SkiRollL = i.CarveL * MaxEdgeAngle * (rightTurn ? 1f : 0.85f) * skidEdgeScale + plough * 0.9f + hb * 22f - sideStep * 10f + grabRollL;
+            p.SkiRollR = i.CarveR * MaxEdgeAngle * (rightTurn ? 0.85f : 1f) * skidEdgeScale - plough * 0.9f - hb * 22f - sideStep * 10f + grabRollR;
+            if (shape > 0.001f)
+            {
+                p.FootPitchL = SkiPitch(p.KneeL, p.FootL, p.SkiYawL) * shape;
+                p.FootPitchR = SkiPitch(p.KneeR, p.FootR, p.SkiYawR) * shape;
+            }
+            p.SkiBendL = i.CarveL * MaxSkiBend * (rightTurn ? 1f : 1.15f) * skidEdgeScale;
+            p.SkiBendR = i.CarveR * MaxSkiBend * (rightTurn ? 1.15f : 1f) * skidEdgeScale;
             float stem = (i.CarveL - i.CarveR) * 9f;       // only non-zero while changing edges
             if (rightTurn) p.SkiYawL += stem;
             else p.SkiYawR -= stem;
+            if (grab > 0.001f) KeepSkisOffBody(ref p);
 
-            // The upper body. In a turn the chest stays facing down the hill while the legs turn
+            // The upper body. In a turn the chest stays facing down the fall line while the legs turn
             // beneath it (counter-rotation); it turns over the gliding ski when skating, winds
-            // up into a spin, looks back over a shoulder riding switch, and curls into a grab.
+            // up into a spin, looks back over a shoulder riding switch, and twists into a grab.
             float turnSide = Mathf.Clamp(carve + i.Turn * 0.6f * (1f - amount), -1f, 1f);
             float twist = 0f;
             if (i.Skiing)
             {
-                twist = -turnSide * 21f * (1f - 0.6f * i.Tuck) * (1f - i.Air);
-                twist += skate * 9f * i.Push + i.Switch * 40f;
+                twist = -turnSide * (27f + 10f * i.Speed) * (1f - 0.6f * i.Tuck) * (1f - i.Air) * (1f - 0.35f * skid);
+                twist += skate * 9f * i.Push * (1f - sideStep) + i.Switch * 40f;
+                twist -= 22f * sideStep;      // shoulders turned a little up the hill, to see where they are going
             }
-            twist += i.Spin * 38f * i.Air - i.Grab * 16f;
+            float slowSpin = Mathf.Clamp01(i.SlowSpin) * i.Air * (1f - grab);
+            float grabTwist = grab * grabStyle switch
+            {
+                GrabKind.Nose => 16f + 6f * tweak,
+                GrabKind.Tail => 32f + 12f * tweak,
+                GrabKind.Mute => 26f + 10f * tweak,
+                GrabKind.Japan => 20f + 8f * tweak,
+                GrabKind.Critical => -28f - 12f * tweak,
+                _ => -16f - 8f * tweak
+            };
+            twist += i.Spin * 38f * i.Air * (1f - 0.65f * slowSpin)
+                     + Mathf.Clamp(i.WindUp, -1f, 1f) * 28f * (1f - i.Tuck)
+                     + grabTwist;
+            if (grabStyle == GrabKind.Twister) twist -= 42f * shape;
             p.Twist = twist;
             var chestTurn = upperTilt * Quaternion.Euler(0f, twist, 0f);
             p.ShoulderL = p.Chest + chestTurn * new Vector3(-0.23f, -0.05f, 0f);
@@ -1096,9 +1435,35 @@ namespace Mountain
                 // and further ahead the faster it goes.
                 var arms = Quaternion.Euler(0f, twist * 0.7f, 0f);
                 float ready = (1f - i.Tuck) * (1f - i.Air);
-                var ahead = new Vector3(0f, -0.03f * i.Speed, 0.05f * amount + 0.07f * i.Speed) * ready;
+                var ahead = new Vector3(0f, -0.025f * i.Speed + 0.025f * unweight - 0.038f * fatigue, 0.06f * amount + 0.07f * i.Speed + 0.03f * unweight) * ready;
                 Swing(ref handL, ref tipL, p.Chest, arms, ahead);
                 Swing(ref handR, ref tipR, p.Chest, arms, ahead);
+                // Skidding and binding step-in widen the hands slightly for lateral balance.
+                float braceOut = (skid * 0.11f + (clickLeftLift + clickRightLift) * 1.1f) * ready;
+                if (braceOut > 0.001f)
+                {
+                    handL.x -= braceOut;
+                    handR.x += braceOut;
+                    tipL.x -= braceOut;
+                    tipR.x += braceOut;
+                }
+                // Pre-jump crouch coils arms back/down; takeoff pop drives them forward/up.
+                if (Mathf.Abs(pop) > 0.001f)
+                {
+                    var popShift = pop < 0f
+                        ? new Vector3(0f, -0.10f * -pop, -0.14f * -pop)
+                        : new Vector3(0f, 0.14f * pop, 0.12f * pop);
+                    handL += popShift + new Vector3(-0.06f * Mathf.Abs(pop), 0f, 0f);
+                    handR += popShift + new Vector3(0.06f * Mathf.Abs(pop), 0f, 0f);
+                    tipL += popShift; tipR += popShift;
+                }
+                // Butter press spreads arms slightly for balance and style.
+                if (Mathf.Abs(press) > 0.001f)
+                {
+                    float ap = Mathf.Abs(press);
+                    handL += new Vector3(-0.18f * ap, 0.05f * ap, (press < 0f ? 0.14f : -0.04f) * ap);
+                    handR += new Vector3(0.18f * ap, 0.05f * ap, (press < 0f ? 0.14f : -0.04f) * ap);
+                }
                 // Snowplough: arms wide and low for balance, the poles out to the sides.
                 float plough01 = footBrake * (1f - Mathf.Abs(i.Edge));
                 handL += new Vector3(-0.1f, -0.03f, 0.05f) * plough01;
@@ -1106,49 +1471,129 @@ namespace Mountain
                 tipL += new Vector3(-0.22f, 0f, 0.05f) * plough01;
                 tipR += new Vector3(0.22f, 0f, 0.05f) * plough01;
                 // The pole plant that times a short turn.
-                float plant = ready * (1f - i.Push) * (1f - i.Brake) * (1f - i.Herringbone);
+                float plant = ready * (1f - i.Push) * (1f - i.Brake) * (1f - i.Herringbone) * (1f - Mathf.Abs(press)) * (1f - bare);
                 PlantPole(i, -1f, plant, ref handL, ref tipL);
                 PlantPole(i, 1f, plant, ref handR, ref tipR);
+                // Unstable on snow: arms flare wide and circle lightly to recover balance.
+                float unst = Mathf.Clamp01(i.Unstable) * ready * (1f - i.Push);
+                if (unst > 0.01f)
+                {
+                    float wL = Mathf.Sin(i.Idle * 7.8f) * 0.14f;
+                    float wR = Mathf.Cos(i.Idle * 7.2f + 0.8f) * 0.14f;
+                    Hold(ref handL, ref tipL, p.Chest + new Vector3(-0.56f, -0.04f + wL, 0.14f + wR * 0.5f), new Vector3(-0.25f, -0.65f, -0.7f), unst * 0.75f);
+                    Hold(ref handR, ref tipR, p.Chest + new Vector3(0.56f, -0.04f - wR, 0.14f - wL * 0.5f), new Vector3(0.25f, -0.65f, -0.7f), unst * 0.75f);
+                }
             }
 
-            // Carrying gear: that arm stays still at the side instead of swinging.
-            handR = Vector3.Lerp(handR, new Vector3(0.36f, 0.92f, 0.1f), i.HandCarry);
-
-            if (i.Grab > 0f)    // right hand reaches for the ski
+            // Empty hands: skating, the arms swing across like a runner's; side-stepping, they are held out for balance.
+            if (bare > 0.001f && i.Push > 0.001f && grab < 0.5f)
             {
-                handR = Vector3.Lerp(handR, p.FootR + new Vector3(0.05f, 0.02f, 0.28f), i.Grab);
-                tipR = handR + new Vector3(0.35f, -0.1f, -0.9f);
-                // The free arm is flung out wide, for style and for balance.
-                var wide = p.Chest + chestTurn * new Vector3(-0.62f, 0.02f, -0.06f);
-                Hold(ref handL, ref tipL, wide, new Vector3(-0.3f, -0.5f, -0.75f), i.Grab * 0.8f);
+                float amountBare = bare * Mathf.Clamp01(i.Push);
+                float swing = skate * (1f - sideStep);
+                var restL = new Vector3(Mathf.Lerp(-0.30f, -0.46f, sideStep), Mathf.Lerp(-0.34f, -0.26f, sideStep), 0.14f);
+                var restR = new Vector3(-restL.x, restL.y, restL.z);
+                var freeL = p.Chest + chestTurn * (restL + new Vector3(0.10f * Mathf.Max(0f, swing), 0.10f * Mathf.Abs(swing), 0.30f * swing));
+                var freeR = p.Chest + chestTurn * (restR + new Vector3(-0.10f * Mathf.Max(0f, -swing), 0.10f * Mathf.Abs(swing), -0.30f * swing));
+                tipL += freeL - handL; tipR += freeR - handR;
+                handL = Vector3.Lerp(handL, freeL, amountBare);
+                handR = Vector3.Lerp(handR, freeR, amountBare);
+            }
+
+            // Poling while the chest is turned (a turn on the flat, a skate) swung the hand that
+            // is back past the hip round into the pelvis and the arm passed through the body.
+            // Keep both hands (and their poles) outside the torso.
+            if (i.Skiing)
+            {
+                var across = chestTurn * Vector3.right;
+                KeepHandOffTorso(p.Hip, p.Chest, across, -1f, ref handL, ref tipL);
+                KeepHandOffTorso(p.Hip, p.Chest, across, 1f, ref handR, ref tipR);
+            }
+
+            // Carrying gear: at the side (board / lift hold) or raised to steady skis resting on the right shoulder.
+            handR = Vector3.Lerp(handR, new Vector3(0.36f, 0.92f, 0.1f), i.HandCarry);
+            if (i.ShoulderCarry > 0.001f)
+                handR = Vector3.Lerp(handR, OverShoulderSkis(p.ShoulderR, out _), Mathf.Clamp01(i.ShoulderCarry));
+
+            if (grab > 0.001f)    // distinct grabs with the grabbing hand reaching the exact ski surface
+            {
+                var target = GrabAnchor(p, grabStyle, false, false);
+                bool usesLeftHand = grabStyle == GrabKind.Nose || grabStyle == GrabKind.Mute;
+                if (usesLeftHand)
+                {
+                    handL = Vector3.Lerp(handL, target, grab);
+                    tipL = handL + new Vector3(-0.35f, -0.12f, -0.88f);
+                    var wide = p.Chest + chestTurn * new Vector3(0.60f, 0.08f + 0.10f * tweak, -0.14f);
+                    Hold(ref handR, ref tipR, wide, new Vector3(0.32f, -0.45f, -0.75f), grab * 0.85f);
+                }
+                else
+                {
+                    handR = Vector3.Lerp(handR, target, grab);
+                    tipR = handR + new Vector3(0.35f, -0.1f, -0.9f);
+                    float freeY = grabStyle == GrabKind.Japan ? 0.18f + 0.08f * tweak : 0.06f + 0.10f * tweak;
+                    float freeZ = grabStyle == GrabKind.Tail ? 0.18f : -0.08f;
+                    var wide = p.Chest + chestTurn * new Vector3(-0.62f, freeY, freeZ);
+                    Hold(ref handL, ref tipL, wide, new Vector3(-0.3f, -0.5f, -0.75f), grab * 0.85f);
+                }
             }
             AirArms(i, p, chestTurn, ref handL, ref tipL, ref handR, ref tipR);
+            if (shape > 0.001f) ShapeArms(grabStyle, shape, p, chestTurn, ref handL, ref tipL, ref handR, ref tipR);
 
             // The head looks into the turn (or back over the shoulder riding switch), down at
             // a grab, at the landing, and leads a flip.
             float lookYaw = i.Skiing ? carve * 20f * (1f - 0.5f * i.Tuck) * (1f - i.Air) + i.Switch * 95f : 0f;
-            lookYaw += i.Grab * 14f;
-            float lookPitch = i.Grab * 22f + i.Land * 14f * i.Air + Mathf.Clamp(i.Flip, -1f, 1f) * 28f * i.Air;
+            lookYaw += grab * (grabStyle == GrabKind.Nose || grabStyle == GrabKind.Mute ? -10f : 14f);
+            float lookPitch = grab * (grabStyle == GrabKind.Japan ? 8f : 22f)
+                              + i.Land * 14f * i.Air
+                              + Mathf.Clamp(i.Flip, -1f, 1f) * (i.Flip > 0f ? 30f : 26f) * i.Air;
             p.Gaze = Quaternion.Euler(lookPitch, lookYaw, 0f) * Vector3.forward;
             p.KneeHint = kneeBend;
             if (!i.Skiing && i.Walk > 0f)
             {
                 var carried = handR;
+                float holdR = Mathf.Clamp01(Mathf.Max(i.HandCarry, i.ShoulderCarry));
                 Stride(ref p, i, ref handL, ref handR, out var bendL, out var bendR);
-                handR = Vector3.Lerp(handR, carried, i.HandCarry);
+                handR = Vector3.Lerp(handR, carried, holdR);
                 float tuck = run01 * i.Walk;
                 p.HandL = Reach(p.ShoulderL, handL);
                 p.HandR = Reach(p.ShoulderR, handR);
                 // The elbows bend back, where the swinging arm puts them; a carrying hand keeps its own.
                 float ex = Mathf.Lerp(0.22f, 0.3f, tuck), ey = -Mathf.Lerp(0.35f, 0.5f, tuck), ez = -Mathf.Lerp(0.9f, 0.85f, tuck);
-                float freeL = i.Walk, freeR = i.Walk * (1f - i.HandCarry);
+                float freeL = i.Walk, freeR = i.Walk * (1f - holdR);
+                var restR = Vector3.Lerp(new Vector3(ex, ey, ez), ShoulderElbow, Mathf.Clamp01(i.ShoulderCarry));
                 p.ElbowL = SolveJoint(p.ShoulderL, p.HandL, UpperArm, ForeArm, Vector3.Lerp(new Vector3(-ex, ey, ez), bendL, freeL));
-                p.ElbowR = SolveJoint(p.ShoulderR, p.HandR, UpperArm, ForeArm, Vector3.Lerp(new Vector3(ex, ey, ez), bendR, freeR));
+                p.ElbowR = SolveJoint(p.ShoulderR, p.HandR, UpperArm, ForeArm, Vector3.Lerp(restR, bendR, freeR));
             }
-            else Arms(ref p, handL, handR, i.Skiing ? i.Push * (1f - i.Tuck) * (1f - i.Air) : 0f);
+            else
+            {
+                Arms(ref p, handL, handR, i.Skiing ? i.Push * (1f - i.Tuck) * (1f - i.Air) : 0f);
+                if (!i.Skiing && i.ShoulderCarry > 0.01f)
+                    p.ElbowR = SolveJoint(p.ShoulderR, p.HandR, UpperArm, ForeArm, ShoulderElbow);
+            }
             p.PoleTipL = AboveSnow(tipL);
             p.PoleTipR = AboveSnow(tipR);
             return p;
+        }
+
+        /// <summary>Where skis lie on the shoulder (from the shoulder joint), and which way they point: tips ahead and down.</summary>
+        public static readonly Vector3 ShoulderRest = new(0.01f, 0.135f, 0f), ShoulderAlong = new Vector3(0f, -0.4f, 1f).normalized;
+        /// <summary>The upper arm is lifted out to the side, so the forearm comes in over the skis.</summary>
+        public static readonly Vector3 ShoulderElbow = new(0.95f, -0.12f, 0.2f);
+        /// <summary>How far ahead of the shoulder the hand holds them, and from the middle of the inner ski to the edge it lies on.</summary>
+        const float ShoulderHold = 0.3f, ShoulderEdge = 0.05f;
+
+        /// <summary>The wrist for a hand closed over the top edges of skis on the shoulder; grip is where the fist holds them.</summary>
+        public static Vector3 OverShoulderSkis(Vector3 shoulder, out Vector3 grip)
+        {
+            grip = shoulder + ShoulderRest + ShoulderAlong * ShoulderHold + new Vector3(0.028f, ShoulderEdge, 0f);
+            var off = Vector3.zero;
+            var hand = grip;
+            for (int k = 0; k < 4; k++)
+            {
+                hand = Reach(shoulder, grip - off);
+                var fore = hand - SolveJoint(shoulder, hand, UpperArm, ForeArm, ShoulderElbow);
+                if (fore.sqrMagnitude > 1e-6f) off = fore.normalized * FingerReach;
+            }
+            return hand;
         }
 
         /// <summary>Turns a hand and its pole about the chest, then moves both.</summary>
@@ -1166,20 +1611,26 @@ namespace Mountain
         }
 
         /// <summary>
-        /// A pole plant: the wrist flicks the hand forward and out, the pole swings round its
-        /// own side until the tip touches the snow ahead, and as the skier passes, it trails
-        /// back again. The pole is swung by its angles. Aiming the tip at a point instead
-        /// would whip it right round whenever that point passed under the hand.
+        /// A pole plant, as skiers are taught it: the wrist cocks and swings the tip forward while the old turn ends, the
+        /// tip touches beside the ski tips as the new one begins, and there it stays. The skier goes by it: the hand rides
+        /// over the standing pole, then breaks forward again, and the tip lifts out behind. The faster, the shorter the touch.
+        /// The pole is swung by its angles. Aiming the tip at a point instead would whip it right round whenever
+        /// that point passed under the hand.
         /// </summary>
         static void PlantPole(in PoseInput i, float side, float weight, ref Vector3 hand, ref Vector3 tip)
         {
             if (i.Plant <= 0f || i.PlantSide * side <= 0f || weight <= 0f) return;
             float t = Mathf.Clamp01(i.Plant);
-            float reach = Mathf.SmoothStep(0f, 1f, t / 0.38f);
-            float letGo = Mathf.SmoothStep(0f, 1f, (t - 0.42f) / 0.58f);
+            float stay = PolePlanter.Stay(Mathf.Lerp(2f, 22f, i.Speed)), lift = PolePlanter.Touches + stay;
+            float reach = Mathf.SmoothStep(0f, 1f, t / PolePlanter.Touches);
+            float by = Mathf.Clamp01((t - PolePlanter.Touches) / stay);         // how far the skier has gone by the tip
+            float letGo = Mathf.SmoothStep(0f, 1f, (t - lift) / (1f - lift));
             float w = reach * (1f - letGo) * weight;
+            float cock = Mathf.Sin(Mathf.Clamp01(t / (0.85f * PolePlanter.Touches)) * Mathf.PI); cock *= cock;      // up a little before it comes down
             var rest = AboveSnow(tip) - hand;       // as the pole would lie without the plant
-            hand += new Vector3(side * 0.07f, -0.03f, 0.13f) * w;
+            float over = by * by * (3f - 2f * by);
+            hand += (new Vector3(side * Mathf.Lerp(0.05f, 0.09f, over), Mathf.Lerp(-0.02f, 0.025f, Mathf.Sin(by * Mathf.PI)), Mathf.Lerp(0.19f, 0.08f, over)) * w
+                     + new Vector3(0f, 0.06f, 0.03f) * (cock * weight));
             float length = rest.magnitude;
             if (length < 1e-3f) return;
 
@@ -1188,39 +1639,238 @@ namespace Mountain
             // round the outside, never through the legs.
             float heading = Mathf.Atan2(side * rest.x, rest.z) * Mathf.Rad2Deg;
             if (heading < -90f) heading += 360f;
-            float touch = Mathf.Min(SteepestPlant, Mathf.Asin(Mathf.Clamp01((hand.y - SnowLine + PlantDepth) / PoleLength)) * Mathf.Rad2Deg);
+            float touch = Mathf.Min(SteepestPlant, Mathf.Asin(Mathf.Clamp01((hand.y + 0.045f - SnowLine + PlantDepth) / PoleLength)) * Mathf.Rad2Deg);
             float dip = Mathf.Asin(Mathf.Clamp(-rest.y / length, -1f, 1f)) * Mathf.Rad2Deg;
-            heading = Mathf.Lerp(heading, PlantHeading, w) * Mathf.Deg2Rad;
-            dip = Mathf.Lerp(dip, touch, w) * Mathf.Deg2Rad;
+            heading = Mathf.Lerp(heading, Mathf.Lerp(PlantHeading, LeaveHeading, by), w) * Mathf.Deg2Rad;
+            // Swinging forward the tip skims over the snow; it comes down only at the end.
+            dip = Mathf.Lerp(dip, touch, w) - 16f * cock * weight;
+            dip *= Mathf.Deg2Rad;
             var way = new Vector3(side * Mathf.Sin(heading) * Mathf.Cos(dip), -Mathf.Sin(dip), Mathf.Cos(heading) * Mathf.Cos(dip));
             // With no weight this is just where the pole lay, so the plant starts and ends
             // without a jump (KeepPole makes it full length, and keeps it out of the snow).
             tip = hand + way * Mathf.Lerp(length, PoleLength, w);
         }
 
+        /// <summary>The legs of a shape made in the air, round the hips. The boot is stiff, so the ski follows the shin (see <see cref="SkiPitch"/>).</summary>
+        static void ShapeLegs(GrabKind kind, float t, float more, Vector3 hip, ref Vector3 footL, ref Vector3 footR, ref float yawL, ref float yawR, ref Vector3 knees)
+        {
+            Vector3 left, right;
+            float turnL = 0f, turnR = 0f;
+            switch (kind)
+            {
+                case GrabKind.Daffy:
+                    left = new Vector3(-0.11f, -0.54f, 0.63f * Mathf.Min(more, 1.05f)); right = new Vector3(0.11f, -0.50f, -0.50f * more);
+                    break;
+                case GrabKind.BackScratcher:
+                    left = new Vector3(-0.12f, -0.47f, -0.47f * more); right = new Vector3(0.12f, -0.47f, -0.47f * more);
+                    break;
+                case GrabKind.IronCross:
+                    left = new Vector3(-0.17f, -0.44f, -0.36f * more); right = new Vector3(0.17f, -0.55f, -0.36f * more);
+                    turnL = 24f * more; turnR = -24f * more;
+                    break;
+                case GrabKind.Twister:
+                    float round = 62f * more;
+                    var side = Quaternion.Euler(0f, round, 0f) * new Vector3(0.13f, 0f, 0f);
+                    left = new Vector3(0f, -0.60f, 0.10f) - side; right = new Vector3(0f, -0.60f, 0.10f) + side;
+                    turnL = turnR = round;
+                    knees += new Vector3(1.1f, 0f, 0f) * t;
+                    break;
+                default:
+                    left = new Vector3(-0.60f * more, -0.60f, 0.06f); right = new Vector3(0.60f * more, -0.60f, 0.06f);
+                    turnL = -10f; turnR = 10f;
+                    break;
+            }
+            footL = Vector3.Lerp(footL, hip + left, t);
+            footR = Vector3.Lerp(footR, hip + right, t);
+            yawL += turnL * t; yawR += turnR * t;
+        }
+
+        static void ShapeArms(GrabKind kind, float t, in RiderPose p, Quaternion chest, ref Vector3 handL, ref Vector3 tipL, ref Vector3 handR, ref Vector3 tipR)
+        {
+            Vector3 left, right;
+            switch (kind)
+            {
+                case GrabKind.Daffy: left = new Vector3(-0.58f, 0.06f, -0.26f); right = new Vector3(0.56f, 0.12f, 0.32f); break;
+                case GrabKind.BackScratcher: left = new Vector3(-0.50f, 0.22f, 0.30f); right = new Vector3(0.50f, 0.22f, 0.30f); break;
+                case GrabKind.IronCross: left = new Vector3(-0.64f, 0.10f, 0.06f); right = new Vector3(0.64f, 0.10f, 0.06f); break;
+                case GrabKind.Twister: left = new Vector3(-0.60f, 0.02f, 0.18f); right = new Vector3(0.60f, 0.02f, 0.06f); break;
+                default: left = new Vector3(-0.60f, 0.24f, 0.04f); right = new Vector3(0.60f, 0.24f, 0.04f); break;
+            }
+            Hold(ref handL, ref tipL, p.Chest + chest * left, chest * new Vector3(-0.62f, -0.50f, -0.62f), t);
+            Hold(ref handR, ref tipR, p.Chest + chest * right, chest * new Vector3(0.62f, -0.50f, -0.62f), t);
+        }
+
+        /// <summary>How far a ski's tip points up (+) or hangs down (-) when its boot, stiff and leaning 14 degrees forward, follows the shin, deg.</summary>
+        static float SkiPitch(Vector3 knee, Vector3 foot, float yaw)
+        {
+            var shin = Quaternion.Euler(0f, -yaw, 0f) * (knee - foot);
+            return Mathf.Clamp(14f - Mathf.Atan2(shin.z, Mathf.Max(0.02f, shin.y)) * Mathf.Rad2Deg, -72f, 60f);
+        }
+
+        /// <summary>Board-local grab target before the snowboard stance is turned sideways.</summary>
+        static Vector3 BoardGrabLocal(Vector3 mid, GrabKind style, float back) => style switch
+        {
+            GrabKind.Nose => new Vector3(-back * 0.48f, mid.y - 0.01f, mid.z + 0.13f),
+            GrabKind.Tail => new Vector3(back * 0.46f, mid.y - 0.01f, mid.z + 0.12f),
+            GrabKind.Mute => new Vector3(-back * 0.08f, mid.y - 0.01f, mid.z + 0.15f),
+            GrabKind.Japan => new Vector3(-back * 0.16f, mid.y + 0.04f, mid.z + 0.14f),
+            GrabKind.Critical => new Vector3(-back * 0.14f, mid.y + 0.03f, mid.z - 0.12f),
+            _ => new Vector3(back * 0.06f, mid.y - 0.01f, mid.z + 0.15f)
+        };
+
+        /// <summary>How far a ski's ends, nose and tail sample points, go into the thighs, shins or torso (m, 0 = clear).</summary>
+        public static float SkiPenetration(in RiderPose p, Vector3 foot, Vector3 along, Vector3 chest)
+        {
+            along = along.sqrMagnitude > 1e-6f ? along.normalized : Vector3.forward;
+            float worst = 0f;
+            for (int k = 0; k < 6; k++)
+            {
+                float t = (k < 3 ? -1f : 1f) * (0.45f + 0.215f * (k % 3));      // 0.45, 0.665, 0.88 m either way from the boot
+                var at = foot + along * t;
+                worst = Mathf.Max(worst, SkiBodyRadius(0.11f, at, p.HipL, p.KneeL), SkiBodyRadius(0.11f, at, p.HipR, p.KneeR),
+                                  SkiBodyRadius(0.085f, at, p.KneeL, p.FootL), SkiBodyRadius(0.085f, at, p.KneeR, p.FootR),
+                                  SkiBodyRadius(0.17f, at, p.Hip, chest));
+            }
+            return worst;
+        }
+
+        static float SkiBodyRadius(float radius, Vector3 at, Vector3 a, Vector3 b)
+        {
+            var ab = b - a;
+            float len2 = ab.sqrMagnitude;
+            float u = len2 > 1e-8f ? Mathf.Clamp01(Vector3.Dot(at - a, ab) / len2) : 0f;
+            return Mathf.Max(0f, radius + 0.03f - Vector3.Distance(at, a + ab * u));      // 3 cm for the ski's own half width
+        }
+
+        /// <summary>Turns a ski about <paramref name="axis"/> by the least angle (searching both ways) that takes
+        /// its ends out of the legs and torso; unchanged if it is already clear or nothing clears it.</summary>
+        public static Vector3 KeepSkiClear(in RiderPose p, Vector3 foot, Vector3 along, Vector3 axis, Vector3 chest)
+        {
+            if (SkiPenetration(p, foot, along, chest) <= 0f) return along;
+            for (float deg = 4f; deg <= 90f; deg += 4f)
+                for (int sign = -1; sign <= 1; sign += 2)
+                {
+                    var turned = Quaternion.AngleAxis(sign * deg, axis) * along;
+                    if (SkiPenetration(p, foot, turned, chest) <= 0f) return turned;
+                }
+            return along;
+        }
+
+        /// <summary>A crossing grab folds the free leg and the torso over the skis: turn each ski (yaw) clear of them.</summary>
+        /// <summary>Torso radius plus a glove, metres: how close a hand may come to the spine line.</summary>
+        public const float HandClearance = 0.24f;
+
         /// <summary>
-        /// The arms in the air: wrapped close and leading a spin, holding the shins in a flip,
-        /// wheeling round when off balance, and reaching forward as the snow comes up.
+        /// Pushes a hand out of the torso (a capsule from hip to chest) toward its own side of the
+        /// body, carrying the pole tip with it, so the arm never passes through the body.
+        /// </summary>
+        public static void KeepHandOffTorso(Vector3 hip, Vector3 chest, Vector3 across, float side,
+                                            ref Vector3 hand, ref Vector3 tip)
+        {
+            // Hands down by the knees (a tuck, a pole plant) are below the torso, not in it.
+            if (hand.y < hip.y - 0.12f) return;
+            var axis = chest - hip;
+            float len2 = axis.sqrMagnitude;
+            float t = len2 > 1e-6f ? Mathf.Clamp01(Vector3.Dot(hand - hip, axis) / len2) : 0f;
+            var onAxis = hip + axis * t;
+            var off = Vector3.ProjectOnPlane(hand - onAxis, Vector3.up);
+            var outward = Vector3.ProjectOnPlane(across, Vector3.up).normalized * side;
+            if (outward.sqrMagnitude < 1e-6f) outward = Vector3.right * side;
+            // A hand that has crossed to the wrong side of the spine goes back round its own side.
+            float sideways = Vector3.Dot(off, outward);
+            var along = off - outward * sideways;
+            if (sideways < 0f) { off = along; sideways = 0f; }
+            float dist = off.magnitude;
+            if (dist >= HandClearance) return;
+            var dir = dist > 1e-4f && sideways > 0.02f ? off / dist : (outward + along.normalized * 0.5f).normalized;
+            if (dir.sqrMagnitude < 1e-6f) dir = outward;
+            var push = onAxis + dir * HandClearance + Vector3.up * (hand.y - onAxis.y) - hand;
+            push.y = 0f;
+            hand += push;
+            tip += push;
+        }
+
+        static void KeepSkisOffBody(ref RiderPose p)
+        {
+            var chest = p.Hip + Vector3.up * Torso;
+            p.SkiYawL = ClearYaw(p, p.FootL, p.SkiYawL, chest);
+            p.SkiYawR = ClearYaw(p, p.FootR, p.SkiYawR, chest);
+        }
+
+        static float ClearYaw(in RiderPose p, Vector3 foot, float yaw, Vector3 chest)
+        {
+            var along = Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
+            var clear = KeepSkiClear(p, foot, along, Vector3.up, chest);
+            return yaw + Vector3.SignedAngle(along, clear, Vector3.up);
+        }
+
+        /// <summary>
+        /// Point on the ski or snowboard (in body space) that the grabbing hand reaches for,
+        /// computed directly from the posed feet and ski/board orientation.
+        /// </summary>
+        public static Vector3 GrabAnchor(in RiderPose p, GrabKind style, bool board, bool riddenSwitch)
+        {
+            if (style == GrabKind.None) style = board ? GrabKind.Nose : GrabKind.Safety;
+            if (board)
+            {
+                var turn = Quaternion.Euler(0f, p.StanceYaw, 0f);
+                var localMid = Quaternion.Inverse(turn) * ((p.FootL + p.FootR) * 0.5f);
+                return turn * BoardGrabLocal(localMid, style, riddenSwitch ? -1f : 1f);
+            }
+            static Vector3 OnSki(Vector3 foot, float yaw, float roll, Vector3 local) =>
+                foot + Quaternion.Euler(0f, yaw, 0f) * Quaternion.Euler(0f, 0f, -roll) * local;
+            return style switch
+            {
+                GrabKind.Nose => OnSki(p.FootL, p.SkiYawL, p.SkiRollL, new Vector3(-0.02f, 0.02f, 0.34f)),
+                GrabKind.Tail => OnSki(p.FootR, p.SkiYawR, p.SkiRollR, new Vector3(0.04f, 0.0f, -0.22f)),
+                GrabKind.Mute => OnSki(p.FootR, p.SkiYawR, p.SkiRollR, new Vector3(-0.03f, 0.01f, 0.24f)),
+                GrabKind.Japan => OnSki(p.FootR, p.SkiYawR, p.SkiRollR, new Vector3(0.05f, 0.02f, 0.10f)),
+                GrabKind.Critical => OnSki(p.FootL, p.SkiYawL, p.SkiRollL, new Vector3(0.04f, 0.01f, 0.22f)),
+                _ => OnSki(p.FootR, p.SkiYawR, p.SkiRollR, new Vector3(0.05f, -0.02f, 0.16f))
+            };
+        }
+
+        /// <summary>
+        /// The arms in the air: winding up and wrapped close into a spin, opening wide to check
+        /// rotation, holding the shins in a flip, wheeling round when off balance, and reaching
+        /// forward as the snow comes up.
         /// </summary>
         static void AirArms(in PoseInput i, in RiderPose p, Quaternion chest, ref Vector3 handL, ref Vector3 tipL, ref Vector3 handR, ref Vector3 tipR)
         {
             float air = i.Air * (1f - i.Tuck);
             if (air < 0.01f) return;
             float free = 1f - i.Grab;
-            float spin = Mathf.Clamp01(Mathf.Abs(i.Spin)) * air * free;
+            float slow = Mathf.Clamp01(i.SlowSpin) * air * free;
+            float spin = Mathf.Clamp01(Mathf.Abs(i.Spin)) * air * free * (1f - slow);
             if (spin > 0.01f)
             {
                 var lead = chest * Quaternion.Euler(0f, i.Spin * 35f, 0f);
                 Hold(ref handL, ref tipL, p.Chest + lead * new Vector3(-0.25f, -0.3f, 0.2f), lead * new Vector3(-0.2f, -0.55f, -0.85f), spin * 0.75f);
                 Hold(ref handR, ref tipR, p.Chest + lead * new Vector3(0.25f, -0.3f, 0.2f), lead * new Vector3(0.2f, -0.55f, -0.85f), spin * 0.75f);
             }
+            float wind = Mathf.Clamp01(Mathf.Abs(i.WindUp)) * air * free * (1f - spin * 0.5f);
+            if (wind > 0.01f)
+            {
+                float dir = Mathf.Sign(i.WindUp);
+                var coil = chest * Quaternion.Euler(0f, dir * 32f, 0f);
+                Hold(ref handL, ref tipL, p.Chest + coil * new Vector3(-0.32f, -0.18f, dir > 0f ? 0.34f : -0.18f), coil * new Vector3(-0.2f, -0.5f, -0.85f), wind * 0.7f);
+                Hold(ref handR, ref tipR, p.Chest + coil * new Vector3(0.32f, -0.18f, dir > 0f ? -0.18f : 0.34f), coil * new Vector3(0.2f, -0.5f, -0.85f), wind * 0.7f);
+            }
+            if (slow > 0.01f)
+            {
+                // Opening both arms wide to brake angular momentum and spot the landing.
+                Hold(ref handL, ref tipL, p.Chest + chest * new Vector3(-0.76f, -0.02f, 0.08f), chest * new Vector3(-0.35f, -0.55f, -0.75f), slow * 0.9f);
+                Hold(ref handR, ref tipR, p.Chest + chest * new Vector3(0.76f, -0.02f, 0.08f), chest * new Vector3(0.35f, -0.55f, -0.75f), slow * 0.9f);
+            }
             float flip = Mathf.Clamp01(Mathf.Abs(i.Flip)) * air * free;
             if (flip > 0.01f)
             {
-                Hold(ref handL, ref tipL, p.KneeL + new Vector3(-0.07f, -0.04f, 0.1f), new Vector3(-0.15f, -0.4f, -0.95f), flip * 0.85f);
-                Hold(ref handR, ref tipR, p.KneeR + new Vector3(0.07f, -0.04f, 0.1f), new Vector3(0.15f, -0.4f, -0.95f), flip * 0.85f);
+                var tuckL = i.Flip > 0f ? p.KneeL + new Vector3(-0.07f, -0.04f, 0.1f) : p.KneeL + new Vector3(-0.14f, 0.04f, 0.06f);
+                var tuckR = i.Flip > 0f ? p.KneeR + new Vector3(0.07f, -0.04f, 0.1f) : p.KneeR + new Vector3(0.14f, 0.04f, 0.06f);
+                Hold(ref handL, ref tipL, tuckL, new Vector3(-0.15f, -0.4f, -0.95f), flip * 0.85f);
+                Hold(ref handR, ref tipR, tuckR, new Vector3(0.15f, -0.4f, -0.95f), flip * 0.85f);
             }
-            float wheel = Mathf.Clamp01(i.Windmill) * air * free * (1f - spin) * (1f - flip);
+            float wheel = Mathf.Clamp01(Mathf.Max(i.Windmill, i.Unstable * 0.75f)) * air * free * (1f - spin) * (1f - flip) * (1f - slow * 0.6f);
             if (wheel > 0.01f)
             {
                 // Both arms circle forward over the top, a little out of step.
@@ -1316,17 +1966,20 @@ namespace Mountain
         }
 
         /// <summary>Low on a sledge, legs forward on the front bar, hands on the rope.</summary>
+        public const float SledgeHip = 0.57f;      // the seat slats are at 0.325: the hip joint rides a padded seat's depth above them
+
         static RiderPose OnSledge(in PoseInput i)
         {
             var p = new RiderPose { Gaze = Vector3.forward, KneeHint = new Vector3(0f, 1f, 0.1f) };
-            p.Hip = new Vector3(i.Edge * 0.08f, 0.45f, -0.22f);
+            float fit = Fit(i);
+            p.Hip = new Vector3(i.Edge * 0.08f, SledgeHip * fit, -0.22f * fit);
             float rad = Mathf.Lerp(8f, -26f, i.Tuck) * Mathf.Deg2Rad;      // lies back to go faster
             p.Chest = p.Hip + new Vector3(i.Edge * 0.12f, Mathf.Cos(rad), Mathf.Sin(rad)).normalized * Torso;
             p.Head = p.Chest + new Vector3(0f, 0.2f, 0.04f);
             // Braking digs the heels into the snow.
-            float heel = Mathf.Lerp(0.34f, AnkleHeight - 0.02f, i.Brake);
-            p.FootL = new Vector3(-0.3f, heel, 0.48f - 0.08f * i.Brake);
-            p.FootR = new Vector3(0.3f, heel, 0.48f - 0.08f * i.Brake);
+            float heel = Mathf.Lerp(0.34f * fit, AnkleHeight - 0.02f, i.Brake);
+            p.FootL = new Vector3(-0.3f, heel, (0.48f - 0.08f * i.Brake) * fit);
+            p.FootR = new Vector3(0.3f, heel, (0.48f - 0.08f * i.Brake) * fit);
             Legs(ref p, new Vector3(0.13f, 0f, 0f));
             // Steering: the shoulders turn into the bend and the inside hand pulls its side of the rope back.
             var turn = Quaternion.Euler(0f, i.Edge * 12f, 0f);
@@ -1347,22 +2000,23 @@ namespace Mountain
             var p = new RiderPose { Gaze = Vector3.forward, KneeHint = new Vector3(0f, 0.2f, 1f) };
             // The seat follows the back, a little less than fully: the rider takes up some of it.
             float bounce = i.Bounce * 0.9f;
-            p.Hip = new Vector3(0f, 1.69f + bounce + 0.07f * i.Tuck, -0.14f);
+            float fit = Fit(i);
+            p.Hip = new Vector3(0f, (1.69f + bounce + 0.07f * i.Tuck) * fit, -0.14f * fit);
             // Leaning into the turns with the horse, and forward as the pace rises; the trunk
             // gives with each stride (the animator feeds the seat's bounce in as Lag).
             float rad = (7f + 17f * i.Tuck) * Mathf.Deg2Rad;
             p.Chest = p.Hip + new Vector3(i.Edge * 0.1f + i.Turn * 0.05f, Mathf.Cos(rad), Mathf.Sin(rad)).normalized * Torso;
             p.Head = p.Chest + new Vector3(0f, 0.2f, 0.03f);
             // Heels stay down in the stirrups and swing a little with the stride.
-            p.FootL = new Vector3(-0.42f, 0.98f + bounce * 0.3f, 0.12f - bounce * 0.15f);
-            p.FootR = new Vector3(0.42f, 0.98f + bounce * 0.3f, 0.12f - bounce * 0.15f);
+            p.FootL = new Vector3(-0.42f, (0.98f + bounce * 0.3f) * fit, (0.12f - bounce * 0.15f) * fit);
+            p.FootR = new Vector3(0.42f, (0.98f + bounce * 0.3f) * fit, (0.12f - bounce * 0.15f) * fit);
             Legs(ref p, new Vector3(0.19f, 0f, 0f));
             var turn = Quaternion.Euler(0f, i.Edge * 10f, 0f);
             p.Twist = i.Edge * 10f;
             p.ShoulderL = p.Chest + turn * new Vector3(-0.23f, -0.05f, 0f);
             p.ShoulderR = p.Chest + turn * new Vector3(0.23f, -0.05f, 0f);
             // The hands follow the horse's mouth: forward as its back rises and its head nods.
-            float reins = 1.88f + bounce * 0.5f, ahead = 0.3f + 0.14f * i.Tuck + bounce * 0.3f;
+            float reins = (1.88f + bounce * 0.5f) * fit, ahead = (0.3f + 0.14f * i.Tuck + bounce * 0.3f) * fit;
             Arms(ref p, new Vector3(-0.13f + i.Edge * 0.14f, reins, ahead), new Vector3(0.13f + i.Edge * 0.14f, reins, ahead));
             p.PoleTipL = p.HandL;
             p.PoleTipR = p.HandR;
@@ -1378,7 +2032,7 @@ namespace Mountain
             plain.Spin = plain.Flip = plain.Windmill = plain.Land = plain.Plant = 0f;
             // Braking under the wing is the hands on the toggles, never the skis: left in, the
             // flare (S) opened the legs into a snow plough in mid-air.
-            plain.Brake = plain.BrakeTurn = plain.Herringbone = plain.Climb = 0f;
+            plain.Brake = plain.BrakeTurn = plain.Herringbone = plain.SideStep = plain.Climb = 0f;
             plain.CarveL = plain.CarveR = 0f;
             var p = Body(plain);
             // Steering: the body leans in the harness toward the turn, and the toggle on the
@@ -1418,7 +2072,7 @@ namespace Mountain
         {
             var plain = i;
             plain.Fly = plain.Wing = plain.SpeedBar = 0f;
-            plain.Tuck = plain.Push = plain.Brake = plain.BrakeTurn = plain.Herringbone = plain.Climb = 0f;
+            plain.Tuck = plain.Push = plain.Brake = plain.BrakeTurn = plain.Herringbone = plain.SideStep = plain.Climb = 0f;
             plain.Spin = plain.Flip = plain.Windmill = plain.Land = plain.Plant = 0f;
             plain.CarveL = plain.CarveR = 0f;
             var p = Body(plain);
@@ -1439,8 +2093,8 @@ namespace Mountain
             p.ShoulderR = p.Chest + new Vector3(0.23f, -0.05f, 0f);
             // Legs apart for the wing between them, knees just soft (about 25 deg): the feet
             // trail up behind, the knees toward the ground.
-            var footL = p.HipL + new Vector3(-0.17f, -0.86f, -0.08f);
-            var footR = p.HipR + new Vector3(0.17f, -0.86f, -0.08f);
+            var footL = p.HipL + new Vector3(-0.29f, -0.83f, -0.08f);
+            var footR = p.HipR + new Vector3(0.29f, -0.83f, -0.08f);
             p.FootL = footL;
             p.FootR = footR;
             p.KneeHint = new Vector3(0f, 0f, 1f);
@@ -1457,6 +2111,12 @@ namespace Mountain
             p.SkiBendL = p.SkiBendR = 0f;
             return p;
         }
+
+        /// <summary>
+        /// What a seat, handlebar or stirrup anchor is multiplied by, in the body's own space, so that
+        /// it still lands on the fitting after the body is scaled up or down (RiderStyle height 0.92..1.08).
+        /// </summary>
+        public static float Fit(in PoseInput i) => i.BodyScale > 0.5f ? 1f / Mathf.Min(i.BodyScale, 2f) : 1f;
 
         public const float SeatHeight = 0.48f;
         // The chairlift's fittings, from the sitter's feet origin; the chair is built to match.
@@ -1476,7 +2136,9 @@ namespace Mountain
             float grip_ = i.Chair ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.7f, 1f, i.Bar)) : 0f;
             // On a chairlift the rider slides back into the seat and sits up against the
             // backrest (the pack just touches it), leaning forward again only to hold the bar.
-            p.Hip = new Vector3(0f, SeatHeight + 0.1f, i.Chair ? -0.24f : -0.2f);
+            float fit = Fit(i);
+            // The seat is a fixture of the world: the pelvis rests on it whatever the body's size.
+            p.Hip = new Vector3(0f, SeatHeight * fit + 0.1f, (i.Chair ? -0.24f : -0.2f) * fit);
             float rad = (i.Chair ? 6f * grip_ : 6f) * Mathf.Deg2Rad;
             p.Chest = p.Hip + new Vector3(0f, Mathf.Cos(rad), Mathf.Sin(rad)) * Torso;
             p.Head = p.Chest + new Vector3(0f, 0.2f, 0.02f);
@@ -1492,9 +2154,9 @@ namespace Mountain
             {
                 // Once the bar is down, boots (with or without skis) settle onto its rail.
                 float down = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.55f, 1f, i.Bar));
-                float ankle = FootrestTop + (i.Skiing ? SkiAndBootSole : BootSole);
-                p.FootL = Vector3.Lerp(p.FootL, new Vector3(-0.18f, ankle, FootrestForward), down);
-                p.FootR = Vector3.Lerp(p.FootR, new Vector3(0.18f, ankle, FootrestForward), down);
+                float ankle = FootrestTop * fit + (i.Skiing ? SkiAndBootSole : BootSole);
+                p.FootL = Vector3.Lerp(p.FootL, new Vector3(-0.18f, ankle, FootrestForward * fit), down);
+                p.FootR = Vector3.Lerp(p.FootR, new Vector3(0.18f, ankle, FootrestForward * fit), down);
             }
             if (i.Chair)
             {
@@ -1517,8 +2179,9 @@ namespace Mountain
             if (grip_ > 0f)
             {
                 // And the hands go to the bar.
-                p.HandL = Reach(p.ShoulderL, Vector3.Lerp(p.HandL, new Vector3(-BarGrip.x, BarGrip.y, BarGrip.z), grip_));
-                p.HandR = Reach(p.ShoulderR, Vector3.Lerp(p.HandR, BarGrip, grip_));
+                var bar = BarGrip * fit;
+                p.HandL = Reach(p.ShoulderL, Vector3.Lerp(p.HandL, new Vector3(-bar.x, bar.y, bar.z), grip_));
+                p.HandR = Reach(p.ShoulderR, Vector3.Lerp(p.HandR, bar, grip_));
                 p.ElbowL = SolveJoint(p.ShoulderL, p.HandL, UpperArm, ForeArm, new Vector3(-0.8f, -0.6f, -0.3f));
                 p.ElbowR = SolveJoint(p.ShoulderR, p.HandR, UpperArm, ForeArm, new Vector3(0.8f, -0.6f, -0.3f));
             }
@@ -1763,32 +2426,46 @@ namespace Mountain
             plain.Lean = plain.CarveL = plain.CarveR = plain.Edge = 0f;
             var p = Body(plain);
 
-            var hip = Vector3.Lerp(p.Hip, new Vector3(0f, 0.8f, -0.03f), a);
+            float wobble = Mathf.Clamp(i.RailWobble, -1f, 1f);
+            float sw = Mathf.Clamp01(i.RailSwitch);
+            float hop = Mathf.Sin(sw * Mathf.PI) * 0.085f;
+            float press = Mathf.Clamp(i.Press, -1f, 1f);
+            // Weight shifts subtly with balance wobble and strongly along the rail during a press.
+            var hip = Vector3.Lerp(p.Hip, new Vector3(-side * press * 0.14f, 0.78f + hop - Mathf.Abs(wobble) * 0.04f, -0.03f + wobble * 0.07f), a);
             // Travel is to the side: to the left when the tips were turned right.
-            var twist = Quaternion.Euler(0f, -side * 46f * a, 0f);
-            float rad = Mathf.Lerp(18f, 20f, a) * Mathf.Deg2Rad;
-            var spine = twist * new Vector3(0f, Mathf.Cos(rad), Mathf.Sin(rad));
+            float switchSpin = Mathf.Sin(sw * Mathf.PI) * 28f * side;
+            var twist = Quaternion.Euler(0f, -side * 50f * a + switchSpin * 0.4f, 0f);
+            var balanceRoll = Quaternion.Euler(wobble * -11f, 0f, -wobble * 14f);
+            float rad = Mathf.Lerp(18f, 22f, a) * Mathf.Deg2Rad;
+            var spine = balanceRoll * twist * new Vector3(0f, Mathf.Cos(rad), Mathf.Sin(rad));
             p.Hip = hip;
             p.Chest = hip + spine * Torso;
             p.Head = p.Chest + new Vector3(0f, 0.2f, 0.02f);
-            p.FootL.x = Mathf.Lerp(p.FootL.x, -0.32f, a);
-            p.FootR.x = Mathf.Lerp(p.FootR.x, 0.32f, a);
+            p.FootL.x = Mathf.Lerp(p.FootL.x, -0.34f, a);
+            p.FootR.x = Mathf.Lerp(p.FootR.x, 0.34f, a);
+            p.FootL.y += hop * 0.7f + Mathf.Max(0f, side * press) * 0.06f;
+            p.FootR.y += hop * 0.7f + Mathf.Max(0f, -side * press) * 0.06f;
             p.KneeHint = Vector3.forward;
             Legs(ref p, new Vector3(0.13f, 0f, 0f));
-            p.ShoulderL = p.Chest + twist * new Vector3(-0.23f, -0.05f, 0f);
-            p.ShoulderR = p.Chest + twist * new Vector3(0.23f, -0.05f, 0f);
-            var handL = Vector3.Lerp(p.HandL, p.Chest + twist * new Vector3(-0.66f, -0.2f, 0.16f), a);
-            var handR = Vector3.Lerp(p.HandR, p.Chest + twist * new Vector3(0.66f, -0.2f, 0.16f), a);
+            var upperTurn = balanceRoll * twist;
+            p.ShoulderL = p.Chest + upperTurn * new Vector3(-0.23f, -0.05f, 0f);
+            p.ShoulderR = p.Chest + upperTurn * new Vector3(0.23f, -0.05f, 0f);
+            // Wide active balance arms: opposite arm rises against lean, slight windmill if very unstable.
+            float panic = Mathf.InverseLerp(0.55f, 1f, Mathf.Abs(wobble));
+            float waveL = panic * Mathf.Sin(i.Idle * 9.5f) * 0.14f;
+            float waveR = panic * Mathf.Cos(i.Idle * 9.1f + 0.6f) * 0.14f;
+            var handL = Vector3.Lerp(p.HandL, p.Chest + upperTurn * new Vector3(-0.68f, -0.14f + wobble * 0.22f + waveL, 0.18f - wobble * 0.10f), a);
+            var handR = Vector3.Lerp(p.HandR, p.Chest + upperTurn * new Vector3(0.68f, -0.14f - wobble * 0.22f + waveR, 0.18f + wobble * 0.10f), a);
             Arms(ref p, handL, handR);
-            p.PoleTipL = p.HandL + twist * new Vector3(-0.35f, -0.45f, -0.7f);
-            p.PoleTipR = p.HandR + twist * new Vector3(0.35f, -0.45f, -0.7f);
-            p.Gaze = Quaternion.Euler(0f, -side * 70f * a, 0f) * Vector3.forward;
-            p.SkiYawL = p.SkiYawR = 0f;
+            p.PoleTipL = p.HandL + upperTurn * new Vector3(-0.35f, -0.45f, -0.7f);
+            p.PoleTipR = p.HandR + upperTurn * new Vector3(0.35f, -0.45f, -0.7f);
+            p.Gaze = Quaternion.Euler(4f, -side * 72f * a, 0f) * Vector3.forward;
+            p.SkiYawL = p.SkiYawR = -switchSpin;
             p.SkiRollL = p.SkiRollR = p.SkiBendL = p.SkiBendR = 0f;
-            p.StanceYaw = -side * 23f * a;
-            // The chest is turned the full 46 deg: the rest of it is twist above the hips, so
+            p.StanceYaw = -side * 25f * a + switchSpin * 0.5f;
+            // The chest is turned the full 50 deg: the rest of it is twist above the hips, so
             // the jacket follows the shoulders (whatever twist the plain pose had is gone with it).
-            p.Twist = -side * 23f * a;
+            p.Twist = -side * 25f * a - switchSpin * 0.1f;
             return p;
         }
 
@@ -1831,22 +2508,108 @@ namespace Mountain
             return p;
         }
 
+        /// <summary>Limbs on the ice take turns: while planted one goes down past the rising body, then it is drawn out and set higher.</summary>
+        const float IceSwing = 0.3f;
+
+        /// <summary>
+        /// One limb's part of the climbing cycle: how high it is against its middle (m), how far it is drawn
+        /// off the ice (0..1), and for an axe how far it is swung back.
+        /// </summary>
+        public static void IceLimb(float cycle, float turn, out float high, out float drawn)
+        {
+            float t = Mathf.Repeat(cycle + turn, 1f);
+            float reach = IceClimb.Stride * (1f - IceSwing) * 0.5f;
+            if (t < IceSwing)
+            {
+                float s = t / IceSwing;
+                high = Mathf.Lerp(-reach, reach, Mathf.SmoothStep(0f, 1f, s));
+                // Out quickly, and back in with a blow at the end.
+                drawn = s < 0.75f ? Mathf.Sin(s / 0.75f * Mathf.PI * 0.5f) : 1f - Mathf.Pow((s - 0.75f) / 0.25f, 2f);
+            }
+            else
+            {
+                high = Mathf.Lerp(reach, -reach, (t - IceSwing) / (1f - IceSwing));
+                drawn = 0f;
+            }
+        }
+
+        /// <summary>When each limb moves: right axe, left foot, left axe, right foot.</summary>
+        public const float IceHandR = 0f, IceFootL = 0.75f, IceHandL = 0.5f, IceFootR = 0.25f;
+        /// <summary>From the fist to the point of the axe: up the shaft, and forward to the pick's tip (m).</summary>
+        public const float AxeUp = 0.43f, AxeForward = 0.17f;
+
+        /// <summary>
+        /// Front-pointing up steep ice: hips close in, arms all but straight from the axes, knees out, the
+        /// toes of both boots kicked in. The wall stands IceClimb.Reach ahead at hip height.
+        /// </summary>
+        static RiderPose OnIce(in PoseInput i)
+        {
+            var p = new RiderPose();
+            float lean = i.IceTilt;
+            float Wall(float y) => IceClimb.Reach + (y - 1f) * lean;
+            IceLimb(i.IceCycle, IceHandR, out float hr, out float dr);
+            IceLimb(i.IceCycle, IceHandL, out float hl, out float dl);
+            IceLimb(i.IceCycle, IceFootR, out float fr, out float rr);
+            IceLimb(i.IceCycle, IceFootL, out float fl, out float rl);
+            // The body hangs toward the arm that holds and turns with it.
+            float over = Mathf.Sin(i.IceCycle * Tau);
+            p.Hip = new Vector3(over * 0.045f, 0.98f, Wall(0.98f) - 0.46f);
+            p.Chest = p.Hip + new Vector3(over * 0.02f, 0.995f, 0.10f + i.IceTilt * 0.6f).normalized * Torso;
+            p.Head = p.Chest + new Vector3(0f, 0.21f, -0.01f);
+            p.Twist = over * -7f;
+            var turn = Quaternion.Euler(0f, p.Twist, 0f);
+            p.ShoulderL = p.Chest + turn * new Vector3(-0.2f, -0.02f + hl * 0.12f, 0.02f);
+            p.ShoulderR = p.Chest + turn * new Vector3(0.2f, -0.02f + hr * 0.12f, 0.02f);
+
+            Vector3 Axe(float side, float high, float drawn)
+            {
+                float y = 1.60f + high * 0.62f;
+                return new Vector3(side * 0.2f, y, Wall(y + AxeUp) - AxeForward + 0.015f - drawn * 0.2f);
+            }
+            p.HandL = Reach(p.ShoulderL, Axe(-1f, hl, dl));
+            p.HandR = Reach(p.ShoulderR, Axe(1f, hr, dr));
+            p.ElbowL = SolveJoint(p.ShoulderL, p.HandL, UpperArm, ForeArm, new Vector3(-0.55f, -0.8f, -0.25f));
+            p.ElbowR = SolveJoint(p.ShoulderR, p.HandR, UpperArm, ForeArm, new Vector3(0.55f, -0.8f, -0.25f));
+
+            Vector3 Boot(float side, float high, float drawn)
+            {
+                float y = 0.33f + high * 0.6f;
+                return new Vector3(side * 0.17f, y, Wall(y) - 0.215f - drawn * 0.13f);
+            }
+            p.FootL = Boot(-1f, fl, rl);
+            p.FootR = Boot(1f, fr, rr);
+            p.FootPitchL = 4f - rl * 24f;
+            p.FootPitchR = 4f - rr * 24f;
+            p.SkiYawL = -9f; p.SkiYawR = 9f;
+            p.HipL = p.Hip - new Vector3(0.095f, 0f, 0f);
+            p.HipR = p.Hip + new Vector3(0.095f, 0f, 0f);
+            p.KneeHint = new Vector3(0f, 0.25f, 1f);
+            p.KneeL = SolveJoint(p.HipL, p.FootL, Thigh, Shin, p.KneeHint);
+            p.KneeR = SolveJoint(p.HipR, p.FootR, Thigh, Shin, p.KneeHint);
+            // Eyes on the axe about to strike, and down to the feet now and then as they move.
+            p.Gaze = Quaternion.Euler(-26f + 16f * Mathf.Max(rl, rr), (dr - dl) * 14f, 0f) * Vector3.forward;
+            p.PoleTipL = p.HandL + Vector3.down;
+            p.PoleTipR = p.HandR + Vector3.down;
+            return p;
+        }
+
         /// <summary>Sitting astride the ATV with hands on the handlebar.</summary>
         static RiderPose Seated(in PoseInput i)
         {
             var p = new RiderPose { Gaze = Vector3.forward, KneeHint = new Vector3(0f, 0.4f, 1f) };
-            p.Hip = new Vector3(i.Edge * 0.07f, i.Air > 0f ? Mathf.Lerp(0.92f, 1.04f, i.Air) : 0.92f, -0.2f);
+            float fit = Fit(i);
+            p.Hip = new Vector3(i.Edge * 0.07f, (i.Air > 0f ? Mathf.Lerp(0.92f, 1.04f, i.Air) : 0.92f) * fit, -0.2f * fit);
             float rad = (30f - i.Brake * 8f) * Mathf.Deg2Rad;
             p.Chest = p.Hip + new Vector3(i.Edge * 0.04f, Mathf.Cos(rad), Mathf.Sin(rad)) * Torso;
             p.Head = p.Chest + new Vector3(0f, 0.2f, 0.05f);
-            p.FootL = new Vector3(-0.37f, 0.45f, 0.18f);
-            p.FootR = new Vector3(0.37f, 0.45f, 0.18f);
+            p.FootL = new Vector3(-0.37f, 0.45f * fit, 0.18f * fit);
+            p.FootR = new Vector3(0.37f, 0.45f * fit, 0.18f * fit);
             Legs(ref p, new Vector3(0.14f, 0f, 0f));
 
             p.ShoulderL = p.Chest + new Vector3(-0.23f, -0.05f, 0f);
             p.ShoulderR = p.Chest + new Vector3(0.23f, -0.05f, 0f);
             // The grips swing with the handlebar.
-            var pivot = new Vector3(0f, 1.08f, 0.38f);
+            var pivot = HandlebarPivot * fit;
             var steer = Quaternion.Euler(0f, i.Edge * 28f, 0f);
             Arms(ref p, pivot + steer * new Vector3(-0.31f, 0f, 0f), pivot + steer * new Vector3(0.31f, 0f, 0f));
             p.PoleTipL = p.HandL;
@@ -1868,31 +2631,84 @@ namespace Mountain
             float cycle = i.PushPhase * Tau;
             float kick = Mathf.Max(0f, Mathf.Sin(cycle));
 
-            float hipY = 0.88f - 0.13f * Mathf.Abs(carve) - 0.05f * i.Push * kick;
+            float hipY = 0.88f - 0.155f * Mathf.Abs(carve) - 0.05f * i.Push * kick;
+            float pop = Mathf.Clamp(i.Pop, -1f, 1f) * (1f - i.Tuck);
+            hipY += pop < 0f ? 0.13f * pop : 0.08f * pop;
             hipY = Mathf.Lerp(hipY, 0.68f, i.Tuck);
             hipY = Mathf.Lerp(hipY, 0.8f, Mathf.Max(i.Brake, i.Air));
-            hipY = Mathf.Lerp(hipY, 0.7f, i.Grab);
+            GrabKind grabStyle = i.GrabStyle == GrabKind.None ? GrabKind.Nose : i.GrabStyle;
+            float grab = Mathf.Clamp01(i.Grab);
+            float tweak = Mathf.Clamp01(i.Tweak) * grab;
+            float shape = grabStyle >= GrabKind.Eagle ? Mathf.SmoothStep(0f, 1f, grab) * i.Air : 0f;
+            float shifty = grabStyle == GrabKind.BackScratcher ? 0f : shape, kicked = shape - shifty;
+            if (grabStyle >= GrabKind.Eagle) grab = 0f;
+            hipY = Mathf.Lerp(hipY, 0.86f, kicked);
+            hipY = Mathf.Lerp(hipY, grabStyle == GrabKind.Critical ? 0.72f : 0.69f, grab);
             // The faster it runs, the lower the rider sits, knees working.
-            hipY -= 0.07f * i.Speed * (1f - Mathf.Max(i.Air, i.Tuck));
+            hipY -= 0.09f * i.Speed * (1f - Mathf.Max(i.Air, i.Tuck));
 
-            // Toe edge: hips press forward over the toes. Heel edge: sit back and fold forward.
-            float hipZ = inclination * 0.38f - (carve < 0f ? 0.06f * -carve : 0f);
-            float fold = 14f + (carve > 0f ? 6f * carve : 30f * -carve);
-            fold = Mathf.Lerp(fold, 46f, Mathf.Max(i.Tuck, i.Grab));
-            float rad = fold * Mathf.Deg2Rad;
-            p.Hip = new Vector3(-0.03f, hipY, hipZ);
-            p.Chest = p.Hip + new Vector3(-0.07f, Mathf.Cos(rad), Mathf.Sin(rad)).normalized * Torso;
-            p.Head = p.Chest + new Vector3(-0.02f, 0.2f, 0.04f);
-
-            float feetZ = -inclination * 0.2f;
-            float lifted = Mathf.Max(i.Air * 0.18f, i.Grab * 0.3f);
-            p.FootL = new Vector3(-0.27f, AnkleHeight + lifted, feetZ);
-            p.FootR = new Vector3(0.27f, AnkleHeight + lifted, feetZ);
-            // Pushing: whichever foot is at the back for the way it is going steps off beside the
-            // board and kicks backwards; the front foot stays strapped in.
             bool riddenSwitch = i.Switch > 0.5f;
             p.KickLeft = riddenSwitch;
             float back = riddenSwitch ? -1f : 1f;
+
+            // A turn runs down through the body: the eyes first, then the shoulders, the hips, and the board last.
+            // The edge asked for runs ahead of the lean the body has reached; the difference is what leads.
+            float riding = (1f - i.Air) * (1f - i.Tuck) * (1f - Mathf.Max(i.Brake, i.Push)) * (1f - grab);
+            float lead = Mathf.Clamp(i.Edge - carve, -1f, 1f) * riding;
+            // Light on the board between two edges, then down into the new one.
+            hipY += 0.075f * Mathf.Abs(lead) * i.Speed;
+            // The legs work over the snow, and the trunk never quite stands still.
+            float chatter = riding * i.Speed;
+            hipY += chatter * 0.011f * (Mathf.Sin(i.Idle * 7.1f) + 0.6f * Mathf.Sin(i.Idle * 11.3f));
+
+            // Ground/rail nose/tail butter press shifts hips over nose (-x * back) or tail (+x * back).
+            float press = Mathf.Clamp(i.Press, -1f, 1f) * (1f - i.Air) * (1f - i.Tuck);
+            float railWobble = Mathf.Clamp(i.RailWobble, -1f, 1f);
+            float grabShiftX = grab * (grabStyle == GrabKind.Nose ? -0.10f * back : grabStyle == GrabKind.Tail ? 0.12f * back : 0f);
+            // Toe edge: hips press forward over the toes. Heel edge: sit back and fold forward.
+            float hipZ = inclination * 0.38f - (carve < 0f ? 0.06f * -carve : 0f) + railWobble * 0.06f - (grabStyle == GrabKind.Critical ? 0.05f * grab : 0f);
+            float fold = 14f + (carve > 0f ? 6f * carve : 30f * -carve) + (pop < 0f ? 14f * -pop : 0f);
+            float grabFold = grabStyle == GrabKind.Critical ? 16f : 48f;
+            fold = Mathf.Lerp(fold, Mathf.Max(i.Tuck * 46f, grab * grabFold), Mathf.Max(i.Tuck, grab));
+            float rad = fold * Mathf.Deg2Rad;
+            // Onto the front foot to start the turn, back to the middle as it is finished.
+            float forward = -back * (0.05f * Mathf.Abs(lead) - 0.03f * Mathf.Abs(carve)) * riding;
+            p.Hip = new Vector3(-0.03f - back * press * 0.18f + grabShiftX + forward, hipY - Mathf.Abs(press) * 0.06f, hipZ);
+            p.Chest = p.Hip + new Vector3(-0.07f - back * press * 0.10f + grabShiftX * 0.5f, Mathf.Cos(rad), Mathf.Sin(rad)).normalized * Torso;
+            p.Head = p.Chest + new Vector3(-0.02f, 0.2f, 0.04f);
+
+            float feetZ = -inclination * 0.2f;
+            float lifted = Mathf.Max(i.Air * 0.18f, grab * 0.36f) * (1f - Mathf.Max(0f, pop) * 0.7f * (1f - grab));
+            p.FootL = new Vector3(-0.27f, AnkleHeight + lifted, feetZ);
+            p.FootR = new Vector3(0.27f, AnkleHeight + lifted, feetZ);
+            // Kicked up behind: the heels toward the back pockets, the board hanging from them.
+            p.FootL += new Vector3(0f, 0.12f, -0.36f) * kicked;
+            p.FootR += new Vector3(0f, 0.12f, -0.36f) * kicked;
+            // Bone out opposite leg on nose/tail/method grabs with tweak.
+            if (grab > 0.001f)
+            {
+                if (grabStyle == GrabKind.Nose)
+                {
+                    if (riddenSwitch) { p.FootR.y += 0.06f * grab; p.FootL.y -= 0.05f * tweak; }
+                    else { p.FootL.y += 0.06f * grab; p.FootR.y -= 0.05f * tweak; }
+                }
+                else if (grabStyle == GrabKind.Tail)
+                {
+                    if (riddenSwitch) { p.FootL.y += 0.06f * grab; p.FootR.y -= 0.05f * tweak; }
+                    else { p.FootR.y += 0.06f * grab; p.FootL.y -= 0.05f * tweak; }
+                }
+                else if (grabStyle == GrabKind.Critical)
+                {
+                    p.FootL.z -= (0.06f + 0.05f * tweak) * grab;
+                    p.FootR.z -= (0.06f + 0.05f * tweak) * grab;
+                    p.FootL.y += 0.12f * grab;
+                    p.FootR.y += 0.12f * grab;
+                }
+                p.FootL.y = Mathf.Max(AnkleHeight, p.FootL.y);
+                p.FootR.y = Mathf.Max(AnkleHeight, p.FootR.y);
+            }
+            // Pushing: whichever foot is at the back for the way it is going steps off beside the
+            // board and kicks backwards; the front foot stays strapped in.
             // A stroke: planted on the snow beside the toe edge near the front foot, swept back
             // past the tail, then lifted and brought forward again through the air.
             float phase = Mathf.Repeat(i.PushPhase, 1f);
@@ -1901,57 +2717,85 @@ namespace Mountain
             float lift = phase < 0.5f ? 0f : Mathf.Sin((phase - 0.5f) / 0.5f * Mathf.PI) * 0.09f;
             var kickStep = i.Push * new Vector3(back * along, lift - lifted, 0.3f);
             if (riddenSwitch) p.FootL += kickStep; else p.FootR += kickStep;
-            p.KneeHint = Vector3.forward;
-            Legs(ref p, new Vector3(0.13f, 0f, 0f));
-
-            // The shoulders open toward the nose (more in a hard carve), so the rider looks
-            // down the board instead of square across it; a grab squares them up again.
+            // The shoulders are open toward the nose, so the rider looks down the board and not square across it.
+            // On the heel edge they open further, round toward the inside of the turn; on the toe edge they
+            // close over the toes. A grab squares them up.
             float amount = Mathf.Abs(carve);
             // Pushing, the whole upper body faces down the board, the way it is going.
-            float facing = Mathf.Lerp(-17f - 9f * amount, -48f, i.Push);
-            float opened = back * (facing - carve * 16f) * (1f - i.Grab) * (1f - i.Brake * 0.6f);      // the chest leads into the turn
+            float facing = Mathf.Lerp(-22f - 4f * amount, -48f, i.Push);
+            float methodTwist = grabStyle == GrabKind.Critical ? -28f * back * grab : 0f;
+            float opened = back * (facing + carve * 21f + lead * 27f + chatter * 3f * Mathf.Sin(i.Idle * 2.9f)) * (1f - grab) * (1f - i.Brake * 0.6f)
+                           + methodTwist - 74f * shifty
+                           + Mathf.Clamp(i.WindUp, -1f, 1f) * 26f * (1f - i.Tuck);      // the chest leads into the turn or spin
+            // The hips go a third of the way with them; they used to stay square, as if the trunk were on a pivot.
+            p.KneeHint = Vector3.forward;
+            Legs(ref p, Quaternion.Euler(0f, (opened - methodTwist) * 0.34f * (1f - grab), 0f) * new Vector3(0.13f, 0f, 0f));
+
             var open = Quaternion.Euler(0f, opened, 0f);      // toward whichever end leads
             // The jacket and skinned chest turn with the shoulders (a turn about the vertical,
             // as Twist is); left at zero they stayed square across the board under opened arms.
             p.Twist = opened;
             p.Chest = p.Hip + open * (p.Chest - p.Hip);
             p.Head = p.Hip + open * (p.Head - p.Hip);
-            p.ShoulderL = p.Chest + open * new Vector3(-0.23f, -0.05f, 0f);
-            p.ShoulderR = p.Chest + open * new Vector3(0.23f, -0.05f, 0f);
+            // The front shoulder rides a little lower, following the slope, and the one inside the turn dips with it.
+            float dip = back * (0.018f * i.Speed + 0.012f * lead) * riding;
+            p.ShoulderL = p.Chest + open * new Vector3(-0.23f, -0.05f - dip, 0f);
+            p.ShoulderR = p.Chest + open * new Vector3(0.23f, -0.05f + dip, 0f);
             // Riding, the hands stay low and quiet: the front one over the front knee, the
             // back one by the back hip. Toe side they drop toward the toes; heel side the front
             // arm reaches ahead and the back hand trails down toward the snow behind.
-            var front = p.Hip + new Vector3(-0.4f * back, 0.08f, 0.22f);
-            var rear = p.Hip + new Vector3(0.33f * back, 0.02f, 0.13f);
+            var front = p.Hip + new Vector3(-0.55f * back, 0.11f, 0.15f);
+            var rear = p.Hip + new Vector3(0.49f * back, 0.07f, -0.03f);
             if (carve > 0f)
             {
-                front += new Vector3(-0.06f * back, -0.18f, 0.2f) * amount;
-                rear += new Vector3(0f, -0.12f, 0.16f) * amount;
+                front += new Vector3(-0.05f * back, -0.12f, 0.18f) * amount;
+                rear += new Vector3(0.06f * back, 0.16f, 0.02f) * amount;
             }
             else
             {
-                front += new Vector3(-0.02f * back, 0.12f, 0.34f) * amount;
-                rear += new Vector3(0.14f * back, -0.26f, -0.22f) * amount;
+                front += new Vector3(-0.03f * back, 0.17f, 0.26f) * amount;
+                rear += new Vector3(0.09f * back, -0.12f, -0.18f) * amount;
             }
+            // Loose arms: they come round after the shoulders, lift as the board goes light, and drift.
+            var late = Quaternion.Euler(0f, (opened - back * facing) * 0.5f * riding - back * lead * 9f, 0f);
+            front = p.Hip + late * (front - p.Hip);
+            rear = p.Hip + late * (rear - p.Hip);
+            front += riding * new Vector3(0f, 0.12f * Mathf.Abs(lead) + 0.018f * Mathf.Sin(i.Idle * 0.83f) + 0.028f * i.Speed * Mathf.Sin(i.Idle * 4.3f), 0.016f * Mathf.Sin(i.Idle * 0.61f) + 0.02f * i.Speed * Mathf.Sin(i.Idle * 3.1f));
+            rear += riding * new Vector3(0.022f * Mathf.Sin(i.Idle * 0.71f), 0.16f * Mathf.Abs(lead) + 0.032f * i.Speed * Mathf.Sin(i.Idle * 3.7f + 1.3f), 0f);
             var handL = back > 0f ? front : rear;
             var handR = back > 0f ? rear : front;
-            // In the air the arms come out wide for balance.
-            float balance = i.Air * (1f - i.Grab);
-            handL = Vector3.Lerp(handL, new Vector3(-0.58f, p.Chest.y - 0.28f, p.Chest.z + 0.14f), balance);
-            handR = Vector3.Lerp(handR, new Vector3(0.55f, p.Chest.y - 0.34f, p.Chest.z + 0.05f), balance);
+            // In the air, checking a spin, or balancing wobble/press, arms spread wide.
+            float slowSpin = Mathf.Clamp01(i.SlowSpin) * i.Air * (1f - grab);
+            float balance = Mathf.Clamp01(Mathf.Max(i.Air, Mathf.Max(Mathf.Abs(railWobble), i.Unstable)) * (1f - grab));
+            float wideOut = Mathf.Lerp(0.58f, 0.74f, slowSpin);
+            handL = Vector3.Lerp(handL, new Vector3(-wideOut, p.Chest.y - 0.24f + railWobble * 0.18f, p.Chest.z + 0.14f), balance);
+            handR = Vector3.Lerp(handR, new Vector3(wideOut, p.Chest.y - 0.28f - railWobble * 0.18f, p.Chest.z + 0.05f), balance);
             var tuckL = new Vector3(-0.28f, p.Hip.y + 0.06f, p.Hip.z + 0.34f);
             var tuckR = new Vector3(0.2f, p.Hip.y + 0.02f, p.Hip.z + 0.34f);
             handL = Vector3.Lerp(handL, tuckL, i.Tuck);
             handR = Vector3.Lerp(handR, tuckR, i.Tuck);
-            // A grab takes the nose: the front hand reaches past the front foot to the board's
-            // toe edge ahead (the nose is whichever end leads, so riding switch it is the other).
-            var nose = new Vector3(-back * 0.47f, AnkleHeight + lifted - 0.02f, feetZ + 0.13f);
-            if (riddenSwitch) handR = Vector3.Lerp(handR, nose, i.Grab);
-            else handL = Vector3.Lerp(handL, nose, i.Grab);
+            // Six distinct snowboard grabs (front hand for nose/mute/japan/method, back hand for indy/tail).
+            if (grab > 0.001f)
+            {
+                var anchor = BoardGrabLocal((p.FootL + p.FootR) * 0.5f, grabStyle, back);
+                bool frontHand = grabStyle is GrabKind.Nose or GrabKind.Mute or GrabKind.Japan or GrabKind.Critical;
+                bool useRight = frontHand ? riddenSwitch : !riddenSwitch;
+                if (useRight)
+                {
+                    handR = Vector3.Lerp(handR, anchor, grab);
+                    handL = Vector3.Lerp(handL, new Vector3(-0.66f, p.Chest.y + 0.08f * tweak, p.Chest.z - 0.06f), grab * 0.85f);
+                }
+                else
+                {
+                    handL = Vector3.Lerp(handL, anchor, grab);
+                    handR = Vector3.Lerp(handR, new Vector3(0.66f, p.Chest.y + 0.08f * tweak, p.Chest.z - 0.06f), grab * 0.85f);
+                }
+            }
             Arms(ref p, handL, handR);
 
             // Turn the whole stance sideways on the board; braking swings it across the slope.
-            float boardYaw = i.Brake * 55f * (i.Edge < -0.05f ? -1f : 1f);
+            // A shifty: the legs swing the board round one way, the shoulders stay behind (see opened).
+            float boardYaw = i.Brake * 55f * (i.Edge < -0.05f ? -1f : 1f) + 58f * shifty * (1f + 0.2f * tweak);
             var turn = Quaternion.Euler(0f, 90f + boardYaw, 0f);
             Vector3 Turned(Vector3 v) => turn * v;
             p.Hip = Turned(p.Hip); p.Chest = Turned(p.Chest); p.Head = Turned(p.Head);
@@ -1966,11 +2810,11 @@ namespace Mountain
             p.PoleTipR = p.HandR;
             // The head looks over the front shoulder, down the hill: over the right one riding
             // switch, toward the end that now leads (it used to look back up the board).
-            p.Gaze = Turned(Quaternion.Euler(0f, carve * 28f * back, 0f) * new Vector3(-0.85f * back, 0f, 0.5f).normalized);
+            p.Gaze = Turned(Quaternion.Euler(0f, (carve * 28f + lead * 18f) * back, 0f) * new Vector3(-0.85f * back, 0f, 0.5f).normalized);
             p.StanceYaw = 90f + boardYaw;
 
             p.SkiYawL = boardYaw;
-            p.SkiRollL = carve * 55f;
+            p.SkiRollL = carve * 55f + 46f * kicked;
             p.SkiBendL = carve * 0.1f;
             return p;
         }
@@ -1988,9 +2832,8 @@ namespace Mountain
                 return;
             }
 
-            // Relaxed: hands forward, poles trailing.
-            // Ready: hands out in front, a little wider than the hips, where they can be seen.
-            hand = new Vector3(side * 0.33f, p.Hip.y + 0.2f, 0.42f);
+            // Ready: hands forward, level and quiet in front of the torso where they can be seen.
+            hand = new Vector3(side * 0.32f, p.Hip.y + 0.17f, 0.44f);
             tip = hand + new Vector3(side * 0.12f, -0.75f, -0.75f);
 
             // Poling: plant ahead, push back along the snow, swing forward through the air.
@@ -2032,14 +2875,28 @@ namespace Mountain
         {
             float amount = Mathf.Abs(carve);
             bool inside = carve * side > 0f;
-            return inside ? new Vector3(side * 0.05f, -0.24f, 0.06f) * amount
-                          : new Vector3(side * 0.08f, 0.06f, 0.12f) * amount;
+            // Keep both hands forward and composed through the turn (no exaggerated inside-arm droop).
+            return inside ? new Vector3(side * 0.05f, -0.10f, 0.09f) * amount
+                          : new Vector3(side * 0.06f, 0.03f, 0.13f) * amount;
         }
 
         static Vector3 AboveSnow(Vector3 point) => new(point.x, Mathf.Max(point.y, 0.03f), point.z);
 
         static Vector3 Reach(Vector3 shoulder, Vector3 hand) =>
             shoulder + Vector3.ClampMagnitude(hand - shoulder, UpperArm + ForeArm - 0.005f);
+
+        /// <summary>1 with the boot standing on the snow, 0 once the ankle has swung 8 cm clear of it.</summary>
+        public static float Planted(float ankleY) => 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.01f, 0.08f, ankleY - AnkleHeight));
+
+        /// <summary>Tips a sole onto ground rising by <paramref name="ahead"/> and <paramref name="right"/> (rise per
+        /// metre), as far as an ankle in a ski boot gives: 28 degrees.</summary>
+        public static Quaternion SoleOnSlope(float ahead, float right, float planted)
+        {
+            var normal = new Vector3(-right, 1f, -ahead).normalized;
+            var full = Quaternion.FromToRotation(Vector3.up, normal);
+            float angle = Vector3.Angle(Vector3.up, normal);
+            return Quaternion.Slerp(Quaternion.identity, full, Mathf.Clamp01(planted) * (angle > 28f ? 28f / angle : 1f));
+        }
 
         /// <summary>
         /// Two-bone inverse kinematics: where the knee or elbow must be so that both bones

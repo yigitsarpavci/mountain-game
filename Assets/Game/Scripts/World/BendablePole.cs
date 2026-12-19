@@ -33,6 +33,7 @@ namespace Mountain
             if (!voice)
             {
                 voice = new GameObject("Pole Hits").AddComponent<AudioSource>();
+                voice.dopplerLevel = 0f;
                 voice.playOnAwake = false;
                 voice.spatialBlend = 1f;
             }

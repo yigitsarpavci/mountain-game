@@ -39,7 +39,6 @@ namespace Mountain
         NameTag tag;
         Transform holder, craft, mainRotor, tailRotor;
         Renderer rotorBlur;
-        Collider ground;
         FallFrame fall;
         float rotor;
         RemoteSounds sounds;
@@ -54,6 +53,8 @@ namespace Mountain
         bool printLeft;
         MoveKind trackKind;
         byte outfit, palette, skis, board;
+        uint styleBits;
+        byte bodyShape, styleExtras;
 
         public RemoteRider(ulong id) { Id = id; }
 
@@ -155,14 +156,18 @@ namespace Mountain
             if (!holder && !Build()) return;
             if (!holder.gameObject.activeSelf) { holder.gameObject.SetActive(true); easing = 0f; extrapolating = false; puppet.Snap(); worn = false; BreakTracks(); }
 
-            if (!worn || outfit != last.Outfit || palette != last.Palette || skis != last.SkiDesign || board != last.BoardDesign)
+            if (!worn || outfit != last.Outfit || palette != last.Palette || skis != last.SkiDesign || board != last.BoardDesign
+                || styleBits != last.StyleBits || bodyShape != last.BodyShape || styleExtras != last.StyleExtras)
             {
                 worn = true;
                 outfit = last.Outfit;
                 palette = last.Palette;
                 skis = last.SkiDesign;
                 board = last.BoardDesign;
-                puppet.look.Mirror(outfit, palette, skis, board);
+                styleBits = last.StyleBits;
+                bodyShape = last.BodyShape;
+                styleExtras = last.StyleExtras;
+                puppet.look.Mirror(outfit, palette, skis, board, RiderStyle.Unpack(styleBits, bodyShape, styleExtras));
             }
 
             // Drawn exactly where the buffer says, except just after a guess ahead, when the
@@ -235,7 +240,7 @@ namespace Mountain
             foreach (var vehicle in wheeled) if (vehicle) vehicle.feed = feed;
             if (horse) horse.feed = feed;
             if (wing) wing.feed = feed;
-            if (suit) suit.remoteOpen = last.Wingsuit && !last.Grounded;
+            if (suit) { suit.remoteOpen = last.Wingsuit && !last.Grounded; suit.remoteRocket = last.Rocketing; }
         }
 
         void EaseFall(float k)
@@ -314,6 +319,7 @@ namespace Mountain
 
             var up = groundHit.normal;
             var snowPoint = groundHit.point;
+            trackL.KnownSink = trackR.KnownSink = last.SinkDepth;
             float speed = last.Velocity.magnitude;
             float slip = Mathf.Abs(Vector3.Dot(last.Velocity, t.right));
             float skid = Mathf.Max(Mathf.InverseLerp(0.6f, 5f, slip),

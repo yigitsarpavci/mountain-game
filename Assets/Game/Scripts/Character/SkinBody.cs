@@ -37,6 +37,10 @@ namespace Mountain
         /// <summary>The helmet's head origin from the head bone, in the body's space at rest.</summary>
         public Vector3 restHeadCentre;
         public float handScale = 0.5f, footScale = 0.85f;
+        /// <summary>Lateral shoulder/hip proportion multiplier driven by RiderStyle.BuildScale (0.86..1.16).</summary>
+        public float buildScale = 1f;
+        /// <summary>Gets or attaches the runtime loose-cloth shell controller on this skinned body.</summary>
+        public LooseCloth EnsureCloth() => GetComponent<LooseCloth>() ?? gameObject.AddComponent<LooseCloth>();
         /// <summary>
         /// How each glove should sit on this body's forearm, in the body's space (left, right):
         /// the arm is solved here with the body's own bone lengths, so its elbow is not the pose's.
@@ -44,7 +48,22 @@ namespace Mountain
         [System.NonSerialized] public Quaternion GloveL = Quaternion.identity, GloveR = Quaternion.identity;
         [System.NonSerialized] public Vector3 GloveAtL, GloveAtR;   // where the body's hands ended up
         [System.NonSerialized] public bool GlovesSolved;
+        /// <summary>From ankle to knee of the legs as drawn, in the body's space.</summary>
+        [System.NonSerialized] public Vector3 ShinL = Vector3.up, ShinR = Vector3.up;
+        /// <summary>Where the backpack's origin sits on the top worn now (body space, at rest); none: the pose's own place for it.</summary>
+        [System.NonSerialized] public Vector3? PackRest;
         bool headHidden;
+
+        /// <summary>The backpack hangs on the upper back as drawn, so it never leaves the cloth it presses on.</summary>
+        public bool PackAt(out Vector3 at, out Quaternion turn)
+        {
+            at = default; turn = Quaternion.identity;
+            if (!PackRest.HasValue || bones == null || restRotation == null) return false;
+            const Bone on = ClothesPattern.PackFit.On;
+            turn = Quaternion.Inverse(body.rotation) * B(on).rotation * Quaternion.Inverse(restRotation[(int)on]);
+            at = Local(on) + turn * (PackRest.Value - Rest(on));
+            return true;
+        }
 
         Transform B(Bone b) => bones[(int)b];
         Vector3 Rest(Bone b) => restPosition[(int)b];
@@ -66,6 +85,14 @@ namespace Mountain
         }
 
         Transform lamp;
+        Material lampDark, lampLens;      // runtime copies, destroyed with the body
+
+        void OnDestroy()
+        {
+            if (lampDark) Destroy(lampDark);
+            if (lampLens) Destroy(lampLens);
+            if (lampTrim) Destroy(lampTrim);
+        }
 
         /// <summary>
         /// A small headlamp on the forehead: a dark housing with a lens that lights up at
@@ -82,29 +109,32 @@ namespace Mountain
             root.SetParent(B(Bone.Head), false);
             root.localPosition = rot * restHeadCentre;
             root.localRotation = rot;
-            Material Paint(Color day, Color night)
-            {
-                var m = new Material(shader);
-                m.SetColor("_DayColor", day);
-                m.SetColor("_NightColor", night);
-                return m;
-            }
-            var dark = Paint(new Color(0.08f, 0.08f, 0.1f), new Color(0.04f, 0.04f, 0.05f));
-            var lens = Paint(new Color(0.7f, 0.7f, 0.66f), new Color(8f, 6.6f, 4.4f));
-            void Part(string name, Vector3 at, Vector3 size, Material m)
-            {
-                var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                go.name = name;
-                Object.Destroy(go.GetComponent<Collider>());
-                go.transform.SetParent(root, false);
-                go.transform.localPosition = at;
-                go.transform.localScale = size;
-                go.GetComponent<Renderer>().sharedMaterial = m;
-            }
-            Part("Strap", new Vector3(0f, 0.045f, 0f), new Vector3(0.205f, 0.02f, 0.215f), dark);
-            Part("Housing", new Vector3(0f, 0.05f, 0.125f), new Vector3(0.075f, 0.05f, 0.04f), dark);
-            Part("Lens", new Vector3(0f, 0.05f, 0.147f), new Vector3(0.055f, 0.035f, 0.01f), lens);
+            var lens = new Material(shader);
+            lens.SetColor("_DayColor", new Color(0.62f, 0.66f, 0.68f));
+            lens.SetColor("_NightColor", new Color(8f, 6.6f, 4.4f));
+            var cloth = Shader.Find("Mountain/Surface");
+            var dark = new Material(cloth ? cloth : shader);
+            dark.SetColor("_BaseColor", new Color(0.055f, 0.058f, 0.064f));
+            dark.SetFloat("_Smoothness", 0.42f);
+            lampDark = dark; lampLens = lens;
+            lampTrim = new Material(dark);
+            lampTrim.SetColor("_BaseColor", new Color(0.86f, 0.30f, 0.05f));
             lamp = root;
+            HeadStrap.Put(root, headwear, Rest(Bone.Head) + restHeadCentre, name.Contains("Kad"), dark, lampTrim, lens);
+        }
+
+        Material lampTrim;
+        Transform headwear;
+
+        /// <summary>What is on the head has changed: the lamp's strap is measured round it anew.</summary>
+        public void RefitHeadlamp(Transform on)
+        {
+            headwear = on;
+            if (!lamp) return;
+            foreach (var f in lamp.GetComponentsInChildren<MeshFilter>(true)) Destroy(f.sharedMesh);
+            Destroy(lamp.gameObject);
+            Destroy(lampDark); Destroy(lampLens); Destroy(lampTrim);
+            lamp = null;
         }
 
         /// <summary>
@@ -188,7 +218,9 @@ namespace Mountain
             var clavPos = Local(clavicle);
             var spine3Rest = restRotation[(int)Bone.Spine3];
             var spine3Now = Quaternion.Inverse(body.rotation) * B(Bone.Spine3).rotation;
-            var naturalShoulder = clavPos + spine3Now * Quaternion.Inverse(spine3Rest) * (Rest(upper) - Rest(clavicle));
+            var shoulderGap = Rest(upper) - Rest(clavicle);
+            if (!Mathf.Approximately(buildScale, 1f)) shoulderGap.x *= Mathf.Lerp(1f, buildScale, 0.55f);
+            var naturalShoulder = clavPos + spine3Now * Quaternion.Inverse(spine3Rest) * shoulderGap;
             // Subtle collarbone shrug when the hand rises above the shoulder (wing toggles, drinking).
             float lift = Mathf.Clamp((wrist.y - naturalShoulder.y) * 0.14f, -0.01f, 0.035f);
             var reach = wrist - naturalShoulder;
@@ -213,7 +245,14 @@ namespace Mountain
             var solvedElbow = SolveTwoBone(shoulder, wrist, upperLen, lowerLen, hint);
             var pole = Bend(shoulder, solvedElbow, wrist, chest * Vector3.back);
             Aim(upper, shoulder, solvedElbow, pole, Rest(lower) - Rest(upper), Vector3.back);
-            Aim(lower, solvedElbow, wrist, pole, Rest(hand) - Rest(lower), Vector3.back);
+            // Reaching forward or overhead pulls the jacket sleeve cuff slightly back up the forearm
+            // while the hand and glove stay anchored at the exact wrist point.
+            float pullBack = SleevePullBack(shoulder, wrist, chest, upperLen + lowerLen);
+            var forearmDir = wrist - solvedElbow;
+            var sleeveOrigin = forearmDir.sqrMagnitude > 1e-6f
+                ? solvedElbow - forearmDir.normalized * pullBack
+                : solvedElbow;
+            Aim(lower, sleeveOrigin, wrist, pole, Rest(hand) - Rest(lower), Vector3.back);
             var h = B(hand);
             h.position = body.TransformPoint(wrist);
             h.rotation = B(lower).rotation * Quaternion.Inverse(restRotation[(int)lower]) * restRotation[(int)hand];
@@ -233,10 +272,27 @@ namespace Mountain
             return Mathf.Abs(wristBend) > 0.01f ? Quaternion.AngleAxis(-wristBend, axis) * glove : glove;
         }
 
+        /// <summary>
+        /// How far a jacket sleeve pulls back up the forearm (m, 0..0.032) when the arm reaches
+        /// forward or overhead (poling, grabbing, wiping goggles, raising a drink).
+        /// </summary>
+        public static float SleevePullBack(Vector3 shoulder, Vector3 wrist, Quaternion chest, float armSpan)
+        {
+            if (armSpan <= 1e-4f) return 0f;
+            var reach = wrist - shoulder;
+            float ext = Mathf.InverseLerp(0.62f, 0.96f, reach.magnitude / armSpan);
+            float overhead = Mathf.InverseLerp(-0.08f, 0.34f, reach.y);
+            float forward = Mathf.InverseLerp(0.16f, 0.52f, Vector3.Dot(reach, chest * Vector3.forward));
+            float factor = Mathf.Clamp01(ext * 0.55f + overhead * 0.55f + forward * 0.30f);
+            return factor * 0.032f;
+        }
+
         void Leg(Bone thigh, Bone calf, Bone foot, Vector3 poseHip, Vector3 knee, Vector3 ankle, Transform boot, Quaternion hips)
         {
             var pelvisNow = Quaternion.Inverse(body.rotation) * B(Bone.Pelvis).rotation;
-            var socketHip = Local(Bone.Pelvis) + pelvisNow * Quaternion.Inverse(restRotation[(int)Bone.Pelvis]) * (Rest(thigh) - Rest(Bone.Pelvis));
+            var hipGap = Rest(thigh) - Rest(Bone.Pelvis);
+            if (!Mathf.Approximately(buildScale, 1f)) hipGap.x *= Mathf.Lerp(1f, buildScale, 0.45f);
+            var socketHip = Local(Bone.Pelvis) + pelvisNow * Quaternion.Inverse(restRotation[(int)Bone.Pelvis]) * hipGap;
             var hip = Vector3.Lerp(socketHip, poseHip, 0.25f);
             float thighLen = (Rest(calf) - Rest(thigh)).magnitude;
             float calfLen = (Rest(foot) - Rest(calf)).magnitude;
@@ -245,6 +301,7 @@ namespace Mountain
             var pole = Bend(hip, solvedKnee, ankle, hips * Vector3.forward);
             Aim(thigh, hip, solvedKnee, pole, Rest(calf) - Rest(thigh), Vector3.forward);
             Aim(calf, solvedKnee, ankle, pole, Rest(foot) - Rest(calf), Vector3.forward);
+            if (foot == Bone.FootL) ShinL = solvedKnee - ankle; else ShinR = solvedKnee - ankle;
             var f = B(foot);
             f.position = body.TransformPoint(ankle);
             // A boot standing flat and facing ahead is the foot at rest.

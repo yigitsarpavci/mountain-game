@@ -9,26 +9,33 @@ namespace Mountain
     /// </summary>
     public class SlotMachine
     {
-        public readonly string Name, Style;
-        public readonly string[] Symbols;
+        readonly string nameTr, nameEn, styleTr, styleEn;
+        readonly string[] symbolsTr, symbolsEn;
+        public string Name => GameSettings.T(nameTr, nameEn);
+        public string Style => GameSettings.T(styleTr, styleEn);
+        public string[] Symbols => GameSettings.Lang == GameSettings.Language.English ? symbolsEn : symbolsTr;
+        /// <summary>The Turkish name and symbols (what the casino builder bakes into the map).</summary>
+        public string NameTr => nameTr;
+        public string[] SymbolsTr => symbolsTr;
         public readonly int PairPay;
         readonly int[] weights, triple;
 
-        SlotMachine(string name, string style, string[] symbols, int[] weights, int[] triple, int pairPay)
+        SlotMachine(string name, string nameEn, string style, string styleEn, string[] symbols, string[] symbolsEn, int[] weights, int[] triple, int pairPay)
         {
-            Name = name; Style = style; Symbols = symbols; PairPay = pairPay;
+            nameTr = name; this.nameEn = nameEn; styleTr = style; this.styleEn = styleEn;
+            symbolsTr = symbols; this.symbolsEn = symbolsEn; PairPay = pairPay;
             this.weights = weights; this.triple = triple;
         }
 
         public static readonly SlotMachine[] All =
         {
-            new("Ayı Altını", "klasik", new[] { "KİRAZ", "ÇAN", "KAYAK", "AYI", "7" },
+            new("Ayı Altını", "Bear Gold", "klasik", "classic", new[] { "KİRAZ", "ÇAN", "KAYAK", "AYI", "7" }, new[] { "CHERRY", "BELL", "SKI", "BEAR", "7" },
                 new[] { 36, 27, 19, 12, 6 }, new[] { 5, 10, 22, 55, 150 }, 1),
-            new("Meyve Bahçesi", "sık ve küçük kazanç", new[] { "KİRAZ", "LİMON", "ERİK", "KARPUZ", "YILDIZ" },
+            new("Meyve Bahçesi", "Fruit Orchard", "sık ve küçük kazanç", "frequent small wins", new[] { "KİRAZ", "LİMON", "ERİK", "KARPUZ", "YILDIZ" }, new[] { "CHERRY", "LEMON", "PLUM", "MELON", "STAR" },
                 new[] { 40, 28, 18, 10, 4 }, new[] { 4, 10, 20, 40, 150 }, 1),
-            new("Kar Fırtınası", "seyrek ama dolgun", new[] { "KAR", "ÇAM", "ZİRVE", "KURT", "ÇIĞ" },
+            new("Kar Fırtınası", "Snowstorm", "seyrek ama dolgun", "rare but rich", new[] { "KAR", "ÇAM", "ZİRVE", "KURT", "ÇIĞ" }, new[] { "SNOW", "PINE", "PEAK", "WOLF", "AVALANCHE" },
                 new[] { 34, 28, 20, 12, 6 }, new[] { 7, 12, 26, 80, 250 }, 0),
-            new("Yeti Hazinesi", "büyük ikramiye", new[] { "İZ", "BUZ", "FENER", "SANDIK", "YETİ" },
+            new("Yeti Hazinesi", "Yeti Treasure", "büyük ikramiye", "big jackpot", new[] { "İZ", "BUZ", "FENER", "SANDIK", "YETİ" }, new[] { "TRACK", "ICE", "LANTERN", "CHEST", "YETI" },
                 new[] { 35, 29, 20, 12, 4 }, new[] { 6, 12, 27, 75, 900 }, 0)
         };
 
@@ -143,7 +150,7 @@ namespace Mountain
         {
             if (Over) return;
             Player.Add(Draw());
-            if (CasinoGames.HandValue(Player) > 21) Finish(0, "21 aşıldı");
+            if (CasinoGames.HandValue(Player) > 21) Finish(0, GameSettings.T("21 aşıldı", "Bust"));
             else if (CasinoGames.HandValue(Player) == 21) Stand();
         }
 
@@ -155,9 +162,9 @@ namespace Mountain
             bool natural = mine == 21 && Player.Count == 2;
             bool dealerNatural = theirs == 21 && Dealer.Count == 2;
             if (natural && !dealerNatural) Finish(Stake * 5 / 2, "Blackjack!");
-            else if (theirs > 21 || mine > theirs) Finish(Stake * 2, "Kazandınız");
-            else if (mine == theirs && natural == dealerNatural) Finish(Stake, "Berabere");
-            else Finish(0, "Kasa kazandı");
+            else if (theirs > 21 || mine > theirs) Finish(Stake * 2, GameSettings.T("Kazandın", "You win"));
+            else if (mine == theirs && natural == dealerNatural) Finish(Stake, GameSettings.T("Berabere", "Push"));
+            else Finish(0, GameSettings.T("Kasa kazandı", "Dealer wins"));
         }
 
         void Finish(int payout, string result)

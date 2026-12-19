@@ -14,7 +14,24 @@ namespace Mountain
         /// <summary>The station being played at (the camera looks at its table), or null.</summary>
         public static CasinoStation Active { get; set; }
 
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics() => Active = null;
+
         /// <summary>True while its animation is still running: the result is not shown yet.</summary>
         public virtual bool Busy => false;
+
+        /// <summary>Idle animation is not run when the camera is farther than this from the station, m.</summary>
+        public const float IdleRange = 40f;
+        static Camera viewCam;
+
+        /// <summary>Whether a distance is too far for idle ticking.</summary>
+        public static bool BeyondIdleRange(float sqrDistance) => sqrDistance > IdleRange * IdleRange;
+
+        /// <summary>True when the camera is far away, so an idle station need not animate (no camera: false).</summary>
+        protected bool FarFromCamera()
+        {
+            if (!viewCam) viewCam = Camera.main;
+            return viewCam && BeyondIdleRange((transform.position - viewCam.transform.position).sqrMagnitude);
+        }
     }
 }

@@ -38,14 +38,14 @@ namespace Mountain
         static float MidPoint(int piste) => Mathf.Min(250f, MountainShape.Pistes[piste].Length * 0.4f);
 
         public static string Name(int index) =>
-            index <= 0 ? MountainShape.Map.SpawnName :
-            index < FirstLift ? MountainShape.Pistes[index - 1].Name :
-            index < VillageIndex ? MountainShape.Lifts[index - FirstLift].Name :
-            index == VillageIndex ? "Çarşı" :
+            index <= 0 ? SignTranslations.Localize(MountainShape.Map.SpawnName) :
+            index < FirstLift ? SignTranslations.Localize(MountainShape.Pistes[index - 1].Name) :
+            index < VillageIndex ? SignTranslations.Localize(MountainShape.Lifts[index - FirstLift].Name) :
+            index == VillageIndex ? SignTranslations.Localize(MountainShape.Map.Sites[0].Name) :
             index < FirstPisteTop ? MountainShape.Map.Summits[index - VillageIndex - 1].name :
-            index < FirstLiftTop ? MountainShape.Pistes[index - FirstPisteTop].Name + " (başlangıç)" :
-            index < FirstPlace ? MountainShape.Lifts[index - FirstLiftTop].Name + " (üst istasyon)" :
-            MountainShape.Map.Places[Mathf.Min(index, Count - 1) - FirstPlace].name;
+            index < FirstLiftTop ? SignTranslations.Localize(MountainShape.Pistes[index - FirstPisteTop].Name) + GameSettings.T(" (başlangıç)", " (start)") :
+            index < FirstPlace ? SignTranslations.Localize(MountainShape.Lifts[index - FirstLiftTop].Name) + GameSettings.T(" (üst istasyon)", " (top station)") :
+            SignTranslations.Localize(MountainShape.Map.Places[Mathf.Min(index, Count - 1) - FirstPlace].name);
 
         static MapDefinition knownFor;
         static (Vector3 position, float heading)?[] known;

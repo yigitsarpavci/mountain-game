@@ -10,9 +10,18 @@ namespace Mountain
     [DefaultExecutionOrder(-6)]
     public class HeliSki : MonoBehaviour
     {
-        const float Cruise = 26f, Hover = 0.65f, SpoolTime = 2.8f;
+        public enum Destination : byte { Summit, Base }
+
+        const float Cruise = 26f, InboundCruise = 34f, Hover = 0.65f, PadHeight = 0.42f, SpoolTime = 2.8f;
         const float StepInTime = 0.85f, SitTime = 0.55f;
         const float StandUpTime = 0.35f, StepOutTime = 0.85f, WalkAwayTime = 1.75f, GearUpTime = 0.4f;
+        const float PickupWaitTimeout = 90f;
+        const float PickupBoardRadius = HeliMountain.PickupBasinFloor + 4f;
+        const float PickupAbortRadius = HeliMountain.PickupBasinRadius + 20f;
+
+        public static string PromptInbound => GameSettings.T("Helikopter geliyor...  •  Z: hemen indir", "The helicopter is coming...  •  Z: land now");
+        public static string PromptChooseDestination => GameSettings.T("F: heli üssüne dön  •  Z: zirveye çık", "F: back to the heli base  •  Z: go to the summit");
+        public static string PromptCallFallback => GameSettings.T("F: helikopteri çağır", "F: call the helicopter");
 
         public RiderMotor rider;
         public FollowCamera view;
@@ -21,7 +30,7 @@ namespace Mountain
         public Light beacon;
         public Material snowMaterial;
 
-        enum State { Parked, Boarding, Spooling, Out, Disembark, Home }
+        enum State { Parked, Inbound, WaitingPickup, Boarding, Spooling, Out, Disembark, Home }
 
         State state;
         LiftPath path;
@@ -29,10 +38,16 @@ namespace Mountain
         double ownDepartTime, departTime;
         /// <summary>Playing together: this player's own seat across the cabin.</summary>
         Vector3 Seat(Quaternion facing) => facing * new Vector3(0.45f * seatSide, 0f, 0f);
-        float travelled, speed, power = 0.1f, spin, timer, gaining, yaw, roll, pitch, homeHold;
+        float travelled, speed, power = 0.1f, spin, timer, gaining, yaw, roll, pitch, homeHold, waitTimer;
         float doorSide = 1f, walkToDoorTime = 1f, downHeading;
-        Vector3 boardStart, doorOut, cabinIn, clearSpot, parkedAt;
-        Quaternion parkedFacing;
+        Vector3 boardStart, doorOut, cabinIn, clearSpot, parkedAt, boardPadPos;
+        Quaternion parkedFacing, boardPadFacing;
+        bool parkedInitialized;
+        int activePickup = -1;
+        Destination destination = Destination.Summit;
+        MapId cachedPromptMap;
+        string[] cachedCallPrompts;
+        GameSettings.Language cachedPromptLang;
         Voice3D noise;
         ParticleSystem wash;
         float washDue;
@@ -63,17 +78,50 @@ namespace Mountain
         void OnDisable() { if (current == this) current = null; }
 
         public bool Flying => state is State.Boarding or State.Spooling or State.Out or State.Disembark;
+        public bool PickupActive => state is State.Inbound or State.WaitingPickup;
+        public bool InboundToPickup => state == State.Inbound;
+        public bool WaitingAtPickup => state == State.WaitingPickup;
+        public bool IsParked => state == State.Parked;
+        public int ActivePickupIndex => activePickup;
+        public Destination FlightDestination => destination;
         public byte Stage => state switch { State.Boarding => 1, State.Spooling => 2, State.Out => 3, State.Disembark => 4, _ => 0 };
         public sbyte SeatSide => seatSide;
         public float Travelled => travelled;
         public double DepartAt => departTime;
         public float RotorPower => power;
-        public string Prompt => state switch
+
+        /// <summary>True whenever the helicopter claims the F key (flying, landed at pickup, approaching, or callable at a pad).</summary>
+        public bool WantsF =>
+            Flying
+            || (state == State.WaitingPickup && CanUsePickupPad() && IsRiderNearActivePickup(PickupBoardRadius))
+            || (state == State.Inbound && IsRiderNearActivePickup(PickupBoardRadius))
+            || (CanCallFromCurrentState() && NearestCallablePickup() >= 0);
+
+        public string Prompt
         {
-            State.Boarding or State.Spooling => ControlHints.HeliSpooling,
-            State.Out => ControlHints.HeliFlight,
-            _ => ""
-        };
+            get
+            {
+                switch (state)
+                {
+                    case State.Boarding:
+                    case State.Spooling:
+                        return ControlHints.HeliSpooling;
+                    case State.Out:
+                        return ControlHints.HeliFlight;
+                    case State.Inbound:
+                        return IsRiderNearActivePickup(HeliMountain.PickupBasinRadius) ? PromptInbound : "";
+                    case State.WaitingPickup:
+                        return CanUsePickupPad() && IsRiderNearActivePickup(PickupBoardRadius) ? PromptChooseDestination : "";
+                    case State.Parked:
+                    case State.Home:
+                        if (!CanCallFromCurrentState()) return "";
+                        int pad = NearestCallablePickup();
+                        return pad >= 0 ? CallPromptFor(pad) : "";
+                    default:
+                        return "";
+                }
+            }
+        }
 
         /// <summary>Up from the pad, over high, and down to the landing spot.</summary>
         /// <param name="bulge">How far to one side of the straight line it swings out, m (positive = right).</param>
@@ -96,23 +144,65 @@ namespace Mountain
                 float lift = Mathf.SmoothStep(0f, 1f, t / 0.26f), settle = Mathf.SmoothStep(0f, 1f, (t - 0.74f) / 0.26f);
                 float y = Mathf.Lerp(Mathf.Lerp(pad.y, cruise, lift), drop.y, settle);
                 float clearance = Mathf.Lerp(0.3f, 14f, Mathf.SmoothStep(0f, 1f, Mathf.Min(t, 1f - t) / 0.12f));
-                y = Mathf.Max(y, MountainShape.Height(flat.x, flat.z) + clearance);
+                y = Mathf.Max(y, SnowSurface.HeightAt(flat.x, flat.z) + clearance);
                 points[i] = new Vector3(flat.x, y, flat.z);
             }
             return new LiftPath(points);
         }
 
         public static (Vector3 pad, Vector3 drop) Ends() =>
-            (MountainShape.OnSnow(MountainShape.Map.Helipad) + Vector3.up * 0.42f,
-             MountainShape.OnSnow(MountainShape.Map.HeliDrop) + Vector3.up * Hover);
+            (SnowSurface.OnSnow(MountainShape.Map.Helipad) + Vector3.up * PadHeight,
+             SnowSurface.OnSnow(MountainShape.Map.HeliDrop) + Vector3.up * Hover);
+
+        /// <summary>Flat touchdown position and heading on a flank pickup pad, clear of the flag mast and sign.</summary>
+        public static (Vector3 position, Quaternion rotation) PickupLandingPose(HeliMountain.Pickup pickup)
+        {
+            var spot = pickup.At + HeliMountain.PickupLandingOffset;
+            var pos = SnowSurface.OnSnow(spot) + Vector3.up * PadHeight;
+            // Face tangent to the landing offset (+Z) so both side doors open onto the flat pad
+            // while nose, tail, skids and main rotor tips clear the centre flag mast and east sign.
+            return (pos, Quaternion.identity);
+        }
+
+        /// <summary>Flight path from a pickup pad to either the heli base or the summit drop.</summary>
+        public static LiftPath PickupRoute(int pickupIndex, Destination chosen, float bulge = 0f, float height = 70f)
+        {
+            var heli = MountainShape.Map?.Heli;
+            var from = PickupLandingPose(heli.Pickups[pickupIndex]).position;
+            var (pad, drop) = Ends();
+            return Route(from, chosen == Destination.Base ? pad : drop, bulge, height);
+        }
+
+        /// <summary>Approach flight path from any current craft position to a flank pickup pad.</summary>
+        public static LiftPath InboundRoute(Vector3 from, int pickupIndex, float bulge = 0f, float height = 70f)
+        {
+            var heli = MountainShape.Map?.Heli;
+            var to = PickupLandingPose(heli.Pickups[pickupIndex]).position;
+            return Route(from, to, bulge, height);
+        }
+
+        void EnsureParkedPose()
+        {
+            if (parkedInitialized) return;
+            parkedInitialized = true;
+            var (pad, drop) = Ends();
+            parkedAt = pad;
+            parkedFacing = Quaternion.Euler(0f, Heading(drop - pad), 0f);
+            if (boardPadPos == Vector3.zero && boardPadFacing == default)
+            {
+                boardPadPos = parkedAt;
+                boardPadFacing = parkedFacing;
+            }
+        }
 
         void Start()
         {
+            EnsureParkedPose();
             var (pad, drop) = Ends();
             path = Route(pad, drop);
-            yaw = Heading(drop - pad);
-            parkedAt = pad;
-            parkedFacing = Quaternion.Euler(0f, yaw, 0f);
+            yaw = parkedFacing.eulerAngles.y;
+            boardPadPos = parkedAt;
+            boardPadFacing = parkedFacing;
             craft.SetPositionAndRotation(pad, parkedFacing);
 
             noise = Voice3D.Make("Rotor Noise", craft, new Vector3(0f, 2f, 0f), SoundBank.Get("rotor"), 110f, true, true);
@@ -131,6 +221,64 @@ namespace Mountain
             var chance = new System.Random(Seed);
             float Between(float a, float b) => Mathf.Lerp(a, b, (float)chance.NextDouble());
             return Route(pad, drop, Between(25f, 110f) * (chance.NextDouble() < 0.5 ? -1f : 1f), Between(58f, 96f));
+        }
+
+        static LiftPath BuildRoute(Vector3 from, Vector3 to, int seed)
+        {
+            var chance = new System.Random(seed);
+            float Between(float a, float b) => Mathf.Lerp(a, b, (float)chance.NextDouble());
+            float horiz = Vector2.Distance(new Vector2(from.x, from.z), new Vector2(to.x, to.z));
+            float scale = Mathf.Clamp01(horiz / 400f);
+            float bulge = Between(25f, 110f) * (chance.NextDouble() < 0.5 ? -1f : 1f) * scale;
+            float height = Mathf.Lerp(24f, Between(58f, 96f), scale);
+            return Route(from, to, bulge, height);
+        }
+
+        Vector3 RiderPos() => rider.Body ? rider.Body.position : rider.transform.position;
+
+        bool CanCallFromCurrentState() => state == State.Parked || (state == State.Home && homeHold <= 0f);
+
+        bool CanUsePickupPad()
+        {
+            if (!rider || rider.Crashed || rider.Carried || rider.Sitting) return false;
+            if (rider.WingOpen || rider.Wingsuit || rider.IsDriving || rider.Kind == MoveKind.Sled) return false;
+            if (rider.Body && rider.Body.linearVelocity.sqrMagnitude > 25f) return false;
+            return true;
+        }
+
+        /// <summary>Index of the flank pickup pad the rider can currently call the helicopter from, or -1.</summary>
+        public int NearestCallablePickup()
+        {
+            if (!CanUsePickupPad()) return -1;
+            var heli = MountainShape.Map?.Heli;
+            if (heli == null || heli.Pickups.Length == 0) return -1;
+            var p = RiderPos();
+            return heli.NearestPickup(p.x, p.z, HeliMountain.PickupCallRadius);
+        }
+
+        bool IsRiderNearActivePickup(float radius)
+        {
+            if (!rider || activePickup < 0) return false;
+            var heli = MountainShape.Map?.Heli;
+            if (heli == null || activePickup >= heli.Pickups.Length) return false;
+            var pk = heli.Pickups[activePickup];
+            var p = RiderPos();
+            float dx = p.x - pk.At.x, dz = p.z - pk.At.y;
+            return dx * dx + dz * dz <= radius * radius;
+        }
+
+        string CallPromptFor(int pad)
+        {
+            var map = MountainShape.Map;
+            if (map?.Heli == null || pad < 0 || pad >= map.Heli.Pickups.Length) return PromptCallFallback;
+            if (cachedCallPrompts == null || cachedPromptLang != GameSettings.Lang || cachedPromptMap != map.Id || cachedCallPrompts.Length != map.Heli.Pickups.Length)
+            {
+                cachedPromptMap = map.Id; cachedPromptLang = GameSettings.Lang;
+                cachedCallPrompts = new string[map.Heli.Pickups.Length];
+                for (int i = 0; i < cachedCallPrompts.Length; i++)
+                    cachedCallPrompts[i] = $"{SignTranslations.Localize(map.Heli.Pickups[i].Name)}  •  " + GameSettings.T("F: helikopteri çağır", "F: call the helicopter");
+            }
+            return cachedCallPrompts[pad];
         }
 
         static float Heading(Vector3 direction) => Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg;
@@ -303,30 +451,97 @@ namespace Mountain
             }
         }
 
+        /// <summary>Calls the helicopter to fly to a flank pickup pad and land there.</summary>
+        public bool CallPickup(int pickupIndex)
+        {
+            if (!CanCallFromCurrentState()) return false;
+            var heli = MountainShape.Map?.Heli;
+            if (heli == null || pickupIndex < 0 || pickupIndex >= heli.Pickups.Length) return false;
+            EnsureParkedPose();
+            activePickup = pickupIndex;
+            destination = Destination.Base;
+            var (landPos, landRot) = PickupLandingPose(heli.Pickups[pickupIndex]);
+            boardPadPos = landPos;
+            boardPadFacing = landRot;
+            var startPos = craft ? craft.position : parkedAt;
+            Seed = Random.Range(1, int.MaxValue);
+            path = BuildRoute(startPos, landPos, Seed);
+            travelled = 0f;
+            speed = state == State.Home ? Mathf.Min(speed, InboundCruise) : 0f;
+            gaining = 0f;
+            timer = 0f;
+            waitTimer = 0f;
+            homeHold = 0f;
+            departTime = ownDepartTime = 0d;
+            state = State.Inbound;
+            return true;
+        }
+
+        /// <summary>Skips the inbound approach and sets the helicopter down on the pickup pad immediately.</summary>
+        public bool LandPickupNow()
+        {
+            if (state != State.Inbound || path == null) return false;
+            travelled = path.Length;
+            speed = gaining = 0f;
+            waitTimer = 0f;
+            if (craft) craft.SetPositionAndRotation(boardPadPos, boardPadFacing);
+            yaw = boardPadFacing.eulerAngles.y;
+            roll = pitch = 0f;
+            power = Mathf.Max(power, 0.45f);
+            state = State.WaitingPickup;
+            return true;
+        }
+
+        /// <summary>Boards the helicopter waiting at a pickup pad and flies to the chosen destination.</summary>
+        public bool BoardPickup(Destination chosen)
+        {
+            if (state != State.WaitingPickup || !rider || !craft || rider.Crashed || rider.IsDriving || rider.Carried || rider.Sitting) return false;
+            if (rider.Kind == MoveKind.Sled || rider.WingOpen || rider.Wingsuit) return false;
+            EnsureParkedPose();
+            destination = chosen;
+            var target = chosen == Destination.Base ? parkedAt : Ends().drop;
+            Seed = Random.Range(1, int.MaxValue);
+            seatSide = (sbyte)Party.Side(Party.Slot);
+            path = BuildRoute(boardPadPos, target, Seed);
+            BeginBoardingSequence(fromPickup: true, friend: null);
+            return true;
+        }
+
         public void Board()
         {
             if (state != State.Parked || !rider || !craft || rider.Crashed || rider.IsDriving || rider.Carried || rider.Sitting) return;
-            state = State.Boarding;
-            homeHold = 0f;
+            EnsureParkedPose();
+            activePickup = -1;
+            destination = Destination.Summit;
+            boardPadPos = parkedAt;
+            boardPadFacing = parkedFacing;
             var friend = FindPadFriend();
             int chosenSeed = friend != null ? friend.Newest.HeliSeed : Random.Range(1, int.MaxValue);
             seatSide = ChooseSeat(chosenSeed);
             path = AnotherWay(chosenSeed);
-            timer = travelled = speed = 0f;
+            BeginBoardingSequence(fromPickup: false, friend: friend);
+        }
+
+        void BeginBoardingSequence(bool fromPickup, RemoteRider friend)
+        {
+            state = State.Boarding;
+            homeHold = 0f;
+            timer = travelled = speed = gaining = 0f;
 
             // Choose the open side door nearest the player so they never walk through the hull.
-            var right = parkedFacing * Vector3.right;
-            doorSide = Vector3.Dot(rider.Body.position - parkedAt, right) >= 0f ? 1f : -1f;
-            boardStart = rider.Body.position;
-            doorOut = parkedAt + parkedFacing * new Vector3(doorSide * 1.65f, 0f, 0.05f);
-            doorOut.y = MountainShape.Height(doorOut.x, doorOut.z);
-            cabinIn = parkedAt + Vector3.up * 0.05f + Seat(parkedFacing);
-            bool hurryBoard = friend != null && friend.Newest.HeliStage == 2;
+            var right = boardPadFacing * Vector3.right;
+            var riderPos = RiderPos();
+            doorSide = Vector3.Dot(riderPos - boardPadPos, right) >= 0f ? 1f : -1f;
+            boardStart = riderPos;
+            doorOut = boardPadPos + boardPadFacing * new Vector3(doorSide * 1.65f, 0f, 0.05f);
+            doorOut.y = SnowSurface.HeightAt(doorOut.x, doorOut.z);
+            cabinIn = boardPadPos + Vector3.up * 0.05f + Seat(boardPadFacing);
+            bool hurryBoard = !fromPickup && friend != null && friend.Newest.HeliStage == 2;
             walkToDoorTime = hurryBoard
                 ? Mathf.Clamp(Vector3.Distance(boardStart, doorOut) / 2.6f, 0.4f, 1.3f)
-                : Mathf.Clamp(Vector3.Distance(boardStart, doorOut) / 1.9f, 0.45f, 1.8f);
+                : Mathf.Clamp(Vector3.Distance(boardStart, doorOut) / 1.9f, 0.45f, fromPickup ? 3.5f : 1.8f);
 
-            double now = LiftLine.SharedTime;
+            double now = fromPickup ? -1d : LiftLine.SharedTime;
             if (now >= 0d)
             {
                 double boardLength = walkToDoorTime + StepInTime + SitTime;
@@ -349,10 +564,32 @@ namespace Mountain
             }
         }
 
-        /// <summary>Straight to the landing spot.</summary>
-        void SkipToDrop()
+        /// <summary>Routes the helicopter back to the base pad from wherever it currently is.</summary>
+        void BeginReturnHome()
         {
-            if (!rider || !craft) return;
+            EnsureParkedPose();
+            homeHold = 0f;
+            departTime = ownDepartTime = 0d;
+            Seed = 0;
+            activePickup = -1;
+            destination = Destination.Summit;
+            var from = craft ? craft.position : parkedAt;
+            if ((from - parkedAt).sqrMagnitude <= 1f)
+            {
+                travelled = speed = gaining = 0f;
+                state = State.Parked;
+                return;
+            }
+            path = BuildRoute(parkedAt, from, Random.Range(1, int.MaxValue));
+            travelled = path.Length;
+            state = State.Home;
+        }
+
+        /// <summary>Straight to the landing spot.</summary>
+        public void SkipToDrop()
+        {
+            if (!rider || !craft || path == null) return;
+            if (destination == Destination.Base) yaw = parkedFacing.eulerAngles.y;
             travelled = path.Length;
             var at = path.PointAt(travelled);
             craft.position = at;
@@ -370,6 +607,19 @@ namespace Mountain
             var dropCraft = path.PointAt(path.Length);
             var dropFacing = Quaternion.Euler(0f, yaw, 0f);
             var right = dropFacing * Vector3.right;
+            if (destination == Destination.Base)
+            {
+                // At the heli base, exit on the open village side (+X, clear of the west sign at -7.4 m).
+                doorSide = Vector3.Dot(Vector3.right, right) >= 0f ? 1f : -1f;
+                var outDir = right * doorSide;
+                downHeading = Heading(outDir);
+                cabinIn = dropCraft + Vector3.up * 0.05f + Seat(dropFacing);
+                doorOut = dropCraft + dropFacing * new Vector3(doorSide * 1.75f, 0f, 0.05f);
+                doorOut.y = SnowSurface.HeightAt(doorOut.x, doorOut.z);
+                clearSpot = dropCraft + dropFacing * new Vector3(doorSide * 4.2f, 0f, 0.2f + Party.Beside(1.0f));
+                clearSpot.y = SnowSurface.HeightAt(clearSpot.x, clearSpot.z);
+                return;
+            }
             var down = MountainShape.Normal(dropCraft.x, dropCraft.z);
             down.y = 0f;
             if (down.sqrMagnitude < 1e-4f) down = right;
@@ -378,21 +628,35 @@ namespace Mountain
             doorSide = Vector3.Dot(down, right) >= 0f ? 1f : -1f;
             cabinIn = dropCraft + Vector3.up * 0.05f + Seat(dropFacing);
             doorOut = dropCraft + dropFacing * new Vector3(doorSide * 1.75f, 0f, 0.05f);
-            doorOut.y = MountainShape.Height(doorOut.x, doorOut.z);
+            doorOut.y = SnowSurface.HeightAt(doorOut.x, doorOut.z);
             clearSpot = dropCraft + dropFacing * new Vector3(doorSide * 5.2f, 0f, 0.2f + Party.Beside(1.2f));
-            clearSpot.y = MountainShape.Height(clearSpot.x, clearSpot.z);
+            clearSpot.y = SnowSurface.HeightAt(clearSpot.x, clearSpot.z);
         }
 
         void Finish()
         {
             if (!rider) return;
+            bool atBase = destination == Destination.Base;
             rider.SetBoarding(false, false);
             rider.EndCarry();
-            rider.PlaceAt(clearSpot + Vector3.up * 0.04f, downHeading);
-            if (rider.Kind != MoveKind.Snowboard) rider.PutOnSkis();
+            rider.PlaceOnSnow(clearSpot + Vector3.up * 0.04f, downHeading);
+            if (!atBase && rider.Kind != MoveKind.Snowboard) rider.PutOnSkis();
             if (view) view.LookAhead();
-            state = State.Home;
             departTime = ownDepartTime = 0d;
+            activePickup = -1;
+            destination = Destination.Summit;
+
+            if (atBase)
+            {
+                homeHold = 0f;
+                travelled = speed = gaining = 0f;
+                Seed = 0;
+                state = State.Parked;
+                if (craft) craft.position = parkedAt;
+                return;
+            }
+
+            state = State.Home;
             if (HasDisembarkMate())
             {
                 // Hold the hover briefly while a friend from the same cabin finishes stepping out.
@@ -409,23 +673,55 @@ namespace Mountain
             }
         }
 
-        void FixedUpdate()
+        void Update()
+        {
+            if (!rider || !craft) return;
+            bool menuBusy = GameMenu.IsOpen || GameMenu.ClosedFrame == Time.frameCount || MapView.IsOpen
+                            || PrototypeHud.HelpOpen || InteractionSystem.MenuOpen || RadialWheel.Busy;
+            if (menuBusy) return;
+
+            if (state == State.WaitingPickup)
+            {
+                if (!CanUsePickupPad() || !IsRiderNearActivePickup(PickupBoardRadius)) return;
+                if (LiftInput.BoardPressed()) { BoardPickup(Destination.Base); return; }
+                if (LiftInput.TeleportPressed()) { BoardPickup(Destination.Summit); return; }
+                return;
+            }
+
+            if (state == State.Inbound)
+            {
+                if (IsRiderNearActivePickup(HeliMountain.PickupBasinRadius) && LiftInput.TeleportPressed())
+                    LandPickupNow();
+                return;
+            }
+
+            if (CanCallFromCurrentState())
+            {
+                int pad = NearestCallablePickup();
+                if (pad >= 0 && LiftInput.BoardPressed())
+                    CallPickup(pad);
+            }
+        }
+
+        void FixedUpdate() => StepFixed(Time.fixedDeltaTime);
+
+        /// <summary>Advances the rider-carried flight stages (boarding, spooling, cruise, disembark).</summary>
+        public void StepFixed(float dt)
         {
             if (!Flying) return;
             if (!rider || !rider.Carried)
             {
-                if (state == State.Disembark) travelled = path.Length;
-                state = State.Home;
-                homeHold = 0f;
-                departTime = ownDepartTime = 0d;
+                BeginReturnHome();
                 return;        // left by pressing R or a station key
             }
-            float dt = Time.fixedDeltaTime;
 
             if (state == State.Boarding)
             {
-                SyncPadSeed(LiftLine.SharedTime);
-                if (LiftLine.SharedTime >= 0d && departTime > 0d) SyncPadDeparture(LiftLine.SharedTime);
+                if (activePickup < 0)
+                {
+                    SyncPadSeed(LiftLine.SharedTime);
+                    if (LiftLine.SharedTime >= 0d && departTime > 0d) SyncPadDeparture(LiftLine.SharedTime);
+                }
                 TickBoarding(dt);
                 return;
             }
@@ -433,8 +729,8 @@ namespace Mountain
             {
                 timer += dt;
                 rider.CarryTo(path.PointAt(0f) + Vector3.up * 0.05f + Seat(Quaternion.Euler(0f, yaw, 0f)), yaw, Vector3.zero);
-                double now = LiftLine.SharedTime;
-                SyncPadSeed(now);
+                double now = activePickup < 0 ? LiftLine.SharedTime : -1d;
+                if (activePickup < 0) SyncPadSeed(now);
                 if (now >= 0d && departTime > 0d)
                 {
                     SyncPadDeparture(now);
@@ -462,7 +758,7 @@ namespace Mountain
             // Measured here, where speed changes; in LateUpdate it would be zero one frame and a spike the next.
             gaining = (speed - before) / dt;
             travelled += speed * dt;
-            if (TryFlightLeaderProgress(out float leaderProgress) && Mathf.Abs(leaderProgress - travelled) < 35f)
+            if (activePickup < 0 && TryFlightLeaderProgress(out float leaderProgress) && Mathf.Abs(leaderProgress - travelled) < 35f)
                 travelled = Mathf.Clamp(travelled + Mathf.Clamp(leaderProgress - travelled, -8f, 8f) * Mathf.Min(1f, 3f * dt), 0f, path.Length);
             if (travelled >= path.Length) { BeginDisembark(); return; }
             var tangent = path.DirectionAt(travelled);
@@ -472,19 +768,19 @@ namespace Mountain
         void TickBoarding(float dt)
         {
             timer += dt;
-            var inwardDir = parkedFacing * new Vector3(-doorSide, 0f, 0f);
+            var inwardDir = boardPadFacing * new Vector3(-doorSide, 0f, 0f);
             float inwardHeading = Heading(inwardDir);
             if (timer < walkToDoorTime)
             {
                 float u = Mathf.SmoothStep(0f, 1f, timer / walkToDoorTime);
                 var pos = Vector3.Lerp(boardStart, doorOut, u);
-                pos.y = MountainShape.Height(pos.x, pos.z);
+                pos.y = SnowSurface.HeightAt(pos.x, pos.z);
                 var walkWay = doorOut - boardStart;
                 walkWay.y = 0f;
                 float walkHeading = walkWay.sqrMagnitude > 0.04f ? Heading(walkWay) : inwardHeading;
                 float heading = Mathf.LerpAngle(walkHeading, inwardHeading, Mathf.InverseLerp(0.65f, 1f, u));
                 rider.SetBoarding(true, false);
-                rider.CarryTo(pos, heading, (pos - rider.Body.position) / dt);
+                rider.CarryTo(pos, heading, (pos - RiderPos()) / dt);
                 return;
             }
 
@@ -497,7 +793,7 @@ namespace Mountain
                 float heading = Mathf.LerpAngle(inwardHeading, yaw, Mathf.InverseLerp(0.45f, 1f, u));
                 // Stow gear and begin sitting as the rider enters the cabin so skis never clip the roof.
                 rider.SetBoarding(true, u > 0.65f);
-                rider.CarryTo(pos, heading, (pos - rider.Body.position) / dt);
+                rider.CarryTo(pos, heading, (pos - RiderPos()) / dt);
                 return;
             }
 
@@ -535,7 +831,7 @@ namespace Mountain
                 pos.y = Mathf.Lerp(cabinIn.y, doorOut.y, u) + Mathf.Sin(u * Mathf.PI) * 0.14f;
                 // Stand up and un-stow skis right as the rider clears the doorway.
                 rider.SetBoarding(true, u < 0.2f);
-                rider.CarryTo(pos, outHeading, (pos - rider.Body.position) / dt);
+                rider.CarryTo(pos, outHeading, (pos - RiderPos()) / dt);
                 return;
             }
 
@@ -544,10 +840,10 @@ namespace Mountain
             {
                 float u = Mathf.SmoothStep(0f, 1f, walkT / WalkAwayTime);
                 var pos = Vector3.Lerp(doorOut, clearSpot, u);
-                pos.y = MountainShape.Height(pos.x, pos.z);
+                pos.y = SnowSurface.HeightAt(pos.x, pos.z);
                 float heading = Mathf.LerpAngle(outHeading, downHeading, Mathf.InverseLerp(0.7f, 1f, u));
                 rider.SetBoarding(true, false);
-                rider.CarryTo(pos, heading, (pos - rider.Body.position) / dt);
+                rider.CarryTo(pos, heading, (pos - RiderPos()) / dt);
                 return;
             }
 
@@ -557,14 +853,39 @@ namespace Mountain
             if (gearT >= GearUpTime) Finish();
         }
 
-        void LateUpdate()
+        /// <summary>Advances unmanned helicopter flight states (inbound approach, waiting on pickup pad, returning home).</summary>
+        public void StepInboundAndHome(float dt, bool hurry = false)
         {
-            float dt = Time.deltaTime;
-            bool menuBusy = GameMenu.IsOpen || GameMenu.ClosedFrame == Time.frameCount || MapView.IsOpen || PrototypeHud.HelpOpen;
-            if (!menuBusy && (state is State.Boarding or State.Spooling or State.Out) && (LiftInput.TeleportPressed() || LiftInput.BoardPressed()) && (travelled > 4f || timer > 0.5f))
-                SkipToDrop();
-
-            if (state == State.Home)
+            if (state == State.Inbound)
+            {
+                if (path == null || (rider && (rider.Crashed || rider.Carried || !IsRiderNearActivePickup(PickupAbortRadius))))
+                {
+                    BeginReturnHome();
+                }
+                else
+                {
+                    float ahead = Mathf.Min(3.5f + travelled * 0.28f, 2.5f + Mathf.Max(0f, path.Length - travelled) * 0.22f);
+                    float target = Mathf.Min(InboundCruise, ahead) * (hurry ? 3f : 1f);
+                    float before = speed;
+                    speed = Mathf.MoveTowards(speed, target, 8f * dt);
+                    gaining = (speed - before) / Mathf.Max(dt, 1e-4f);
+                    travelled += speed * dt;
+                    if (travelled >= path.Length)
+                    {
+                        travelled = path.Length;
+                        speed = gaining = 0f;
+                        waitTimer = 0f;
+                        state = State.WaitingPickup;
+                    }
+                }
+            }
+            else if (state == State.WaitingPickup)
+            {
+                waitTimer += dt;
+                if (waitTimer >= PickupWaitTimeout || (rider && (rider.Crashed || rider.Carried || !IsRiderNearActivePickup(PickupAbortRadius))))
+                    BeginReturnHome();
+            }
+            else if (state == State.Home)
             {
                 if (homeHold > 0f)
                 {
@@ -587,16 +908,33 @@ namespace Mountain
                     travelled -= speed * dt;
                     if (travelled <= 0f)
                     {
-                        travelled = speed = 0f;
+                        travelled = speed = gaining = 0f;
                         Seed = 0;
                         state = State.Parked;
                     }
                 }
             }
+            MoveCraft(dt);
+        }
+
+        void LateUpdate()
+        {
+            float dt = Time.deltaTime;
+            bool menuBusy = GameMenu.IsOpen || GameMenu.ClosedFrame == Time.frameCount || MapView.IsOpen || PrototypeHud.HelpOpen;
+            if (!menuBusy && (state is State.Boarding or State.Spooling or State.Out) && (LiftInput.TeleportPressed() || LiftInput.BoardPressed()) && (travelled > 4f || timer > 0.5f))
+                SkipToDrop();
+
+            StepInboundAndHome(dt, !menuBusy && LiftInput.Hurry());
 
             float friendPower = state == State.Parked ? PadFriendPower() : 0f;
             bool active = state != State.Parked || friendPower > 0.15f;
-            float wantedPower = state == State.Parked ? Mathf.Max(0.1f, friendPower) : state == State.Boarding ? 0.35f : 1f;
+            float wantedPower = state switch
+            {
+                State.Parked => Mathf.Max(0.1f, friendPower),
+                State.WaitingPickup => 0.45f,
+                State.Boarding => activePickup >= 0 ? 0.55f : 0.35f,
+                _ => 1f
+            };
             power = Mathf.MoveTowards(power, wantedPower, dt / (wantedPower > power ? SpoolTime : 5f));
             spin = Mathf.Repeat(spin + dt * 2100f * power * power, 360f);
             if (mainRotor) mainRotor.localRotation = Quaternion.Euler(0f, spin, 0f);
@@ -616,24 +954,32 @@ namespace Mountain
                 if (active) noise.level = Mathf.Clamp01(noise.level + (load - 0.3f) * 0.15f * dt);
             }
 
-            MoveCraft(dt);
             Downwash(dt, active);
         }
 
         void MoveCraft(float dt)
         {
             if (!craft) return;
-            if (state is State.Parked or State.Boarding)
+            EnsureParkedPose();
+            if (state == State.Parked)
             {
                 craft.SetPositionAndRotation(parkedAt, Quaternion.Slerp(craft.rotation, parkedFacing, 1f - Mathf.Exp(-4f * dt)));
                 yaw = craft.eulerAngles.y;
                 roll = pitch = 0f;
                 return;
             }
+            if (state is State.WaitingPickup or State.Boarding)
+            {
+                craft.SetPositionAndRotation(boardPadPos, Quaternion.Slerp(craft.rotation, boardPadFacing, 1f - Mathf.Exp(-4f * dt)));
+                yaw = craft.eulerAngles.y;
+                roll = pitch = 0f;
+                return;
+            }
             var at = (state is State.Spooling or State.Out) && rider && rider.Carried
                 ? rider.transform.position - Vector3.up * 0.05f - Seat(Quaternion.Euler(0f, yaw, 0f)) : path.PointAt(travelled);
+            bool landedDisembark = state == State.Disembark && destination == Destination.Base;
             float wantedYaw = yaw, wantedRoll = 0f, wantedPitch = 0f;
-            if (state == State.Out || (state == State.Home && homeHold <= 0f))
+            if (state is State.Out or State.Inbound || (state == State.Home && homeHold <= 0f))
             {
                 var direction = Vector3.ProjectOnPlane(path.DirectionAt(travelled) * (state == State.Home ? -1f : 1f), Vector3.up);
                 if (direction.sqrMagnitude > 0.02f) wantedYaw = Heading(direction);
@@ -642,18 +988,18 @@ namespace Mountain
                 wantedRoll = Mathf.Clamp(-swing * 0.8f, -24f, 24f) * Mathf.InverseLerp(3f, 14f, speed);
                 wantedPitch = Mathf.Clamp(speed * 0.34f + gaining * 1.6f, -12f, 15f);
             }
-            else wantedPitch = Mathf.Sin(Time.time * 1.7f) * 0.7f;
+            else if (!landedDisembark) wantedPitch = Mathf.Sin(Time.time * 1.7f) * 0.7f;
             yaw = Mathf.MoveTowardsAngle(yaw, wantedYaw, 55f * dt);
             roll = Mathf.Lerp(roll, wantedRoll, 1f - Mathf.Exp(-2.2f * dt));
             pitch = Mathf.Lerp(pitch, wantedPitch, 1f - Mathf.Exp(-1.8f * dt));
-            // Hold extra steady while the passenger steps through the doorway.
+            // Hold extra steady while the passenger steps through the doorway (and zero sway when landed on base pad).
             bool steadyDoor = (state == State.Disembark && timer < StandUpTime + StepOutTime) || (state == State.Home && homeHold > 0f);
-            float swayScale = state == State.Spooling ? 0f : steadyDoor ? 0.04f : 0.18f;
+            float swayScale = state == State.Spooling || landedDisembark ? 0f : steadyDoor ? 0.04f : 0.18f;
             var sway = new Vector3(Mathf.PerlinNoise(Time.time * 0.9f, 0f) - 0.5f, Mathf.PerlinNoise(0f, Time.time * 1.1f) - 0.5f, 0f)
                        * (swayScale * Mathf.InverseLerp(8f, 0f, speed) * power);
             var hover = state == State.Disembark ? path.PointAt(path.Length) : at;
             // Rough air knocks it about, the more the harder it blows.
-            float buffet = state == State.Spooling ? 0f : (steadyDoor ? 0.25f : 1f) * (0.7f + Mathf.Min(Breeze.Wind.magnitude, 15f) * 0.22f) * power;
+            float buffet = state == State.Spooling || landedDisembark ? 0f : (steadyDoor ? 0.25f : 1f) * (0.7f + Mathf.Min(Breeze.Wind.magnitude, 15f) * 0.22f) * power;
             var knock = Quaternion.Euler((Mathf.PerlinNoise(Time.time * 1.3f, 9.1f) - 0.5f) * 2f * buffet,
                                          (Mathf.PerlinNoise(2.7f, Time.time * 0.8f) - 0.5f) * 2.4f * buffet,
                                          (Mathf.PerlinNoise(Time.time * 1.6f, 15.8f) - 0.5f) * 3f * buffet);
@@ -665,7 +1011,7 @@ namespace Mountain
         {
             if (!active || power < 0.22f || !wash || !craft) return;
             var below = craft.position;
-            float ground = MountainShape.Height(below.x, below.z);
+            float ground = SnowSurface.HeightAt(below.x, below.z);
             float thrust = power * power;
             float near = Mathf.InverseLerp(16f, 1.5f, below.y - ground) * thrust
                          * (0.65f + 0.7f * Mathf.PerlinNoise(Time.time * 3.1f, 4.4f));       // the cloud comes in billows
@@ -675,7 +1021,7 @@ namespace Mountain
                 var ring = Random.insideUnitCircle.normalized;
                 float radius = Random.Range(2.2f, 5.5f);
                 var from = new Vector3(below.x + ring.x * radius, 0f, below.z + ring.y * radius);
-                from.y = MountainShape.Height(from.x, from.z) + 0.15f;
+                from.y = SnowSurface.HeightAt(from.x, from.z) + 0.15f;
                 var swirl = new Vector3(-ring.y, 0f, ring.x) * (2.4f * thrust);
                 wash.Emit(new ParticleSystem.EmitParams
                 {

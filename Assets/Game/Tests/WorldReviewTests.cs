@@ -23,7 +23,7 @@ namespace Mountain.Tests
             // The decimal mark follows the machine's language, so only the rest is checked.
             StringAssert.StartsWith("1:00", RaceCourses.Clock(59.996f));
             StringAssert.StartsWith("1:05", RaceCourses.Clock(65.3f));
-            StringAssert.EndsWith("sn", RaceCourses.Clock(9.5f));
+            Assert.AreEqual("0:09.50", RaceCourses.Clock(9.5f));
             StringAssert.DoesNotContain("60", RaceCourses.Clock(59.999f));
         }
 

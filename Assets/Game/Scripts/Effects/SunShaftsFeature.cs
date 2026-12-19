@@ -26,6 +26,10 @@ namespace Mountain
         /// <summary>Set by the weather: 0 turns the shafts off (night, cloud, blizzard).</summary>
         public static float Strength = 1f;
 
+        // Domain reload may be off: a new Play session must not start with the last session's weather.
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics() => Strength = 1f;
+
         public Settings settings = new();
         Material material;
         Pass pass;

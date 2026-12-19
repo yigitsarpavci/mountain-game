@@ -20,6 +20,11 @@ namespace Mountain.EditorTools
         static readonly HashSet<Renderer> zoned = new();
         static readonly Dictionary<string, (Mesh mesh, Material[] materials)> shared = new();
         static Mesh smallBall, smallCapsule;
+        static readonly List<DistanceCuller.Stretch> stretches = new();
+
+        /// <summary>Beyond the distance, one plain picture is drawn for all these far ones.</summary>
+        public static void Stretch(Bounds bounds, float distance, List<Renderer> distant, List<Renderer> covers) =>
+            stretches.Add(new DistanceCuller.Stretch { bounds = bounds, distance = distance, distant = distant.ToArray(), covers = covers.ToArray() });
         static string fusedPath, folderPath;
         static bool fusedSaved;
 
@@ -27,13 +32,25 @@ namespace Mountain.EditorTools
         public static void Begin(string folder)
         {
             zones.Clear();
+            stretches.Clear();
             zoned.Clear();
             shared.Clear();
             smallBall = smallCapsule = null;
             folderPath = folder;
-            fusedPath = $"{folder}/Fused.asset";
-            AssetDatabase.DeleteAsset(fusedPath);
+            // Written beside the old file, which stays until the new map is saved (Keep): a build that stops halfway
+            // used to leave the saved map without its helicopter, chairs and cabins.
+            fusedPath = $"{folder}/Fused-new.asset";
             fusedSaved = false;
+        }
+
+        /// <summary>Puts this build's shared meshes in the place of the last one's. Call once the new map is saved; it keeps pointing at them.</summary>
+        public static void Keep()
+        {
+            if (!fusedSaved || folderPath == null) return;
+            AssetDatabase.SaveAssets();
+            AssetDatabase.DeleteAsset($"{folderPath}/Fused.asset");
+            string error = AssetDatabase.MoveAsset(fusedPath, $"{folderPath}/Fused.asset");
+            if (!string.IsNullOrEmpty(error)) Debug.LogError($"Shared meshes stay in {fusedPath}: {error}");
         }
 
         /// <summary>Adds the object that does the distance culling, once everything is built.</summary>
@@ -41,6 +58,7 @@ namespace Mountain.EditorTools
         {
             var culler = new GameObject("Distance Culler").AddComponent<DistanceCuller>();
             culler.zones = zones.ToArray();
+            culler.stretches = stretches.ToArray();
             foreach (var instancer in Object.FindObjectsByType<TreeInstancer>(FindObjectsInactive.Include)) instancer.culler = culler;
             // Every material of the map exists by now, so this is where they get their final look.
             if (folderPath != null) VisualBuilder.DressMaterials(folderPath);
@@ -83,14 +101,20 @@ namespace Mountain.EditorTools
         /// <param name="take">Which pictures to fuse; all of them if not given.</param>
         /// <param name="farMesh">A plainer stand-in for a mesh, drawn instead beyond farDistance.</param>
         /// <param name="made">Receives the new renderers.</param>
+        /// <param name="shadowMinSize">Pieces whose box is smaller than this (diagonal, m) cast no shadow (with shadowProxy: leave out of the proxy).</param>
+        /// <param name="instanceSplit">For instanced pieces with a far stand-in: each one switches to the stand-in beyond this
+        /// distance from the eye (m, scaled by DetailScale), not a whole cell at a time. 0: by cell only.</param>
         /// <param name="instance">Which pictures to draw instanced near the eye (TreeInstancer) instead of
         /// fusing their near picture; their far stand-ins are fused all the same.</param>
         public static int Merge(string folder, string name, IReadOnlyList<Transform> roots, float cellSize,
                                 System.Predicate<MeshRenderer> take = null, System.Func<Mesh, Mesh> farMesh = null,
-                                float farDistance = 0f, List<Renderer> made = null, System.Predicate<MeshRenderer> instance = null)
+                                float farDistance = 0f, List<Renderer> made = null, System.Predicate<MeshRenderer> instance = null,
+                                bool farCasts = true, bool compress = false, bool shadowProxy = false, float shadowMinSize = 0f, bool instanceFar = false, float instanceSplit = 0f)
         {
             var groups = new Dictionary<(Material, int, int, ShadowCastingMode), List<CombineInstance>>();
             var plain = new Dictionary<(Material, int, int, ShadowCastingMode), List<CombineInstance>>();
+            // The shadows of detailed things are cast by plainer copies that are always there (see shadowProxy).
+            var proxies = new Dictionary<(Material, int, int, ShadowCastingMode), List<CombineInstance>>();
             var done = new List<MeshRenderer>();
             // Instanced: one batch per mesh and set of materials, its trees listed cell by cell.
             var batches = new Dictionary<string, (TreeInstancer.Batch batch, Dictionary<(int, int), List<Matrix4x4>> cells)>();
@@ -118,7 +142,9 @@ namespace Mountain.EditorTools
                             var shadows = new ShadowCastingMode[materials.Length];
                             for (int i = 0; i < materials.Length; i++)
                                 shadows[i] = Casts(materials[i]) ? renderer.shadowCastingMode : ShadowCastingMode.Off;
-                            batches[batchKey] = entry = (new TreeInstancer.Batch { mesh = mesh, materials = materials, shadows = shadows },
+                            batches[batchKey] = entry = (new TreeInstancer.Batch { mesh = mesh, materials = materials, shadows = shadows,
+                                                                                   farMesh = instanceFar && far && far != mesh ? far : null, farCasts = farCasts,
+                                                                                   splitDistance = instanceFar && far && far != mesh ? instanceSplit : 0f },
                                                          new Dictionary<(int, int), List<Matrix4x4>>());
                         }
                         if (!entry.cells.TryGetValue((cx, cz), out var list)) entry.cells[(cx, cz)] = list = new List<Matrix4x4>();
@@ -131,14 +157,26 @@ namespace Mountain.EditorTools
                     {
                         if (mesh.GetIndexCount(sub) == 0) continue;
                         var shadow = Casts(materials[sub]) ? renderer.shadowCastingMode : ShadowCastingMode.Off;
+                        var farShadow = farCasts ? shadow : ShadowCastingMode.Off;
+                        if (shadowProxy && shadow != ShadowCastingMode.Off)
+                        {
+                            // The near and far pictures cast nothing; one plain copy casts for both.
+                            var stand = far ? far : mesh;
+                            if (stand && sub < stand.subMeshCount && stand.GetIndexCount(sub) > 0 && renderer.bounds.size.magnitude >= shadowMinSize)
+                                Group(proxies, (materials[sub], cx, cz, ShadowCastingMode.ShadowsOnly))
+                                    .Add(new CombineInstance { mesh = stand, subMeshIndex = sub, transform = renderer.transform.localToWorldMatrix });
+                            shadow = farShadow = ShadowCastingMode.Off;
+                        }
+                        else if (!shadowProxy && shadowMinSize > 0f && renderer.bounds.size.magnitude < shadowMinSize)
+                            shadow = farShadow = ShadowCastingMode.Off;      // too small to leave a shadow anyone could see
                         var key = (materials[sub], cx, cz, shadow);
                         var matrix = renderer.transform.localToWorldMatrix;
                         if (!instanced) Group(groups, key).Add(new CombineInstance { mesh = mesh, subMeshIndex = sub, transform = matrix });
                         // The stand-ins cast shadows too. A cell switches to them while much of it is
                         // still inside the shadows' reach (from the air above all), and whole woods'
                         // shadows went out and came back as cells changed over.
-                        if (far && sub < far.subMeshCount && far.GetIndexCount(sub) > 0)
-                            Group(plain, (materials[sub], cx, cz, shadow))
+                        if (far && !(instanced && instanceFar) && sub < far.subMeshCount && far.GetIndexCount(sub) > 0)
+                            Group(plain, (materials[sub], cx, cz, farShadow))
                                 .Add(new CombineInstance { mesh = far, subMeshIndex = sub, transform = matrix });
                     }
                     done.Add(renderer);
@@ -149,16 +187,16 @@ namespace Mountain.EditorTools
             AssetDatabase.DeleteAsset(path);
             bool first = true;
             var cells = new Dictionary<(int, int), (List<Renderer> near, List<Renderer> far)>();
-            void Emit(Dictionary<(Material, int, int, ShadowCastingMode), List<CombineInstance>> from, bool isFar)
+            void Emit(Dictionary<(Material, int, int, ShadowCastingMode), List<CombineInstance>> from, bool isFar, bool proxy = false)
             {
                 foreach (var pair in from)
                 {
-                    var mesh = new Mesh { name = $"{name}{(isFar ? " far" : "")} {pair.Key.Item2} {pair.Key.Item3}", indexFormat = IndexFormat.UInt32 };
+                    var mesh = new Mesh { name = $"{name}{(proxy ? " shadow" : isFar ? " far" : "")} {pair.Key.Item2} {pair.Key.Item3}", indexFormat = IndexFormat.UInt32 };
                     mesh.CombineMeshes(pair.Value.ToArray(), true, true);
                     mesh.RecalculateBounds();
                     // Woods are most of what a download weighs. Their corners are packed to about
                     // a centimetre, which no one can see on a branch.
-                    if (farMesh != null) MeshUtility.SetMeshCompression(mesh, ModelImporterMeshCompression.Medium);
+                    if (compress) MeshUtility.SetMeshCompression(mesh, ModelImporterMeshCompression.Medium);
                     if (first) AssetDatabase.CreateAsset(mesh, path);
                     else AssetDatabase.AddObjectToAsset(mesh, path);
                     first = false;
@@ -169,6 +207,7 @@ namespace Mountain.EditorTools
                     mr.sharedMaterial = pair.Key.Item1;
                     mr.shadowCastingMode = pair.Key.Item4;
                     go.isStatic = true;
+                    if (proxy) continue;        // always drawn into the shadow maps, whatever the distance
                     made?.Add(mr);
                     var cell = (pair.Key.Item2, pair.Key.Item3);
                     if (!cells.TryGetValue(cell, out var lists)) cells[cell] = lists = (new List<Renderer>(), new List<Renderer>());
@@ -177,6 +216,7 @@ namespace Mountain.EditorTools
             }
             Emit(groups, false);
             Emit(plain, true);
+            Emit(proxies, false, true);
 
             foreach (var cell in instancedBounds.Keys)
                 if (!cells.ContainsKey(cell)) cells[cell] = (new List<Renderer>(), new List<Renderer>());
@@ -282,7 +322,7 @@ namespace Mountain.EditorTools
                 whole.CombineMeshes(each, false, false);
                 whole.RecalculateBounds();
                 foreach (var one in each) Object.DestroyImmediate(one.mesh);
-                if (!fusedSaved) AssetDatabase.CreateAsset(whole, fusedPath);
+                if (!fusedSaved) { AssetDatabase.DeleteAsset(fusedPath); AssetDatabase.CreateAsset(whole, fusedPath); }
                 else AssetDatabase.AddObjectToAsset(whole, fusedPath);
                 fusedSaved = true;
                 shared[sharedName] = fused = (whole, order.ToArray());

@@ -10,12 +10,15 @@ namespace Mountain
     public struct CachedText<T> where T : System.IEquatable<T>
     {
         T key;
+        GameSettings.Language language;   // a new language makes every cached text stale
         public string Text;
 
         public bool Stale(T now)
         {
-            if (Text != null && key.Equals(now)) return false;
+            var lang = GameSettings.Lang;
+            if (Text != null && language == lang && key.Equals(now)) return false;
             key = now;
+            language = lang;
             return true;
         }
     }
@@ -27,23 +30,27 @@ namespace Mountain
     /// </summary>
     public class UiKit
     {
-        public static readonly System.Globalization.CultureInfo Turkish = new("tr-TR");
-        public static readonly Color Card = new(0.045f, 0.062f, 0.095f, 0.82f);
-        public static readonly Color Edge = new(1f, 1f, 1f, 0.11f);
-        public static readonly Color Danger = new(1f, 0.38f, 0.33f, 1f);
+        static readonly System.Globalization.CultureInfo TurkishCulture = new("tr-TR");
+        /// <summary>The culture for capitals: Turkish dotted/dotless I only while the game is in Turkish (English "sunrise" must not become "SUNRİSE").</summary>
+        public static System.Globalization.CultureInfo Turkish =>
+            GameSettings.Lang == GameSettings.Language.Turkish ? TurkishCulture : System.Globalization.CultureInfo.InvariantCulture;
+        public static readonly Color Card = new(0.055f, 0.090f, 0.149f, 0.86f);
+        public static readonly Color Edge = new(0.957f, 0.969f, 0.980f, 0.15f);
+        public static readonly Color Danger = new(0.898f, 0.220f, 0.231f, 1f);
         static readonly Color Ink = new(0.012f, 0.006f, 0f, 1f);
-        public static readonly Color Soft = new(0.76f, 0.83f, 0.93f, 1f);
-        public static readonly Color Accent = new(1f, 0.66f, 0.24f, 1f);
+        public static readonly Color Soft = new(0.663f, 0.788f, 0.910f, 1f);
+        public static readonly Color Accent = new(1.000f, 0.416f, 0.102f, 1f);
 
-        const int Corner = 16, SmallCorner = 7;
+        const int Corner = 16, SmallCorner = 7, UiPillCorner = 10;
 
-        // Shared: every window draws with the same two patches, and they outlive a change of map.
+        // Shared: every window draws with the same patches, and they outlive a change of map.
         static Texture2D rounded, tight, ring, tightRing;
         static Font typeface;
-        static Sprite roundedSprite, ringSprite;
+        static Sprite roundedSprite, ringSprite, smallRoundedSprite, smallRingSprite, pillSprite;
+        static Sprite leftGradSprite, rightGradSprite, bottomGradSprite, topGradSprite;
         GUIStyle box, smallBox, edgeBox, smallEdgeBox, text;
 
-        // The first of these the machine has; the browser build keeps the engine's own letters.
+        // The first of these the machine has.
         static readonly string[] Faces = { "Avenir Next", "Segoe UI", "Helvetica Neue", "Roboto", "Noto Sans" };
 
         /// <summary>The lettering of the whole interface.</summary>
@@ -52,15 +59,14 @@ namespace Mountain
             get
             {
                 if (typeface) return typeface;
-                if (Application.platform != RuntimePlatform.WebGLPlayer)
+                typeface = Resources.Load<Font>("Fonts/Barlow-SemiBold") ?? Resources.Load<Font>("Fonts/Barlow-Regular");
+                if (typeface) return typeface;
+                var installed = new System.Collections.Generic.HashSet<string>(Font.GetOSInstalledFontNames());
+                foreach (var face in Faces)
                 {
-                    var installed = new System.Collections.Generic.HashSet<string>(Font.GetOSInstalledFontNames());
-                    foreach (var face in Faces)
-                    {
-                        if (!installed.Contains(face)) continue;
-                        typeface = Font.CreateDynamicFontFromOSFont(face, 24);
-                        if (typeface) break;
-                    }
+                    if (!installed.Contains(face)) continue;
+                    typeface = Font.CreateDynamicFontFromOSFont(face, 24);
+                    if (typeface) break;
                 }
                 if (!typeface) typeface = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
                 return typeface;
@@ -75,6 +81,75 @@ namespace Mountain
             var texture = Rounded(Corner, rim ? 1.5f : 0f);
             sprite = Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height), new Vector2(0.5f, 0.5f),
                                    100f, 0, SpriteMeshType.FullRect, new Vector4(Corner, Corner, Corner, Corner));
+            sprite.hideFlags = HideFlags.HideAndDontSave;
+            return sprite;
+        }
+
+        /// <summary>Tighter rounded patch for modern UI buttons, tabs, rows and compact cards.</summary>
+        public static Sprite SmallPatchSprite(bool rim)
+        {
+            ref var sprite = ref rim ? ref smallRingSprite : ref smallRoundedSprite;
+            if (sprite) return sprite;
+            var texture = Rounded(UiPillCorner, rim ? 1.5f : 0f);
+            sprite = Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height), new Vector2(0.5f, 0.5f),
+                                   100f, 0, SpriteMeshType.FullRect, new Vector4(UiPillCorner, UiPillCorner, UiPillCorner, UiPillCorner));
+            sprite.hideFlags = HideFlags.HideAndDontSave;
+            return sprite;
+        }
+
+        /// <summary>Fully rounded capsule patch for slider tracks, fills and compact pills.</summary>
+        public static Sprite PillSprite()
+        {
+            if (pillSprite) return pillSprite;
+            const int r = 14;
+            var texture = Rounded(r, 0f);
+            pillSprite = Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height), new Vector2(0.5f, 0.5f),
+                                       100f, 0, SpriteMeshType.FullRect, new Vector4(r, r, r, r));
+            pillSprite.hideFlags = HideFlags.HideAndDontSave;
+            return pillSprite;
+        }
+
+        /// <summary>Horizontal smooth gradient sprite (opaque on one side, fading smoothly to clear).</summary>
+        public static Sprite HorizontalGradientSprite(bool leftToRight)
+        {
+            ref var sprite = ref leftToRight ? ref leftGradSprite : ref rightGradSprite;
+            if (sprite) return sprite;
+            const int w = 128, h = 4;
+            var texture = new Texture2D(w, h, TextureFormat.RGBA32, false)
+                { hideFlags = HideFlags.HideAndDontSave, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+            for (int x = 0; x < w; x++)
+            {
+                float u = (leftToRight ? x : w - 1 - x) / (w - 1f);
+                // Smooth editorial falloff: stays rich behind the menu column, dissolves cleanly over the mountain.
+                float a = 1f - u * u * (3f - 2f * u);
+                a *= a * 0.45f + 0.55f;
+                var c = new Color(1f, 1f, 1f, Mathf.Clamp01(a));
+                for (int y = 0; y < h; y++) texture.SetPixel(x, y, c);
+            }
+            texture.Apply();
+            sprite = Sprite.Create(texture, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), 100f);
+            sprite.hideFlags = HideFlags.HideAndDontSave;
+            return sprite;
+        }
+
+        /// <summary>Vertical smooth gradient sprite (opaque at bottom or top, fading cleanly to clear).</summary>
+        public static Sprite VerticalGradientSprite(bool bottomToTop)
+        {
+            ref var sprite = ref bottomToTop ? ref bottomGradSprite : ref topGradSprite;
+            if (sprite) return sprite;
+            const int w = 4, h = 64;
+            var texture = new Texture2D(w, h, TextureFormat.RGBA32, false)
+                { hideFlags = HideFlags.HideAndDontSave, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+            for (int y = 0; y < h; y++)
+            {
+                // Texture rows run bottom (0) to top (h - 1).
+                float v = (bottomToTop ? y : h - 1 - y) / (h - 1f);
+                float a = 1f - v * v * (3f - 2f * v);
+                var c = new Color(1f, 1f, 1f, Mathf.Clamp01(a));
+                for (int x = 0; x < w; x++) texture.SetPixel(x, y, c);
+            }
+            texture.Apply();
+            sprite = Sprite.Create(texture, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), 100f);
             sprite.hideFlags = HideFlags.HideAndDontSave;
             return sprite;
         }
@@ -235,13 +310,26 @@ namespace Mountain
             Label(rect, words, size, colour, TextAnchor.MiddleCenter, true);
         }
 
-        /// <summary>A panel that stands off the snow: a soft shadow under it.</summary>
+        /// <summary>A panel that stands off the snow: a soft shadow under it and a crisp top glass sheen.</summary>
         public void Sheet(Rect rect, Color colour)
         {
-            Panel(new Rect(rect.x - 2f, rect.y + 1f, rect.width + 4f, rect.height + 5f), new Color(0f, 0.02f, 0.06f, 0.12f * colour.a));
-            Panel(new Rect(rect.x, rect.y + 2f, rect.width, rect.height + 1f), new Color(0f, 0.02f, 0.06f, 0.18f * colour.a));
+            Panel(new Rect(rect.x - 2f, rect.y + 2f, rect.width + 4f, rect.height + 6f), new Color(0f, 0.015f, 0.045f, 0.16f * colour.a));
+            Panel(new Rect(rect.x, rect.y + 2f, rect.width, rect.height + 2f), new Color(0f, 0.015f, 0.045f, 0.22f * colour.a));
             Panel(rect, colour);
             Rim(rect, new Color(Edge.r, Edge.g, Edge.b, Edge.a * colour.a));
+            float inset = Mathf.Min(rect.width, rect.height) < Corner * 2 ? SmallCorner : Corner;
+            if (rect.width > inset * 2f + 12f)
+                Flat(new Rect(rect.x + inset, rect.y + 1f, rect.width - inset * 2f, 1f), new Color(1f, 1f, 1f, 0.14f * colour.a));
+        }
+
+        /// <summary>A sleek rounded bar for speed, progress or fuel readouts.</summary>
+        public void Bar(Rect rect, float fill, Color track, Color value)
+        {
+            Panel(rect, track);
+            float t = Mathf.Clamp01(fill);
+            if (t <= 0.001f) return;
+            float w = Mathf.Max(rect.height, rect.width * t);
+            Panel(new Rect(rect.x, rect.y, Mathf.Min(rect.width, w), rect.height), value);
         }
 
         GUIStyle Style(int size, Color colour, TextAnchor anchor, bool bold)
@@ -273,16 +361,34 @@ namespace Mountain
             return Style(size, Color.white, TextAnchor.MiddleLeft, bold).CalcSize(measured).x;
         }
 
-        public float CapWidth(string key) => Mathf.Max(36f, Measure(key, 19, true) + 20f);
+        public float CapWidth(string key) => Mathf.Max(34f, Measure(key, 17, true) + 20f);
 
-        /// <summary>A key as it looks on a keyboard. Returns its width.</summary>
+        /// <summary>A modern tactile key cap with subtle bevel and bottom depth lip. Returns its width.</summary>
         public float Cap(float x, float y, string key)
         {
-            // Glass keys: a thin light rim round a dark face, white lettering.
             float cap = CapWidth(key);
-            Fill(new Rect(x, y, cap, 32f), new Color(1f, 1f, 1f, 0.42f), smallBox);
-            Fill(new Rect(x + 1.5f, y + 1.5f, cap - 3f, 29f), new Color(0.06f, 0.08f, 0.12f, 0.88f), smallBox);
-            Label(new Rect(x, y, cap, 32f), key, 18, Color.white, TextAnchor.MiddleCenter, true);
+            // Subtle bottom keycap lip for physical depth.
+            Fill(new Rect(x, y + 2.5f, cap, 30f), new Color(0.01f, 0.02f, 0.04f, 0.65f), smallBox);
+            // Outer rim.
+            Fill(new Rect(x, y, cap, 30f), new Color(1f, 1f, 1f, 0.28f), smallBox);
+            // Inner dark glass face.
+            Fill(new Rect(x + 1.2f, y + 1.2f, cap - 2.4f, 27.6f), new Color(0.08f, 0.11f, 0.17f, 0.94f), smallBox);
+            // Top edge catchlight.
+            if (cap > 16f) Flat(new Rect(x + 6f, y + 1.2f, cap - 12f, 1f), new Color(1f, 1f, 1f, 0.22f));
+            Label(new Rect(x, y - 0.5f, cap, 30f), key, 17, Color.white, TextAnchor.MiddleCenter, true);
+            return cap;
+        }
+
+        public float SmallCapWidth(string key) => Mathf.Max(26f, Measure(key, 13, true) + 14f);
+
+        /// <summary>A compact modern key cap for subtle HUD corner hints. Returns its width.</summary>
+        public float SmallCap(float x, float y, string key)
+        {
+            float cap = SmallCapWidth(key);
+            Fill(new Rect(x, y + 2f, cap, 23f), new Color(0.01f, 0.02f, 0.04f, 0.55f), smallBox);
+            Fill(new Rect(x, y, cap, 23f), new Color(1f, 1f, 1f, 0.24f), smallBox);
+            Fill(new Rect(x + 1f, y + 1f, cap - 2f, 21f), new Color(0.075f, 0.105f, 0.16f, 0.92f), smallBox);
+            Label(new Rect(x, y - 0.5f, cap, 23f), key, 13, Color.white, TextAnchor.MiddleCenter, true);
             return cap;
         }
 
@@ -293,11 +399,11 @@ namespace Mountain
         public float Key(float x, float y, string key, string action, float column = 0f)
         {
             float cap = Mathf.Max(column, Cap(x, y, key));
-            float width = Measure(action, 21);
-            Label(new Rect(x + cap + 10f, y - 1f, width + 4f, 36f), action, 21, Color.white);
-            return cap + 10f + width;
+            float width = Measure(action, 19);
+            Label(new Rect(x + cap + 12f, y - 2f, width + 4f, 34f), action, 19, Color.white);
+            return cap + 12f + width;
         }
 
-        public float KeyWidth(string key, string action) => CapWidth(key) + 10f + Measure(action, 21);
+        public float KeyWidth(string key, string action) => CapWidth(key) + 12f + Measure(action, 19);
     }
 }

@@ -94,7 +94,9 @@ namespace Mountain.Tests
                 ControlHints.RideDrag, ControlHints.RideHanging, ControlHints.HeliSpooling, ControlHints.HeliFlight,
                 ControlHints.Station("Kar Gondolu", true), ControlHints.Station("Kar Gondolu", false),
                 ControlHints.Waiting("Kar Gondolu", 12), ControlHints.WalkingToChair("Kar Gondolu"),
-                ControlHints.SittingPrompt(true, false), ControlHints.SittingPrompt(false, true), ControlHints.SittingPrompt(false, false)
+                ControlHints.SittingPrompt(true, false), ControlHints.SittingPrompt(false, true), ControlHints.SittingPrompt(false, false),
+                ControlHints.FirePrompt(false, 0f, false), ControlHints.FirePrompt(true, 3f, false), ControlHints.FirePrompt(true, 12f, false),
+                ControlHints.FirePrompt(true, 18f, false), ControlHints.FirePrompt(true, 25f, false), ControlHints.FirePrompt(true, 12f, true)
             };
             foreach (var kind in Rides) all.Add(ControlHints.GetOffFor(kind, "Kar Kafe"));
             var made = new GameObject("hint test");
@@ -215,6 +217,63 @@ namespace Mountain.Tests
             CollectionAssert.AreEqual(new[] { "Z", "F" }, KeysOf(ControlHints.HeliFlight));
             CollectionAssert.AreEqual(new[] { "F", "Z" }, KeysOf(ControlHints.Station("Kar Gondolu", false)));
             CollectionAssert.AreEqual(new[] { "F", "Z" }, KeysOf(ControlHints.Waiting("Kar Gondolu", 5)));
+        }
+
+        [Test]
+        public void CompactHudHintsOnlyShowKeysExplainedInHelp()
+        {
+            var explained = HelpTokens();
+            Assert.IsNotEmpty(ControlHints.HudHints);
+            foreach (var (key, label) in ControlHints.HudHints)
+            {
+                Assert.IsFalse(string.IsNullOrWhiteSpace(label));
+                foreach (var token in Tokens(key))
+                    Assert.IsTrue(explained.Contains(token), $"HUD hint key {token} is missing from ControlHints.Help");
+            }
+        }
+
+        [Test]
+        public void TheHudNamesBothSelectionWheels()
+        {
+            string vehicle = null, flight = null;
+            foreach (var (key, label) in ControlHints.HudHints)
+            {
+                if (key == "V") vehicle = label;
+                else if (key == "F") flight = label;
+            }
+            Assert.AreEqual("Araç çarkı", vehicle);
+            Assert.AreEqual("Uçuş çarkı", flight);
+            var read = KeysTheCodeReads();
+            Assert.IsTrue(read.Contains("V") && read.Contains("F"), "the wheels read V and F");
+        }
+
+        [Test]
+        public void EveryDirectKeyOnTheWheelsIsStillListedInTheHelp()
+        {
+            var explained = HelpTokens();
+            Assert.IsTrue(explained.Contains("V") && explained.Contains("F"), "the help names the wheel keys");
+            var read = KeysTheCodeReads();
+            foreach (var wheel in new[] { WheelCatalog.Vehicle, WheelCatalog.Flight })
+                foreach (var entry in wheel)
+                {
+                    if (entry.Key.Length == 0) continue;
+                    Assert.IsTrue(explained.Contains(entry.Key), $"{entry.Name}: key {entry.Key} is not in the help");
+                    Assert.IsTrue(read.Contains(entry.Key), $"{entry.Name}: nothing reads key {entry.Key} any more");
+                }
+        }
+
+        [Test]
+        public void TheWheelHelpAndPadHintsAreWorded()
+        {
+            bool wheelRow = false;
+            foreach (var group in ControlHints.Help)
+                foreach (var (key, what) in group.keys)
+                    if (key == "V · F") { wheelRow = true; StringAssert.Contains("çark", what); }
+            Assert.IsTrue(wheelRow, "the help has a line for the two wheels");
+            bool padHint = false;
+            foreach (var (key, label) in ControlHints.PadHudHints)
+                if (key.StartsWith("LB")) { padHint = true; StringAssert.Contains("Çark", label); }
+            Assert.IsTrue(padHint, "the pad hint line explains how to open the wheels");
         }
 
         static List<string> KeysOf(string prompt)

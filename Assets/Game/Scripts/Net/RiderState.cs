@@ -10,12 +10,17 @@ namespace Mountain
     /// </summary>
     public struct RiderState
     {
+        /// <summary>
+        /// Upper bound of one state on the wire. A skiing state is about 330 bytes (47 pose floats =
+        /// 188, transforms/flags/style ~140; the fall frame +~330 only while crashed, the helicopter
+        /// block +~60 only aboard). Format 5 added 2 bytes: StyleExtras and SinkQ.
+        /// </summary>
         public const int MaxBytes = 1100;
         /// <summary>
         /// The layout of a state on the wire. Raised whenever Write and Read change, so a game
         /// of another build ignores the packets instead of misreading them.
         /// </summary>
-        public const byte Format = 3;
+        public const byte Format = 7;
 
         /// <summary>When it was sent, on the sender's own clock (unscaled seconds): orders and spaces the states.</summary>
         public float SentAt;
@@ -28,10 +33,22 @@ namespace Mountain
 
         public Vector3 BodyAt;              // the body inside the figure: flips, hanging from the wing
         public Quaternion BodyTurn;
-        public bool Grounded, WingOpen, CarryOnBack, Wingsuit;
+        public bool Grounded, WingOpen, CarryOnBack, Wingsuit, Rocketing;
         public MoveKind Carry;              // skis or board in the hand or on the back (Walk: none)
         public Emote Prop;
         public byte Outfit, Palette, SkiDesign, BoardDesign;
+        public uint StyleBits;              // packed fit, top/pants cut, headwear, skin tone, custom swatches
+        public byte BodyShape;              // packed height (low nibble) and build (high nibble)
+        public byte StyleExtras;            // bits 0..3 pants print (0 = solid), bits 4..7 spare (write 0)
+        public byte SinkQ;                  // powder sink depth, 0..1 m in 1/255 m (~3.9 mm) steps
+
+        /// <summary>Metres per SinkQ step.</summary>
+        public const float SinkStep = 1f / 255f;
+        public static byte QuantizeSink(float metres) =>
+            float.IsNaN(metres) ? (byte)0 : (byte)Mathf.Clamp(Mathf.RoundToInt(Mathf.Clamp01(metres) / SinkStep), 0, 255);
+        public static float DequantizeSink(byte q) => q * SinkStep;
+        /// <summary>Sink depth in metres as sent (quantized).</summary>
+        public float SinkDepth => DequantizeSink(SinkQ);
         public float Throttle, Edge, YawRate, Heading, FlightBank, FlightPitch;
         public FallFrame Fall;              // only while crashed
         public bool Heli;                   // aboard their helicopter
@@ -44,11 +61,29 @@ namespace Mountain
         public float HeliProgress;          // distance travelled along path while flying out
         public double HeliDepart;           // shared server time of liftoff (0 when offline)
 
+        static RiderMotor cachedRider;
+        static RiderAnimator cachedAnimator;
+        static RiderLook cachedLook;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics()
+        {
+            cachedRider = null;
+            cachedAnimator = null;
+            cachedLook = null;
+        }
+
         public static RiderState From(RiderMotor rider, string map)
         {
             var drawn = rider.visual ? rider.visual : rider.transform;
-            var animator = rider.GetComponent<RiderAnimator>();
-            var look = rider.GetComponent<RiderLook>();
+            if (cachedRider != rider)
+            {
+                cachedRider = rider;
+                cachedAnimator = rider.GetComponent<RiderAnimator>();
+                cachedLook = rider.GetComponent<RiderLook>();
+            }
+            var animator = cachedAnimator;
+            var look = cachedLook;
             bool still = Time.timeScale <= 0f;      // paused: do not have others guess us onward
             bool aside = rider.Kind != MoveKind.Walk || rider.Carrying == CarryStyle.Hidden || rider.Crashed || (rider.Seated && !rider.HoldingForLift)
                          || IndoorArea.At(rider.transform.position);
@@ -68,6 +103,7 @@ namespace Mountain
                 Grounded = rider.Grounded,
                 WingOpen = rider.WingOpen,
                 Wingsuit = rider.Wingsuit,
+                Rocketing = rider.Rocketing,
                 CarryOnBack = rider.CarryOnBack && !rider.HoldingForLift,
                 Carry = aside ? MoveKind.Walk : rider.StoredGear,
                 Prop = rider.Emote,
@@ -77,6 +113,8 @@ namespace Mountain
                 Throttle = rider.Throttle, Edge = rider.Edge, YawRate = still ? 0f : rider.YawRate, Heading = rider.Heading,
                 FlightBank = rider.FlightBank, FlightPitch = rider.FlightPitch
             };
+            (look ? look.Style : RiderStyle.Default).Pack(out s.StyleBits, out s.BodyShape, out s.StyleExtras);
+            s.SinkQ = QuantizeSink(rider.SinkDepth);
             if (s.Crashed)
             {
                 s.Fall = FallFrame.Empty();
@@ -110,7 +148,8 @@ namespace Mountain
             var p = Pose;
             int flags = (Crashed ? 1 : 0) | (Carried ? 2 : 0) | (p.Skiing ? 4 : 0) | (p.Board ? 8 : 0) | (p.Atv ? 16 : 0)
                         | (p.Chair ? 32 : 0) | (p.Sledging ? 64 : 0) | (p.Mounted ? 128 : 0) | (p.Platter ? 256 : 0) | (p.Eating ? 512 : 0)
-                        | (Grounded ? 1024 : 0) | (WingOpen ? 2048 : 0) | (CarryOnBack ? 4096 : 0) | (Heli ? 8192 : 0) | (Wingsuit ? 16384 : 0);
+                        | (Grounded ? 1024 : 0) | (WingOpen ? 2048 : 0) | (CarryOnBack ? 4096 : 0) | (Heli ? 8192 : 0) | (Wingsuit ? 16384 : 0)
+                        | (p.ShoulderCarry > 0.5f ? 32768 : 0) | (p.Stick ? 65536 : 0) | (Rocketing ? 131072 : 0);
             w.WriteValueSafe(flags);
             PoseWire.Floats(p, writeBuffer);
             foreach (float f in writeBuffer) w.WriteValueSafe(f);
@@ -128,6 +167,10 @@ namespace Mountain
             w.WriteValueSafe(Palette);
             w.WriteValueSafe(SkiDesign);
             w.WriteValueSafe(BoardDesign);
+            w.WriteValueSafe(StyleBits);
+            w.WriteValueSafe(BodyShape);
+            w.WriteValueSafe(StyleExtras);
+            w.WriteValueSafe(SinkQ);
             w.WriteValueSafe(Throttle); w.WriteValueSafe(Edge); w.WriteValueSafe(YawRate);
             w.WriteValueSafe(Heading); w.WriteValueSafe(FlightBank); w.WriteValueSafe(FlightPitch);
             if (Crashed) WriteFall(w, Fall);
@@ -167,10 +210,11 @@ namespace Mountain
             s.CarryOnBack = (flags & 4096) != 0;
             s.Heli = (flags & 8192) != 0;
             s.Wingsuit = (flags & 16384) != 0;
+            s.Rocketing = (flags & 131072) != 0;
             var p = new PoseInput
             {
                 Skiing = (flags & 4) != 0, Board = (flags & 8) != 0, Atv = (flags & 16) != 0, Chair = (flags & 32) != 0,
-                Sledging = (flags & 64) != 0, Mounted = (flags & 128) != 0, Platter = (flags & 256) != 0, Eating = (flags & 512) != 0
+                Sledging = (flags & 64) != 0, Mounted = (flags & 128) != 0, Platter = (flags & 256) != 0, Eating = (flags & 512) != 0, Stick = (flags & 65536) != 0, ShoulderCarry = (flags & 32768) != 0 ? 1f : 0f
             };
             var values = readBuffer;
             for (int i = 0; i < values.Length; i++) r.ReadValueSafe(out values[i]);
@@ -192,6 +236,10 @@ namespace Mountain
             r.ReadValueSafe(out s.Palette);
             r.ReadValueSafe(out s.SkiDesign);
             r.ReadValueSafe(out s.BoardDesign);
+            r.ReadValueSafe(out s.StyleBits);
+            r.ReadValueSafe(out s.BodyShape);
+            r.ReadValueSafe(out s.StyleExtras);
+            r.ReadValueSafe(out s.SinkQ);
             r.ReadValueSafe(out s.Throttle); r.ReadValueSafe(out s.Edge); r.ReadValueSafe(out s.YawRate);
             r.ReadValueSafe(out s.Heading); r.ReadValueSafe(out s.FlightBank); r.ReadValueSafe(out s.FlightPitch);
             if (s.Crashed) s.Fall = ReadFall(r);
@@ -259,6 +307,7 @@ namespace Mountain
             s.Heading = Mathf.LerpAngle(a.Heading, b.Heading, t);
             s.FlightBank = Mathf.Lerp(a.FlightBank, b.FlightBank, t);
             s.FlightPitch = Mathf.Lerp(a.FlightPitch, b.FlightPitch, t);
+            s.SinkQ = (byte)Mathf.RoundToInt(Mathf.Lerp(a.SinkQ, b.SinkQ, t));
             if (a.Heli && b.Heli)
             {
                 s.HeliAt = Vector3.Lerp(a.HeliAt, b.HeliAt, t);
@@ -287,9 +336,9 @@ namespace Mountain
     public static class PoseWire
     {
         /// <summary>How many numbers a pose sends, in the order of Floats.</summary>
-        public const int FloatCount = 47;
+        public const int FloatCount = 53;
         // The ones that go round a cycle: blended the short way round, not back through zero.
-        const int WalkPhaseAt = 10, PushPhaseAt = 30, PlantAt = 31;
+        const int WalkPhaseAt = 10, PushPhaseAt = 30, PlantAt = 31, IceCycleAt = 44, GrabStyleAt = 49;
 
         static readonly float[] blendFrom = new float[FloatCount], blendTo = new float[FloatCount];
 
@@ -304,7 +353,7 @@ namespace Mountain
             v[i++] = p.Flip; v[i++] = p.Windmill; v[i++] = p.Land; v[i++] = p.Drag; v[i++] = p.Herringbone;
             v[i++] = p.PushPhase; v[i++] = p.Plant; v[i++] = p.PlantSide; v[i++] = p.Hold; v[i++] = p.Sip; v[i++] = p.Chew;
             v[i++] = p.Still; v[i++] = p.Look; v[i++] = p.Hill; v[i++] = p.Uphill;
-            v[i++] = p.DragSide; v[i++] = p.Style; v[i++] = p.Bounce; v[i++] = p.Fly;
+            v[i++] = p.DragSide; v[i++] = p.Style; v[i++] = p.Bounce; v[i++] = p.Ice; v[i++] = p.IceCycle; v[i++] = p.IceTilt; v[i++] = p.Fly; v[i++] = p.Poleless; v[i++] = p.SideStep; v[i++] = (float)p.GrabStyle;
             v[i++] = p.Act; v[i++] = p.Turn; v[i] = p.Speed;
         }
 
@@ -319,7 +368,7 @@ namespace Mountain
             p.Flip = v[i++]; p.Windmill = v[i++]; p.Land = v[i++]; p.Drag = v[i++]; p.Herringbone = v[i++];
             p.PushPhase = v[i++]; p.Plant = v[i++]; p.PlantSide = v[i++]; p.Hold = v[i++]; p.Sip = v[i++]; p.Chew = v[i++];
             p.Still = v[i++]; p.Look = v[i++]; p.Hill = v[i++]; p.Uphill = v[i++];
-            p.DragSide = v[i++]; p.Style = v[i++]; p.Bounce = v[i++]; p.Fly = v[i++];
+            p.DragSide = v[i++]; p.Style = v[i++]; p.Bounce = v[i++]; p.Ice = v[i++]; p.IceCycle = v[i++]; p.IceTilt = v[i++]; p.Fly = v[i++]; p.Poleless = v[i++]; p.SideStep = v[i++]; p.GrabStyle = (GrabKind)Mathf.RoundToInt(v[i++]);
             p.Act = v[i++]; p.Turn = v[i++]; p.Speed = v[i];
         }
 
@@ -339,7 +388,8 @@ namespace Mountain
             {
                 float from = blendFrom[i], to = blendTo[i];
                 blendFrom[i] = i == WalkPhaseAt ? Around(from, to, Mathf.PI * 2f, t)
-                             : i == PushPhaseAt || i == PlantAt ? Around(from, to, 1f, t)
+                             : i == PushPhaseAt || i == PlantAt || i == IceCycleAt ? Around(from, to, 1f, t)
+                             : i == GrabStyleAt ? (t < 0.5f ? from : to)     // a kind of grab: nothing in between
                              : Mathf.Lerp(from, to, t);
             }
             // A different gesture is not halfway between two: the nearer one, as far as it had got.
@@ -349,6 +399,60 @@ namespace Mountain
             nearer.Lag = Vector3.Lerp(a.Lag, b.Lag, t);
             nearer.HandLag = Vector3.Lerp(a.HandLag, b.HandLag, t);
             return nearer;
+        }
+
+        /// <summary>Round-trips packed RiderStyle fields through RiderState.Write/TryRead for EditMode tests.</summary>
+        public static bool RoundTripStyle(uint styleBits, byte bodyShape,
+                                          out uint outStyleBits, out byte outBodyShape, out int byteLength)
+        {
+            var src = new RiderState
+            {
+                SentAt = 12.5f,
+                Map = "Zirve",
+                Position = new Vector3(1f, 2f, 3f),
+                Rotation = Quaternion.identity,
+                BodyTurn = Quaternion.identity,
+                Outfit = 1,
+                Palette = 4,
+                SkiDesign = 2,
+                BoardDesign = 3,
+                StyleBits = styleBits,
+                BodyShape = bodyShape
+            };
+            using var writer = new FastBufferWriter(RiderState.MaxBytes, Allocator.Temp);
+            src.Write(writer);
+            byteLength = writer.Length;
+            using var reader = new FastBufferReader(writer, Allocator.Temp);
+            bool ok = RiderState.TryRead(reader, out var dst);
+            outStyleBits = dst.StyleBits;
+            outBodyShape = dst.BodyShape;
+            return ok;
+        }
+
+        /// <summary>Round-trips the extras byte and a sink depth (metres) through Write/TryRead for EditMode tests.</summary>
+        public static bool RoundTripExtras(byte extras, float sinkMetres, out byte outExtras, out float outSinkMetres)
+        {
+            var src = new RiderState
+            {
+                SentAt = 1f, Map = "Zirve", Rotation = Quaternion.identity, BodyTurn = Quaternion.identity,
+                StyleExtras = extras, SinkQ = RiderState.QuantizeSink(sinkMetres)
+            };
+            using var writer = new FastBufferWriter(RiderState.MaxBytes, Allocator.Temp);
+            src.Write(writer);
+            using var reader = new FastBufferReader(writer, Allocator.Temp);
+            bool ok = RiderState.TryRead(reader, out var dst);
+            outExtras = dst.StyleExtras;
+            outSinkMetres = dst.SinkDepth;
+            return ok;
+        }
+
+        /// <summary>Checks whether RiderState.TryRead accepts a packet starting with the given format version.</summary>
+        public static bool AcceptsStateFormat(byte format)
+        {
+            using var writer = new FastBufferWriter(16, Allocator.Temp);
+            writer.WriteValueSafe(format);
+            using var reader = new FastBufferReader(writer, Allocator.Temp);
+            return RiderState.TryRead(reader, out _);
         }
     }
 }

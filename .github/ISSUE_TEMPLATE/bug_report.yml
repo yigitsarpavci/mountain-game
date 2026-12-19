@@ -20,4 +20,4 @@ body:
     id: env
     attributes:
       label: Environment
-      placeholder: "macOS build, browser (WebGL), or Unity 6000.6.11f1 Editor; OS version"
+      placeholder: "macOS build or Unity 6000.6.11f1 Editor; OS version"

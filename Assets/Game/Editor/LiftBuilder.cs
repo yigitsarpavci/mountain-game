@@ -31,6 +31,9 @@ namespace Mountain.EditorTools
             sheaveDark = SpruceModels.LoadSingle("LiftSheaveDark");
             sheaveSteel = SpruceModels.LoadSingle("LiftSheaveSteel");
             bullwheel = SpruceModels.LoadSingle("LiftBullwheelDark");
+            // Hundreds of carriers hang on the ropes: the padded seat (it carried 4.5k triangles each) and dark trim need far fewer.
+            chairSeat = RockModels.Reduced(chairSeat, 0.3f);
+            chairDark = RockModels.Reduced(chairDark, 0.4f);
         }
 
         /// <summary>A modelled mesh as a child, placed in the parent's space.</summary>
@@ -85,7 +88,7 @@ namespace Mountain.EditorTools
             PrototypeSceneBuilder.Part(type, parent, material, at, size);
 
         /// <summary>A rod between two points of the world.</summary>
-        static Transform Rod(Transform parent, Material material, Vector3 from, Vector3 to, float thickness)
+        internal static Transform Rod(Transform parent, Material material, Vector3 from, Vector3 to, float thickness)
         {
             var rod = Part(parent, PrimitiveType.Cube, material, Vector3.zero, Vector3.one);
             rod.position = (from + to) * 0.5f;
@@ -212,26 +215,12 @@ namespace Mountain.EditorTools
                 foreach (float z in new[] { -4.2f, 3f })
                 {
                     var corner = station + side * x + direction * z;
-                    var post = Rod(parent, look.wood, OnSnow(corner) + Vector3.down * 0.35f, new Vector3(corner.x, roof + 0.14f, corner.z), 0.3f);
+                    var post = Rod(parent, look.wood, OnSnow(corner) + Vector3.down * 0.35f, new Vector3(corner.x, roof + 0.28f, corner.z), 0.3f);
                     post.gameObject.AddComponent<BoxCollider>();
                 }
                 var centre = new Vector3(station.x, roof + 0.2f, station.z) - direction * 0.6f;
-                var slab = Part(parent, PrimitiveType.Cube, look.wood, Vector3.zero, Vector3.one);
-                slab.SetPositionAndRotation(centre, Quaternion.LookRotation(direction));
-                slab.localScale = new Vector3(11.6f, 0.28f, 8.4f);
-                var snow = Part(parent, PrimitiveType.Cube, look.seat, Vector3.zero, Vector3.one);
-                snow.SetPositionAndRotation(centre + Vector3.up * 0.22f, Quaternion.LookRotation(direction));
-                snow.localScale = new Vector3(11.2f, 0.16f, 8f);
-                // A painted fascia all the way round the roof's edge, as a station's canopy has.
-                foreach (float edge in new[] { -1f, 1f })
-                {
-                    var band = Part(parent, PrimitiveType.Cube, look.paint, Vector3.zero, Vector3.one);
-                    band.SetPositionAndRotation(centre + Vector3.up * 0.2f + direction * (edge * 4.2f), Quaternion.LookRotation(direction));
-                    band.localScale = new Vector3(11.8f, 0.55f, 0.3f);
-                    var flank = Part(parent, PrimitiveType.Cube, look.paint, Vector3.zero, Vector3.one);
-                    flank.SetPositionAndRotation(centre + Vector3.up * 0.2f + side * (edge * 5.8f), Quaternion.LookRotation(direction));
-                    flank.localScale = new Vector3(0.3f, 0.55f, 8.1f);
-                }
+                // The posts stand 0.6 m further on along the line than the middle of the roof.
+                StationRoof.Build(parent, centre, direction, look, 5.4f, 3.6f, -3.6f);
             }
         }
 

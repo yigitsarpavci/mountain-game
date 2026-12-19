@@ -15,21 +15,23 @@ namespace Mountain.EditorTools
         static string Folder = "Assets/Game/Generated/Zirve";
         public static string ScenePath(string name) => $"Assets/Game/{name}.unity";
         const float SnowTileMetres = 9f;
+        const float VillageDetail = 50f;    // m: finely modelled snow and trim this near, plainer beyond
+        /// <summary>Village cell, m. Small, because a cell is drawn in full detail as a whole: at 140 m most of the village was.</summary>
+        const float VillageCell = 80f;
+        const float LiftDetail = 120f;      // m: full tower and station detail this near
+        const float RockDetail = 70f;       // m: scanned rocks this near, plain ones beyond
+        const float WoodCell = 190f;        // m: woods are fused in squares this wide
         const float TreeDetail = 170f;      // m: full spruces this near, plain ones beyond
 
         [MenuItem("Mountain/Build All Maps")]
         public static void BuildAll()
         {
             SkinDresser.Forget();
-            Build(MapId.Bansko);
             Build(MapId.Zirve);         // left open: it is the map the game starts on
         }
 
         [MenuItem("Mountain/Build Zirve")]
         public static void BuildZirve() => Build(MapId.Zirve);
-
-        [MenuItem("Mountain/Build Bansko")]
-        public static void BuildBansko() => Build(MapId.Bansko);
 
         static void Build(MapId id)
         {
@@ -52,6 +54,8 @@ namespace Mountain.EditorTools
             var flag = MakeMaterial("Flag", new Color(0.85f, 0.08f, 0.12f), 0.2f);
 
             snow.SetTexture("_BaseMap", MakeSnowTexture());
+            snow.SetTexture("_RockMap", AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Game/Textures/Scanned/rock_face/rock_face_albedo.jpg"));
+            snow.SetTexture("_RockNormal", AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Game/Textures/Scanned/rock_face/rock_face_normal.jpg"));
             var track = MakeMaterial("Track", new Color(0.6f, 0.7f, 0.84f), 0.35f);
             // Tracks and prints are grooves pressed into the snow, lit like it, not paint on top.
             track.shader = Shader.Find("Mountain/SnowTrack");
@@ -120,7 +124,7 @@ namespace Mountain.EditorTools
             ParkBuilder.Build(MakeMaterial("RailSteel", new Color(0.72f, 0.76f, 0.8f), 0.82f),
                               MakeMaterial("RailPaint", new Color(0.95f, 0.55f, 0.05f), 0.6f),
                               MakeMaterial("BoxTop", new Color(0.08f, 0.45f, 0.85f), 0.75f),
-                              MakeMaterial("LampSteel", new Color(0.3f, 0.33f, 0.38f), 0.5f));
+                              MakeMaterial("LampSteel", new Color(0.3f, 0.33f, 0.38f), 0.5f), MakeMaterial("StationWood", new Color(0.42f, 0.26f, 0.13f), 0.1f));
             LiftBuilder.Build(rider, Camera.main.GetComponent<FollowCamera>(), new LiftBuilder.Look
             {
                 steel = MakeMaterial("LiftSteel", new Color(0.22f, 0.25f, 0.3f), 0.45f),
@@ -168,17 +172,60 @@ namespace Mountain.EditorTools
 
             // Fuse everything that stands still, so thousands of objects draw as a few hundred.
             int meshes = 0;
+            // Rocks are scans of thousands of triangles each: beyond RockDetail a plain stand-in takes over.
+            {
+                var rocks = GameObject.Find("Rocks");
+                if (rocks)
+                    meshes += StaticMerger.Merge(Folder, "Rocks", new[] { rocks.transform }, 160f,
+                                                 farMesh: RockModels.Far, farDistance: RockDetail, farCasts: false,
+                                                 instance: _ => true, instanceFar: true,
+                                                 instanceSplit: RockDetail * 1.6f);   // per rock, not per 160 m cell: only close ones keep the scan; a list of places, not 1.4 GB of fused rocks
+            }
+            // The village's snow, icicles and balconies are modelled in fine detail: beyond VillageDetail plainer copies take over.
+            foreach (var name in new[] { "Village", "Old Village" })
+            {
+                var village = GameObject.Find(name);
+                if (village)
+                {
+                    var plainer = new System.Collections.Generic.Dictionary<Mesh, Mesh>();
+                    meshes += StaticMerger.Merge(Folder, name, new[] { village.transform }, VillageCell,
+                                                 farMesh: mesh => plainer.TryGetValue(mesh, out var p) ? p : plainer[mesh] = RockModels.Plainer(mesh),   // null: left out beyond the distance
+                                                 farDistance: VillageDetail, shadowProxy: true, shadowMinSize: 1.3f);   // beams, shutters and trim leave no shadow worth drawing
+                }
+            }
             // The piste kit must be among them: its groomers are drawn with the summit's own
             // meshes, which only exist in the scene once fused.
-            foreach (var group in new[] { "Rocks", "Floodlights", "Signs", "Park Rails", "Boundary", "Village", "Summit", "Helipad", "Piste Kit" })
+            foreach (var group in new[] { "Floodlights", "Signs", "Park Rails", "Boundary", "Summit", "Helipad", "Piste Kit" })
             {
                 var root = GameObject.Find(group);
-                if (root) meshes += StaticMerger.Merge(Folder, group, root.transform, 320f);
+                if (!root) continue;
+                var made = new System.Collections.Generic.List<Renderer>();
+                meshes += StaticMerger.Merge(Folder, group, new[] { root.transform }, 320f, made: made, shadowMinSize: 0.5f);   // nothing under half a metre casts a shadow
+                // Poles, signs and nets are less than a pixel wide from the next mountainside.
+                float seen = group switch { "Signs" => 380f, "Piste Kit" or "Boundary" => 480f, "Park Rails" => 600f, _ => 0f };
+                // The summit: its people are a few pixels tall at 400 m, its huts at a kilometre. From the village,
+                // kilometres below, all of it used to be drawn.
+                foreach (var piece in made)
+                {
+                    float reach = group != "Summit" ? seen : piece.sharedMaterial && piece.sharedMaterial.name.StartsWith("Body") ? 420f : 1100f;
+                    if (reach > 0f) StaticMerger.Cull(piece.bounds, new[] { piece }, reach);
+                }
+            }
+            {
+                var gates = GameObject.Find(CourseBuilder.Group);
+                if (gates)
+                    foreach (Transform gate in gates.transform)
+                    {
+                        var drawn = gate.GetComponentsInChildren<MeshRenderer>(false);
+                        if (drawn.Length > 0 && !System.Array.Exists(drawn, StaticMerger.IsZoned)) StaticMerger.Cull(drawn, 420f);
+                    }
             }
             // Far woods are drawn with plainer pines.
-            meshes += StaticMerger.Merge(Folder, "Trees", new[] { GameObject.Find("Trees").transform }, 190f,
+            DistantWoods.Gather(GameObject.Find("Trees").transform, WoodCell);
+            meshes += StaticMerger.Merge(Folder, "Trees", new[] { GameObject.Find("Trees").transform }, WoodCell,
                                          farMesh: WorldBuilder.PlainPine, farDistance: TreeDetail,
-                                         instance: WorldBuilder.IsInstancedTree);
+                                         instance: WorldBuilder.IsInstancedTree, compress: true);
+            meshes += DistantWoods.Build(Folder);
             meshes += CasinoBuilder.Optimise(Folder, casinoFloor);
             // Every lift's towers, ropes, stations and fences together, so neighbours share draws.
             var lifts = new System.Collections.Generic.List<Transform>();
@@ -188,8 +235,15 @@ namespace Mountain.EditorTools
                     var still = line.transform.Find(part);
                     if (still) lifts.Add(still);        // drags and ropes have no fences
                 }
-            meshes += StaticMerger.Merge(Folder, "Lifts", lifts, 256f);
+            {
+                var plainerLift = new System.Collections.Generic.Dictionary<Mesh, Mesh>();
+                meshes += StaticMerger.Merge(Folder, "Lifts", lifts, 256f,
+                                             farMesh: mesh => plainerLift.TryGetValue(mesh, out var p) ? p : plainerLift[mesh] = RockModels.Plainer(mesh),
+                                             farDistance: LiftDetail, shadowProxy: true, shadowMinSize: 0.8f);
+            }
             CullLettering();
+            Debug.Log($"Windows: {WindowRooms.Fit()} rooms");
+            ShopInsides.Build(Folder, casinoFloor.crowd);
             StaticMerger.Finish();
 
             // A mesh that has gone missing makes a part silently invisible, so look for it.
@@ -200,12 +254,10 @@ namespace Mountain.EditorTools
                     lost.Add(filter.name);
             if (lost.Count > 0) Debug.LogError($"{map.Name}: {lost.Count} objects lost their mesh, e.g. {string.Join(", ", lost.GetRange(0, Mathf.Min(8, lost.Count)))}");
 
-            EditorSceneManager.SaveScene(scene, ScenePath(map.SceneName));
-            // Zirve first: it is where a built game starts.
+            if (EditorSceneManager.SaveScene(scene, ScenePath(map.SceneName))) StaticMerger.Keep();
             EditorBuildSettings.scenes = new[]
             {
-                new EditorBuildSettingsScene(ScenePath("Zirve"), true),
-                new EditorBuildSettingsScene(ScenePath("Bansko"), true)
+                new EditorBuildSettingsScene(ScenePath("Zirve"), true)
             };
             AssetDatabase.SaveAssets();
             Debug.Log($"Built {map.Name}: {ScenePath(map.SceneName)} ({meshes} merged meshes)");
@@ -230,7 +282,7 @@ namespace Mountain.EditorTools
         /// <summary>Clear, slightly tinted and shiny, seen from both sides.</summary>
         internal static Material MakeGlass(string name, Color colour)
         {
-            var material = MakeMaterial(name, colour, 0.92f);
+            var material = MakeMaterial(name, colour, 0.72f);      // 0.92 flared hard in sun, floodlights and the headlamp
             material.SetFloat("_Surface", 1f);
             material.SetFloat("_Cull", 0f);
             material.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
@@ -433,7 +485,7 @@ namespace Mountain.EditorTools
             RenderSettings.ambientMode = AmbientMode.Flat;
             RenderSettings.ambientLight = new Color(0.45f, 0.55f, 0.7f);
             RenderSettings.fog = true;
-            RenderSettings.fogMode = FogMode.Linear;
+            RenderSettings.fogMode = FogMode.Exponential;
             RenderSettings.fogColor = new Color(0.62f, 0.75f, 0.9f);
             RenderSettings.fogStartDistance = 90f;
             RenderSettings.fogEndDistance = 1400f;
@@ -487,7 +539,7 @@ namespace Mountain.EditorTools
                                         MakeMaterial("Saddle", new Color(0.45f, 0.07f, 0.06f), 0.2f));
             animator.snowmobile = BuildSnowmobile(motor, visual,
                                                   MakeMaterial("SledPaint", new Color(0.78f, 0.04f, 0.05f), 0.72f),
-                                                  MakeMaterial("SledGlass", new Color(0.1f, 0.14f, 0.2f), 0.95f), dark);
+                                                  MakeMaterial("SledGlass", new Color(0.1f, 0.14f, 0.2f), 0.72f), dark);
         }
 
         /// <summary>
@@ -810,15 +862,10 @@ namespace Mountain.EditorTools
             var saddle = new GameObject("Saddle").transform;
             saddle.SetParent(root, false);
             visual.saddle = saddle;
-            Part(PrimitiveType.Cube, saddle, tack, new Vector3(0f, 0.035f, 0f), new Vector3(0.66f, 0.04f, 0.68f));
-            Part(PrimitiveType.Capsule, saddle, hoof, new Vector3(0f, 0.1f, -0.02f), new Vector3(0.32f, 0.27f, 0.13f)).localRotation = Quaternion.Euler(90f, 0f, 0f);
-            Part(PrimitiveType.Capsule, saddle, hoof, new Vector3(0f, 0.17f, 0.22f), new Vector3(0.09f, 0.07f, 0.09f));
-            Part(PrimitiveType.Capsule, saddle, hoof, new Vector3(0f, 0.16f, -0.28f), new Vector3(0.26f, 0.07f, 0.1f)).localRotation = Quaternion.Euler(0f, 0f, 90f);
-            foreach (float x in new[] { -0.36f, 0.36f })
-            {
-                Part(PrimitiveType.Cube, saddle, hoof, new Vector3(x, -0.2f, 0.16f), new Vector3(0.025f, 0.46f, 0.04f));
-                Part(PrimitiveType.Cube, saddle, mane, new Vector3(x * 1.08f, -0.46f, 0.2f), new Vector3(0.13f, 0.03f, 0.1f));
-            }
+            SaddleModel.Add(saddle, tack, MakeMaterial("SaddleTrim", new Color(0.82f, 0.76f, 0.62f), 0.1f),
+                            MakeMaterial("SaddleLeather", new Color(0.3f, 0.135f, 0.055f), 0.48f),
+                            MakeMaterial("SaddleStrap", new Color(0.12f, 0.06f, 0.035f), 0.4f),
+                            MakeMaterial("RailSteel", new Color(0.72f, 0.76f, 0.8f), 0.82f));
             root.gameObject.SetActive(false);
             return root.gameObject;
         }
@@ -891,6 +938,7 @@ namespace Mountain.EditorTools
             Add(board, PrimitiveType.Cube, MakePlanks(), new Vector3(0f, 2f, 0f), new Vector3(4.4f, 1.1f, 0.1f));
             Add(board, PrimitiveType.Cube, MakeMaterial("SignPost", new Color(0.24f, 0.17f, 0.1f), 0.1f), new Vector3(0f, 0.9f, 0.1f), new Vector3(0.14f, 2f, 0.14f));
             SignBuilder.Text(board, "HELİ-SKİ\nBiniş: F", new Vector3(0f, 2f, -0.07f), 0f, 0.36f);
+            SignBuilder.Text(board, "HELİ-SKİ\nBiniş: F", new Vector3(0f, 2f, 0.07f), 180f, 0.36f);     // seen from the pad side too
 
             var use = new GameObject("Use Helicopter").AddComponent<Interactable>();
             use.transform.position = pad + new Vector3(2.4f, -0.3f, 0f);
@@ -949,7 +997,7 @@ namespace Mountain.EditorTools
             var cam = go.AddComponent<Camera>();
             cam.clearFlags = CameraClearFlags.Skybox;
             cam.backgroundColor = RenderSettings.fogColor;
-            cam.farClipPlane = 9000f;
+            cam.farClipPlane = 30000f;
             go.AddComponent<AudioListener>();
             go.AddComponent<FollowCamera>().target = rider;
             var streaks = go.AddComponent<SpeedStreaks>();

@@ -69,6 +69,41 @@ namespace Mountain.EditorTools
                     Occupancy.Claim(parkAt, 5f);
                 }
             }
+
+            // Small orange cliff warning boards tucked on the outer approach shoulder of each cliff.
+            var cliffsHolder = new GameObject("Cliff Signs").transform;
+            cliffsHolder.SetParent(root, false);
+            var tr = new System.Globalization.CultureInfo("tr-TR");
+            foreach (var cliff in Cliffs.Current)
+            {
+                var signAt = Cliffs.LipPoint(cliff, -(cliff.HalfWidth + 3.6f), -6.5f);
+                if (!Occupancy.Free(signAt, 1.2f)) continue;
+                Sign(cliffsHolder, signAt, -cliff.Direction, $"UÇURUM · {cliff.Name.ToUpper(tr)}", orange, grey, Color.white);
+                Occupancy.Claim(signAt, 1.2f);
+            }
+
+            // Heli pickup pads at the ends of the flank lines: a flat orange-ringed disc, a tall flag and a board.
+            // Interaction hook (not wired here): HeliMountain.NearestPickup(x, z, radius) tells Air/HeliSki that the rider stands on a pad.
+            if (MountainShape.Map.Heli != null)
+            {
+                var padHolder = new GameObject("Heli Pickups").transform;
+                padHolder.SetParent(root, false);
+                foreach (var pk in MountainShape.Map.Heli.Pickups)
+                {
+                    var foot = new Vector3(pk.At.x, pk.FloorY, pk.At.y);
+                    float r = HeliMountain.PickupPadRadius * 0.9f;
+                    var ring = PrototypeSceneBuilder.Part(PrimitiveType.Cylinder, padHolder, orange, foot + Vector3.up * 0.01f, new Vector3(r * 2f, 0.01f, r * 2f));
+                    var disc = PrototypeSceneBuilder.Part(PrimitiveType.Cylinder, padHolder, board, foot + Vector3.up * 0.02f, new Vector3(r * 1.7f, 0.01f, r * 1.7f));
+                    foreach (var part in new[] { ring, disc }) { var c = part.GetComponent<Collider>(); if (c) Object.DestroyImmediate(c); }
+                    var mast = PrototypeSceneBuilder.Part(PrimitiveType.Cylinder, padHolder, grey, foot + Vector3.up * 3.2f, new Vector3(0.12f, 3.2f, 0.12f));
+                    var cloth = PrototypeSceneBuilder.Part(PrimitiveType.Cube, padHolder, FlagCloth.Of(orange), foot + new Vector3(0.06f, 5.75f, 0f), Vector3.one);
+                    cloth.GetComponent<MeshFilter>().sharedMesh = FlagCloth.Sheet("Heli Flag", 0f, 1.5f, -0.45f, 0.45f, 1.5f);
+                    foreach (var part in new[] { mast, cloth }) { var c = part.GetComponent<Collider>(); if (c) Object.DestroyImmediate(c); }
+                    var signAt = new Vector2(pk.At.x + 3.2f, pk.At.y);
+                    Sign(padHolder, signAt, Vector2.left, "HELİ NOKTASI", orange, grey, Color.white);
+                    Occupancy.Claim(pk.At, HeliMountain.PickupPadRadius);
+                }
+            }
         }
 
         /// <summary>A spot just off a run's edge, a distance down it, on one side.</summary>
@@ -82,7 +117,7 @@ namespace Mountain.EditorTools
             down = (run.Points[i + 1] - run.Points[i]).normalized;
             if (down.sqrMagnitude < 0.5f) return false;
             across = new Vector2(down.y, -down.x) * side;
-            at = middle + across * (run.HalfWidth + outside);
+            at = middle + across * (run.HalfWidthAt(distance) + outside);
             return true;
         }
 
@@ -125,11 +160,49 @@ namespace Mountain.EditorTools
             }
             var axis = Quaternion.Euler(70f, 0f, 0f) * Vector3.up;
             var middle = new Vector3(0f, 1.9f, 0.1f);
-            Add(PrimitiveType.Cylinder, yellow, middle, new Vector3(1.25f, 0.7f, 1.25f), 70f);
-            // A dark ring of nozzles round the mouth, the fan's grille at the back.
-            Add(PrimitiveType.Cylinder, dark, middle + axis * 0.72f, new Vector3(1.33f, 0.04f, 1.33f), 70f);
-            Add(PrimitiveType.Cylinder, dark, middle + axis * 0.7f, new Vector3(1.06f, 0.035f, 1.06f), 70f);
-            Add(PrimitiveType.Cylinder, dark, middle - axis * 0.71f, new Vector3(1.12f, 0.02f, 1.12f), 70f);
+            var drum = new GameObject("Drum").transform;
+            drum.SetParent(gun, false);
+            drum.localPosition = middle;
+            drum.localRotation = Quaternion.Euler(70f, 0f, 0f);       // its own y runs out of the mouth
+            Transform Lathe(string name, Material material, params Vector2[] line)
+            {
+                var part = new GameObject(name).transform;
+                part.SetParent(drum, false);
+                part.gameObject.AddComponent<MeshFilter>().sharedMesh = Turned(name, line);
+                part.gameObject.AddComponent<MeshRenderer>().sharedMaterial = material;
+                return part;
+            }
+            // A pressed-steel barrel, open right through: flared intake, two stiffening ribs, a rolled lip, and the inside seen past it.
+            Lathe("Gun barrel", yellow, new(0.7f, -0.72f), new(0.64f, -0.6f), new(0.62f, -0.34f), new(0.645f, -0.31f), new(0.645f, -0.26f), new(0.62f, -0.23f),
+                  new(0.62f, 0.2f), new(0.645f, 0.23f), new(0.645f, 0.28f), new(0.62f, 0.31f), new(0.6f, 0.66f));
+            Lathe("Gun throat", dark, new(0.57f, 0.7f), new(0.565f, 0.2f), new(0.58f, -0.1f), new(0.6f, -0.7f), new(0.7f, -0.72f));
+            // The nozzle ring round the mouth: a manifold with two rows of brass-tipped jets looking inwards and out.
+            Lathe("Gun manifold", grey, new(0.57f, 0.64f), new(0.6f, 0.6f), new(0.69f, 0.62f), new(0.705f, 0.7f), new(0.69f, 0.78f), new(0.62f, 0.8f), new(0.57f, 0.76f), new(0.57f, 0.64f));
+            for (int i = 0; i < 24; i++)
+            {
+                var out_ = Quaternion.Euler(0f, i * 15f, 0f);
+                var jet = PrototypeSceneBuilder.Part(PrimitiveType.Cylinder, drum, i % 2 == 0 ? yellow : dark, out_ * new Vector3(0.64f, 0.82f, 0f), new Vector3(0.045f, 0.035f, 0.045f));
+                jet.localRotation = out_ * Quaternion.Euler(0f, 0f, -12f);
+            }
+            // The fan: a rounded hub on its motor, and pitched blades.
+            Lathe("Gun hub", grey, new(0f, -0.57f), new(0.1f, -0.56f), new(0.16f, -0.5f), new(0.16f, 0.04f), new(0.14f, 0.13f), new(0.08f, 0.185f), new(0f, 0.2f));
+            for (int i = 0; i < 8; i++)
+            {
+                var round = Quaternion.Euler(0f, i * 45f, 0f);
+                var blade = PrototypeSceneBuilder.Part(PrimitiveType.Cube, drum, grey, round * new Vector3(0.36f, 0.02f, 0f), new Vector3(0.42f, 0.015f, 0.15f));
+                blade.localRotation = round * Quaternion.Euler(38f, 0f, 0f);
+            }
+            // Wire guard over the intake.
+            for (int i = 0; i < 4; i++)
+            {
+                float r = 0.16f + i * 0.15f;
+                Lathe("Gun guard " + i, dark, new(r, -0.74f), new(r + 0.014f, -0.725f), new(r, -0.71f), new(r - 0.014f, -0.725f), new(r, -0.74f));
+            }
+            for (int i = 0; i < 4; i++)
+                PrototypeSceneBuilder.Part(PrimitiveType.Cube, drum, dark, new Vector3(0f, -0.725f, 0f), new Vector3(1.36f, 0.018f, 0.018f)).localRotation = Quaternion.Euler(0f, i * 45f, 0f);
+            // Compressor box and control cabinet on the frame.
+            Add(PrimitiveType.Cube, yellow, new Vector3(0f, 0.74f, -0.42f), new Vector3(0.62f, 0.36f, 0.34f));
+            Add(PrimitiveType.Cube, dark, new Vector3(0f, 0.76f, -0.6f), new Vector3(0.46f, 0.22f, 0.03f));
             // The hydrant it draws water and power from, and the hose between them.
             var hydrant = Add(PrimitiveType.Cylinder, grey, new Vector3(-1.3f, 0.4f, -1.7f), new Vector3(0.22f, 0.5f, 0.22f));
             hydrant.name = "Hydrant";
@@ -137,6 +210,36 @@ namespace Mountain.EditorTools
             Bar(gun, dark, new Vector3(-1.22f, 0.25f, -1.6f), new Vector3(-0.55f, 0.5f, -0.55f), 0.07f);
             AddBlocker(gun, new Vector3(0f, 1.1f, 0f), new Vector3(1.8f, 2.2f, 1.8f));
             return gun;
+        }
+
+        static readonly System.Collections.Generic.Dictionary<string, Mesh> turned = new();
+
+        /// <summary>A shape turned on a lathe round the y axis: x is the distance from it, y the height. Faces outwards where the line climbs, inwards where it falls.</summary>
+        static Mesh Turned(string name, Vector2[] line)
+        {
+            if (turned.TryGetValue(name, out var made) && made) return made;
+            const int Sides = 24;
+            var corners = new System.Collections.Generic.List<Vector3>();
+            var uvs = new System.Collections.Generic.List<Vector2>();
+            var triples = new System.Collections.Generic.List<int>();
+            for (int i = 0; i < line.Length; i++)
+            for (int k = 0; k <= Sides; k++)
+            {
+                float a = k * Mathf.PI * 2f / Sides;
+                corners.Add(new Vector3(Mathf.Cos(a) * line[i].x, line[i].y, Mathf.Sin(a) * line[i].x));
+                uvs.Add(new Vector2(k * 4f / Sides, line[i].y));
+                if (i == line.Length - 1 || k == Sides) continue;
+                int n = i * (Sides + 1) + k;
+                triples.AddRange(new[] { n, n + Sides + 1, n + 1, n + 1, n + Sides + 1, n + Sides + 2 });
+            }
+            var mesh = new Mesh { name = name };
+            mesh.SetVertices(corners);
+            mesh.SetUVs(0, uvs);
+            mesh.SetTriangles(triples, 0);
+            mesh.RecalculateNormals();
+            mesh.RecalculateTangents();
+            mesh.RecalculateBounds();
+            return turned[name] = mesh;
         }
 
         /// <summary>A square bar between two points of a piece's own space.</summary>
@@ -186,12 +289,12 @@ namespace Mountain.EditorTools
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.startLifetime = new ParticleSystem.MinMaxCurve(2.5f, 4.5f);
             main.startSpeed = new ParticleSystem.MinMaxCurve(fan ? 9f : 5f, fan ? 15f : 8f);
-            main.startSize = new ParticleSystem.MinMaxCurve(0.35f, 1.1f);
-            main.startColor = new Color(1f, 1f, 1f, 0.55f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.12f, 0.4f); // fine mist, not cotton balls
+            main.startColor = new Color(1f, 1f, 1f, 0.38f);
             main.gravityModifier = 0.12f;
-            main.maxParticles = 600;
+            main.maxParticles = 900;
             var emission = ps.emission;
-            emission.rateOverTime = fan ? 120f : 60f;
+            emission.rateOverTime = fan ? 180f : 90f;
             var shape = ps.shape;
             shape.shapeType = ParticleSystemShapeType.Cone;
             shape.angle = fan ? 14f : 8f;
@@ -201,7 +304,7 @@ namespace Mountain.EditorTools
             drag.drag = 1.1f;
             var grow = ps.sizeOverLifetime;
             grow.enabled = true;
-            grow.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0.5f, 1f, 2.2f));
+            grow.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0.6f, 1f, 1.6f));
             var fade = ps.colorOverLifetime;
             fade.enabled = true;
             var gradient = new Gradient();
@@ -214,6 +317,7 @@ namespace Mountain.EditorTools
             noise.frequency = 0.4f;
             var renderer = go.GetComponent<ParticleSystemRenderer>();
             renderer.sharedMaterial = flake;
+            go.AddComponent<SnowGunPlume>();
             renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             ps.Play();
         }

@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace Mountain
 {
-    public enum MapId { Zirve, Bansko }
+    public enum MapId { Zirve }
     public enum Grade { Blue, Red, Black, Park, Road }
     public enum LiftKind
     {
@@ -21,13 +21,15 @@ namespace Mountain
 
         public readonly string Name;
         public readonly Grade Grade;
-        public readonly float HalfWidth;    // m
+        public readonly float HalfWidth;    // m (nominal)
+        public readonly float MaxHalfWidth; // m (widest point along the run, for spatial indexing)
         public readonly float Roughness;    // 0 groomed .. 1 as rough as off-piste
         public readonly Vector2[] Points;   // evenly spaced, top first
         public readonly float Length;
+        public readonly float Spacing;      // m between consecutive Points
         public bool Lit = true;             // floodlit for night skiing
 
-        readonly float spacing;
+        readonly float widthSeed;
 
         public Piste(string name, Grade grade, float halfWidth, float roughness, params Vector2[] controls)
         {
@@ -35,6 +37,12 @@ namespace Mountain
             Grade = grade;
             HalfWidth = halfWidth;
             Roughness = roughness;
+
+            // Deterministic per-run phase so each piste breathes wider in bowls and pinches at pitches.
+            int hash = 17;
+            if (!string.IsNullOrEmpty(name))
+                for (int i = 0; i < name.Length; i++) hash = hash * 31 + name[i];
+            widthSeed = (hash & 0xFFFF) * 0.0137f;
 
             // A smooth curve through the control points, then re-spaced evenly.
             var curve = new List<Vector2>();
@@ -54,14 +62,14 @@ namespace Mountain
             float total = 0f;
             for (int i = 1; i < curve.Count; i++) total += Vector2.Distance(curve[i - 1], curve[i]);
             int count = Mathf.Max(2, Mathf.CeilToInt(total / Step) + 1);
-            spacing = total / (count - 1);
+            Spacing = total / (count - 1);
             Points = new Vector2[count];
             Points[0] = curve[0];
             float walked = 0f;
             int segment = 1;
             for (int i = 1; i < count; i++)
             {
-                float want = i * spacing;
+                float want = i * Spacing;
                 while (segment < curve.Count - 1 && walked + Vector2.Distance(curve[segment - 1], curve[segment]) < want)
                 {
                     walked += Vector2.Distance(curve[segment - 1], curve[segment]);
@@ -71,18 +79,45 @@ namespace Mountain
                 Points[i] = Vector2.Lerp(curve[segment - 1], curve[segment], length > 0f ? (want - walked) / length : 0f);
             }
             Length = total;
+            MaxHalfWidth = grade == Grade.Park ? halfWidth : halfWidth * (grade == Grade.Road ? 1.14f : 1.28f);
+        }
+
+        /// <summary>
+        /// Realistic varying half-width along the run: keeps nominal width near summit starts
+        /// (preserving station/hut clearance) and in the snow park, widens gracefully on open
+        /// bowls and run-outs, and narrows subtly at pitches and tree chutes.
+        /// </summary>
+        public float HalfWidthAt(float along)
+        {
+            if (Grade == Grade.Park || Length <= 1f) return HalfWidth;
+            // Fade variation in smoothly past the summit/start zone so summit hubs stay exact.
+            float active = TerrainNoise.Smooth01((along - 65f) / 70f);
+            if (active <= 0f) return HalfWidth;
+
+            float t = Mathf.Clamp01(along / Length);
+            float wave = Mathf.Sin(along * 0.0115f + widthSeed) * 0.62f
+                       + Mathf.Sin(along * 0.027f + widthSeed * 1.9f + 1.1f) * 0.38f;
+            float runOut = TerrainNoise.Smooth01((t - 0.76f) / 0.24f);
+
+            float factor;
+            if (Grade == Grade.Road)
+                factor = 1f + (wave * 0.08f + runOut * 0.06f) * active;
+            else
+                factor = 1f + (wave * 0.16f + runOut * 0.12f) * active;
+
+            return HalfWidth * Mathf.Clamp(factor, 0.84f, Grade == Grade.Road ? 1.14f : 1.28f);
         }
 
         public Vector2 PointAt(float distance)
         {
-            float f = Mathf.Clamp(distance / spacing, 0f, Points.Length - 1.001f);
+            float f = Mathf.Clamp(distance / Spacing, 0f, Points.Length - 1.001f);
             int i = (int)f;
             return Vector2.Lerp(Points[i], Points[i + 1], f - i);
         }
 
         public Vector2 DirectionAt(float distance)
         {
-            int i = Mathf.Clamp((int)(distance / spacing), 0, Points.Length - 2);
+            int i = Mathf.Clamp((int)(distance / Spacing), 0, Points.Length - 2);
             return (Points[i + 1] - Points[i]).normalized;
         }
 
@@ -102,7 +137,7 @@ namespace Mountain
                 float d = off.sqrMagnitude;
                 if (d >= best) continue;
                 best = d;
-                along = (i + t) * spacing;
+                along = (i + t) * Spacing;
                 sideways = Mathf.Sqrt(d) * (off.x * ab.y - off.y * ab.x >= 0f ? 1f : -1f);
             }
         }
@@ -119,6 +154,18 @@ namespace Mountain
         {
             Name = name; Kind = kind; Bottom = bottom; Top = top;
         }
+    }
+
+    /// <summary>One of the villages of a map: where it lies, how far its level ground reaches and which way its street faces.</summary>
+    public sealed class VillageSite
+    {
+        public readonly string Name;
+        public readonly Vector2 At;
+        public readonly float Radius, Yaw;
+        public readonly bool OldTown;
+        public float Height;                // of its level ground; set by MountainShape
+        public VillageSite(string name, Vector2 at, float radius, float yaw, bool oldTown) { Name = name; At = at; Radius = radius; Yaw = yaw; OldTown = oldTown; }
+        public Vector2 ToWorld(Vector2 local) => At + VillagePlan.Turn(local, Yaw);
     }
 
     /// <summary>Everything that makes one mountain different from another. Pure data.</summary>
@@ -156,7 +203,76 @@ namespace Mountain
         public Piste[] Pistes;
         public LiftDef[] Lifts;
         public (int piste, float distance)[] Kickers = System.Array.Empty<(int, float)>();
-        public int ParkPiste = -1;          // the run with the halfpipe and rails, if any
+        public int ParkPiste = -1;          // the run with the first halfpipe and rails, if any
+        /// <summary>Every run that is a snow park, and what stands in them (and at the edges of other runs), see ParkPlan.</summary>
+        public int[] Parks = System.Array.Empty<int>();
+        public (RailKind kind, int piste, float start, float side, float length)[] Rails = System.Array.Empty<(RailKind, int, float, float, float)>();
+        public (int piste, float start, float end)[] Pipes = System.Array.Empty<(int, float, float)>();
+        /// <summary>Jumps of every size beside the old full-size <see cref="Kickers"/>: lip, way down the hill, 0.5..1.</summary>
+        public (Vector2 at, Vector2 forward, float size)[] Jumps = System.Array.Empty<(Vector2, Vector2, float)>();
+
+        /// <summary>Everything shaped out of snow in the parks: tabletops, steps, hips, spines, rollers, pyramids, banked turns.</summary>
+        public SnowFeature[] Snow = System.Array.Empty<SnowFeature>();
+
+        /// <summary>Adds the park runs after all others, so nothing that counts runs from the start moves.</summary>
+        protected void AddParks(params Piste[] more)
+        {
+            int first = Pistes.Length;
+            System.Array.Resize(ref Pistes, first + more.Length);
+            more.CopyTo(Pistes, first);
+            var parks = new System.Collections.Generic.List<int>();
+            for (int i = 0; i < Pistes.Length; i++) if (Pistes[i].Grade == Grade.Park) parks.Add(i);
+            Parks = parks.ToArray();
+        }
+
+        /// <summary>Fills the parks and the edges of the runs. After the runs, lifts, courses and kickers are set.</summary>
+        protected void PlanParks()
+        {
+            var rails = new System.Collections.Generic.List<(RailKind, int, float, float, float)>();
+            var jumps = new System.Collections.Generic.List<(Vector2, Vector2, float)>();
+            var pipes = new System.Collections.Generic.List<(int, float, float)>();
+            var snow = new System.Collections.Generic.List<SnowFeature>();
+            if (ParkPiste >= 0)
+            {
+                // The first park's own five keep their places and their numbers.
+                rails.Add((RailKind.Straight, ParkPiste, 188f, -9f, 13f));
+                rails.Add((RailKind.Box, ParkPiste, 190f, 8f, 11f));
+                rails.Add((RailKind.Down, ParkPiste, 218f, 0f, 17f));
+                rails.Add((RailKind.Kinked, ParkPiste, 247f, -10f, 19f));
+                rails.Add((RailKind.Rainbow, ParkPiste, 252f, 9f, 13f));
+                pipes.Add((ParkPiste, MountainShape.PipeStart, MountainShape.PipeEnd));
+            }
+            foreach (int park in Parks)
+            {
+                var run = Pistes[park];
+                if (park == ParkPiste)
+                {
+                    var taken = new System.Collections.Generic.List<(float, float)> { (180f, 300f), (MountainShape.PipeStart - 8f, MountainShape.PipeEnd + 12f) };
+                    foreach (var (index, at) in Kickers)
+                    {
+                        if (index != park) continue;
+                        taken.Add((at - 18f, at + 24f));
+                        foreach (float side in new[] { -17f, 17f })
+                        {
+                            var f = run.DirectionAt(at);
+                            jumps.Add((run.PointAt(at) + new Vector2(f.y, -f.x) * side, f, side < 0f ? 0.55f : 0.8f));
+                        }
+                    }
+                    ParkPlan.Fill(this, park, 60f, run.Length - 40f, rails, jumps, snow, taken.ToArray());
+                    continue;
+                }
+                float pipe = run.Length * 0.5f;
+                bool piped = run.Length > 620f && run.HalfWidth >= 24f;
+                if (piped) pipes.Add((park, pipe, pipe + 190f));
+                ParkPlan.Fill(this, park, 50f, run.Length - 40f, rails, jumps, snow, piped ? new[] { (pipe - 10f, pipe + 206f) } : System.Array.Empty<(float, float)>());
+            }
+            for (int i = 0; i < Pistes.Length; i++)
+                if (Pistes[i].Grade is Grade.Blue or Grade.Red) ParkPlan.Sides(this, i, rails, jumps);
+            Rails = rails.ToArray();
+            Jumps = jumps.ToArray();
+            Pipes = pipes.ToArray();
+            Snow = snow.ToArray();
+        }
 
         public Vector2 Spawn;
         public float SpawnHeading;
@@ -164,6 +280,14 @@ namespace Mountain
         public Vector2 Village;             // the base village, on a levelled pad
         public float VillageRadius = 67f;
         public float VillageYaw;            // which way the village street faces, deg
+        /// <summary>Every village; the first is the one beside the helipad, <see cref="Village"/>.</summary>
+        public VillageSite[] Sites = System.Array.Empty<VillageSite>();
+        public VillageSite SiteNear(Vector2 at)
+        {
+            var best = Sites[0];
+            foreach (var site in Sites) if ((site.At - at).sqrMagnitude < (best.At - at).sqrMagnitude) best = site;
+            return best;
+        }
         public Vector2 Helipad;             // beside the village
         public Vector2 HeliDrop;            // a high shoulder away from every run
         /// <summary>Further summits one can travel to: the place to stand and the way to face.</summary>
@@ -178,16 +302,24 @@ namespace Mountain
         /// The places every map has (the helipad, the heli-ski drop) and the start of each race
         /// course, with any of the map's own after them.
         /// </summary>
+        /// <summary>A place's description ("Turkish||English") in the language the player chose.</summary>
+        public static string About(string about)
+        {
+            int bar = about.IndexOf("||", System.StringComparison.Ordinal);
+            if (bar < 0) return about;
+            return GameSettings.Lang == GameSettings.Language.English ? about.Substring(bar + 2) : about.Substring(0, bar);
+        }
+
         protected void SetPlaces(params (string, Vector2, float, string)[] own)
         {
             var list = new List<(string, Vector2, float, string)>();
             var toVillage = Village - Helipad;
             var nearPad = Helipad + (toVillage.sqrMagnitude > 1f ? toVillage.normalized : Vector2.up) * 16f;
-            list.Add((HelipadPlace, nearPad, Mathf.Atan2(-toVillage.x, -toVillage.y) * Mathf.Rad2Deg, "Helikopter kalkış noktası"));
+            list.Add((HelipadPlace, nearPad, Mathf.Atan2(-toVillage.x, -toVillage.y) * Mathf.Rad2Deg, "Helikopter kalkış noktası||Helicopter take-off point"));
             if (Heli != null)
             {
                 var down = Heli.Outlet - HeliDrop;
-                list.Add((HeliDropPlace, HeliDrop, Mathf.Atan2(down.x, down.y) * Mathf.Rad2Deg, "Pist dışı zirve, derin toz kar"));
+                list.Add((HeliDropPlace, HeliDrop, Mathf.Atan2(down.x, down.y) * Mathf.Rad2Deg, "Pist dışı zirve, derin toz kar||Off-piste summit, deep powder"));
             }
             foreach (var course in Courses)
             {
@@ -195,7 +327,7 @@ namespace Mountain
                 float at = Mathf.Max(0f, course.From - 14f);
                 var way = run.DirectionAt(at);
                 list.Add((course.Name, run.PointAt(at), Mathf.Atan2(way.x, way.y) * Mathf.Rad2Deg,
-                          $"{RaceGates.Title(course.Kind)} parkuru, {run.Name} pistinde: kapılardan geçin, sürenizi yenin"));
+                          $"{RaceGates.TitleTr(course.Kind)} parkuru, {run.Name} pistinde: kapılardan geç, süreni yen||{RaceGates.TitleEn(course.Kind)} course on {SignTranslations.English(run.Name)}: pass the gates and beat your time"));
             }
             list.AddRange(own);
             Places = list.ToArray();
@@ -230,7 +362,7 @@ namespace Mountain
     /// it, over a saddle, the far bigger Akdoruk with runs and lifts of its own, and past that,
     /// over a second saddle, Karadoruk, the tallest and steepest.
     /// </summary>
-    public class ZirveMap : MapDefinition
+    public partial class ZirveMap : MapDefinition
     {
         public const float Gradient = 0.36f, SummitRadius = 22f, RunOutStart = 1000f, RunOutEnd = 1115f;
 
@@ -254,14 +386,14 @@ namespace Mountain
             new(Mathf.Sin(angle * Mathf.Deg2Rad) * radius * Scale, Mathf.Cos(angle * Mathf.Deg2Rad) * radius * Scale);
 
         // Made once: the edge of the world is asked about every physics step.
-        static readonly Vector2[] Peaks = { Vector2.zero, AkPeak, KaPeak }, WestPeaks = { AkPeak, KaPeak };
+        static readonly Vector2[] Peaks = { Vector2.zero, AkPeak, KaPeak, GunPeak }, OtherPeaks = { AkPeak, KaPeak, GunPeak };
 
         public override Vector2[] Rounds => Peaks;
 
-        public override Vector2 SummitOf(float x, float z) => PeakAt(x, z) switch { 1 => AkPeak, 2 => KaPeak, _ => Vector2.zero };
+        public override Vector2 SummitOf(float x, float z) => PeakAt(x, z) switch { 1 => AkPeak, 2 => KaPeak, 3 => Gun(40f, -600f), _ => Vector2.zero };
 
         public override bool InResort(Vector2 at) =>
-            at.magnitude < Boundary || (at - AkPeak).magnitude < Boundary || (at - KaPeak).magnitude < Boundary
+            at.magnitude < Boundary || (at - AkPeak).magnitude < Boundary || (at - KaPeak).magnitude < Boundary || (at - GunPeak).magnitude < Boundary
             || MiddleEdge(at.x, at.y) < Boundary;
 
         /// <summary>
@@ -270,17 +402,18 @@ namespace Mountain
         /// distance (less than the boundary is inside): deep inside the triangle of the summits,
         /// rising to the boundary a short way past its sides.
         /// </summary>
-        float MiddleEdge(float x, float z)
+        float MiddleEdge(float x, float z) => Mathf.Min(Between(0, 1, 2, x, z), Between(0, 2, 3, x, z));
+
+        float Between(int i0, int i1, int i2, float x, float z)
         {
             var p = new Vector2(x, z);
-            float inside = float.MaxValue;
+            float inside = float.MaxValue, beyond = 0f;
             bool outside = false;
-            float beyond = 0f;
-            for (int i = 0; i < 3; i++)
+            Side(Peaks[i0], Peaks[i1], Peaks[i2]);
+            Side(Peaks[i1], Peaks[i2], Peaks[i0]);
+            Side(Peaks[i2], Peaks[i0], Peaks[i1]);
+            void Side(Vector2 a, Vector2 b, Vector2 c)
             {
-                var a = Peaks[i];
-                var b = Peaks[(i + 1) % 3];
-                var c = Peaks[(i + 2) % 3];
                 var side = b - a;
                 var normal = new Vector2(side.y, -side.x).normalized;
                 if (Vector2.Dot(c - a, normal) > 0f) normal = -normal;      // outward
@@ -297,10 +430,11 @@ namespace Mountain
             return outside ? Boundary - Reach + beyond * 2f : Mathf.Max(0f, Boundary - Reach - inside);
         }
 
-        /// <summary>Whose flank makes the ground here: 0 Zirve, 1 Akdoruk, 2 Karadoruk.</summary>
+        /// <summary>Whose flank makes the ground here: 0 Zirve, 1 Akdoruk, 2 Karadoruk, 3 Gündoğdu.</summary>
         public static int PeakAt(float x, float z)
         {
-            float zirve = ZirveBase(x, z), ak = AkBase(x, z), ka = KaBase(x, z);
+            float zirve = ZirveBase(x, z), ak = AkBase(x, z), ka = KaBase(x, z), gun = GunBase(x, z);
+            if (gun > ak && gun > zirve && gun > ka) return 3;
             if (ka > ak && ka > zirve) return 2;
             return ak > zirve ? 1 : 0;
         }
@@ -319,7 +453,7 @@ namespace Mountain
             if (EdgeDistance(at.x, at.y) <= Boundary) return at;
             var resort = InRound(at, Vector2.zero);
             // Just past the middle valley's edge: stepped back toward the middle of the peaks.
-            var middle = (Peaks[0] + Peaks[1] + Peaks[2]) / 3f;
+            var middle = Between(0, 1, 2, at.x, at.y) < Between(0, 2, 3, at.x, at.y) ? (Peaks[0] + Peaks[1] + Peaks[2]) / 3f : (Peaks[0] + Peaks[2] + Peaks[3]) / 3f;
             if (MiddleEdge(at.x, at.y) < Boundary + 200f)
             {
                 var back = at;
@@ -327,7 +461,7 @@ namespace Mountain
                     back = Vector2.MoveTowards(back, middle, 5f);
                 if ((at - back).sqrMagnitude < (at - resort).sqrMagnitude) resort = back;
             }
-            foreach (var peak in WestPeaks)
+            foreach (var peak in OtherPeaks)
             {
                 var west = InRound(at, peak);
                 if ((at - west).sqrMagnitude < (at - resort).sqrMagnitude) resort = west;
@@ -516,19 +650,34 @@ namespace Mountain
                 new LiftDef("Karadoruk Gondolu", LiftKind.Gondola, KaPolar(90f, 1085f), KaPolar(90f, 32f)),
                 new LiftDef("Kara Telesiyej", LiftKind.Chair, KaPolar(20f, 1085f), KaPolar(20f, 32f)),
                 new LiftDef("Çığ Telesiyej", LiftKind.Chair, KaPolar(200f, 1085f), KaPolar(200f, 32f)),
-                new LiftDef("Batı Telesiyej", LiftKind.Chair, KaPolar(285f, 1085f), KaPolar(285f, 32f))
+                new LiftDef("Batı Telesiyej", LiftKind.Chair, KaPolar(285f, 1085f), KaPolar(285f, 32f)),
+                new LiftDef("Taşköy Gondolu", LiftKind.Gondola, Gun(0f, 805f), Gun(8f, 205f)),
+                new LiftDef("Dereboyu Telesiyej", LiftKind.Chair, Gun(-48f, 142f), Gun(-208f, -398f)),
+                new LiftDef("Sarp Telesiyej", LiftKind.Chair, Gun(-236f, -432f), Gun(-352f, -806f)),
+                new LiftDef("Çayır Telesiyej", LiftKind.Chair, Gun(54f, 110f), Gun(34f, -176f)),
+                new LiftDef("Yayla Telesiyej", LiftKind.Chair, Gun(-12f, -196f), Gun(84f, -568f)),
+                new LiftDef("Çamlık Telesiyej", LiftKind.Chair, Gun(112f, 142f), Gun(363f, -524f)),
+                new LiftDef("Köprü Telesiyej", LiftKind.Chair, Gun(165f, 292f), Gun(492f, -160f)),
+                new LiftDef("Kuytu Telesiyej", LiftKind.Chair, Gun(86f, 462f), Gun(452f, 318f)),
+                new LiftDef("Eski T-bar", LiftKind.TBar, Gun(-135f, 165f), Gun(-285f, -112f)),
+                new LiftDef("Çocuk Tabak Lifti", LiftKind.Platter, Gun(-196f, 334f), Gun(-252f, 232f)),
+                new LiftDef("Kuytu Tabak Lifti", LiftKind.Platter, Gun(318f, 605f), Gun(196f, 552f)),
+                new LiftDef("Yayla Acemi İpi", LiftKind.RopeTow, Gun(-62f, 232f), Gun(-132f, 196f)),
+                // From one village's side of the world to the other's: up on to Zirve's flank, and back down by cabin.
+                new LiftDef("Köyler Gondolu", LiftKind.Gondola, Gun(48f, 946f), Polar(146f, 250f))
             };
             Kickers = new[] { (0, 150f), (0, 330f), (1, 300f), (4, 420f), (7, 330f), (3, 95f), (3, 150f), (3, 515f), (3, 640f),
                               (akFirst, 520f), (akFirst + 3, 430f), (kaFirst, 560f), (kaFirst + 3, 480f) };
             ParkPiste = 3;
-            Summits = new[] { ("Akdoruk", AkPolar(76f, 9f), 70f), ("Karadoruk", KaPolar(60f, 9f), 55f) };
+            Summits = new[] { ("Akdoruk", AkPolar(76f, 9f), 70f), ("Karadoruk", KaPolar(60f, 9f), 55f), ("Gündoğdu", Gun(60f, -552f), 0f) };
             Spawn = new Vector2(0f, 7f);
             Village = Polar(45f, 882f);
             VillageYaw = 225f;          // the street faces back up toward the lift
+            Sites = new[] { new VillageSite("Zirve Köyü", Village, VillageRadius, VillageYaw, false), new VillageSite(OldTownName, Gun(0f, 870f), 72f, 180f, true) };
             Helipad = Village + new Vector2(94f, -33f);
-            EastExtra = 960f;
+            EastExtra = 1248f;
             WestExtra = -AkPeak.x;
-            SouthExtra = -KaPeak.y;
+            SouthExtra = -GunPeak.y;
             var outlet = new Vector2(1120f * Mathf.Sin(110f * Mathf.Deg2Rad), 1120f * Mathf.Cos(110f * Mathf.Deg2Rad));
             Heli = new HeliMountain(outlet, 110f, 30f, 860f, HeliMountain.ZirveKnots, 45f, 50f, 220f, ResortBase);
             HeliDrop = Heli.Drop;
@@ -539,24 +688,72 @@ namespace Mountain
                 new CourseDef("Karadoruk Süper-G", CourseKind.SuperG, kaFirst + 2, 140f, 1320f)
             };
             // Exit points for the wingsuit: the edge of a horn, with a long open face below.
-            SetPlaces(("Karadoruk Wingsuit Çıkışı", KaPolar(140f, 45f), 140f, "Wingsuit: I ile atla, Boşluk ile paraşütü aç"),
-                      ("Akdoruk Wingsuit Çıkışı", AkPolar(215f, 40f), 215f, "Wingsuit: I ile atla, Boşluk ile paraşütü aç"));
+            AkdorukPark();
+            int gun = Pistes.Length;
+            AddParks(GunPistes());
+            Kickers = Add(Kickers, (gun, 210f), (gun + 6, 300f), (gun + 4, 260f));
+            Courses = Add(Courses, new CourseDef("Yayla Slalomu", CourseKind.Slalom, gun, 300f, 620f), new CourseDef("Kurt Boğazı Dev Slalomu", CourseKind.GiantSlalom, gun + 3, 220f, 900f));
+            PlanParks();
+            SetPlaces((OldTownName, Gun(0f, 848f), 180f, "Taş evli eski dağ köyü||The old mountain village of stone houses"),
+                      ("Karadoruk Wingsuit Çıkışı", KaPolar(140f, 45f), 140f, "Wingsuit: I ile atla, Boşluk ile paraşütü aç||Wingsuit: jump with I, open the parachute with Space"),
+                      ("Akdoruk Wingsuit Çıkışı", AkPolar(215f, 40f), 215f, "Wingsuit: I ile atla, Boşluk ile paraşütü aç||Wingsuit: jump with I, open the parachute with Space"));
         }
 
-        static float ZirveBase(float x, float z) =>
-            -Gradient * SlopeDistance(Mathf.Sqrt(x * x + z * z), RunOutStart, RunOutEnd);
+        /// <summary>The parks beside the first: a small one by the Park T-bar, a long one on Akdoruk and one on Karadoruk.</summary>
+        void AkdorukPark()
+        {
+            var mini = new List<Vector2>();
+            for (float r = 110f; r <= 430f; r += 25f) mini.Add(Polar(Mathf.Lerp(325f, 320f, Mathf.InverseLerp(110f, 430f, r)), r));
+            var ak = AkRun("Akdoruk Park", Grade.Park, 289f, 290f, 27f, 2f, 0.05f, 1000f, 110f);
+            var ka = PeakRun(KaPeak, "Karadoruk Park", Grade.Park, 303f, 302f, 25f, 2f, 0.05f, 930f, 130f);
+            ak.Lit = ka.Lit = false;
+            var akRoad = AkRoad("Akdoruk Park Yolu", ak, 900f, 267f, 1085f);
+            AddParks(new Piste("Mini Park", Grade.Park, 14f, 0.05f, mini.ToArray()), ak, ka, akRoad);
+        }
 
-        static float AkBase(float x, float z) => PeakBase(x, z, AkPeak, AkRise, AkHorn, 460f, AkGradient);
-        static float KaBase(float x, float z) => PeakBase(x, z, KaPeak, KaRise, KaHorn, KaHornReach, KaGradient);
+        static float ZirveBase(float x, float z)
+        {
+            float r = Mathf.Sqrt(x * x + z * z);
+            float y = -Gradient * SlopeDistance(r, RunOutStart, RunOutEnd);
+            // Natural alpine pitches & benches (steeper upper face, breathing mid terrace, steeper lower pitch)
+            // plus broad glacial valleys and spurs, kept calm at the summit and village run-out.
+            float env = TerrainNoise.Smooth01((r - 95f) / 140f) * (1f - TerrainNoise.Smooth01((r - 820f) / 220f));
+            if (env > 0f)
+            {
+                float az = Mathf.Atan2(x, z);
+                float pitch = Mathf.Sin((r - 120f) * (Mathf.PI * 2f / 420f)) * 5.2f;
+                float ribs = (Mathf.Cos(az * 4f + 0.55f) * 0.65f + Mathf.Sin(az * 7f - 0.8f) * 0.35f) * 4.4f;
+                y += (pitch + ribs) * env;
+            }
+            return y;
+        }
 
-        static float PeakBase(float x, float z, Vector2 peak, float rise, float hornHeight, float hornReach, float gradient)
+        static float AkBase(float x, float z) => PeakBase(x, z, AkPeak, AkRise, AkHorn, 460f, AkGradient, 0.4f);
+        static float KaBase(float x, float z) => PeakBase(x, z, KaPeak, KaRise, KaHorn, KaHornReach, KaGradient, 1.9f);
+
+        static float PeakBase(float x, float z, Vector2 peak, float rise, float hornHeight, float hornReach, float gradient, float phase)
         {
             float dx = x - peak.x, dz = z - peak.y;
             float radius = Mathf.Sqrt(dx * dx + dz * dz);
             float horn = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(30f, hornReach, radius));
             // Far past its own foot it sinks away, so it never lifts the ground round the others.
             float sink = 0.1f * Mathf.Max(0f, radius - 1470f);
-            return rise + hornHeight * horn - gradient * SlopeDistance(radius, AkRunOutStart, AkRunOutEnd) - sink;
+            float y = rise + hornHeight * horn - gradient * SlopeDistance(radius, AkRunOutStart, AkRunOutEnd) - sink;
+
+            // Radiating alpine arêtes & glacial cirques on the upper pyramidal horn (clear of the summit plateau and lower roads).
+            float hornEnv = TerrainNoise.Smooth01((radius - 58f) / 85f) * (1f - TerrainNoise.Smooth01((radius - 420f) / 180f));
+            if (hornEnv > 0f)
+            {
+                float az = Mathf.Atan2(dx, dz);
+                float warp = TerrainNoise.SNoise(x * 0.0028f + phase * 3.1f, z * 0.0028f + phase * 5.7f) * 0.35f;
+                float aretes = Mathf.Pow(Mathf.Abs(Mathf.Cos((az + warp) * 2.5f + phase)), 1.6f) * 2f - 1f;
+                y += aretes * 13.5f * hornEnv;
+            }
+            // Broad pitch terraces on the mid-lower flanks (gentle enough to keep every road dropping steadily).
+            float flankEnv = TerrainNoise.Smooth01((radius - 130f) / 150f) * (1f - TerrainNoise.Smooth01((radius - 1080f) / 240f));
+            if (flankEnv > 0f)
+                y += Mathf.Sin((radius - 150f) * (Mathf.PI * 2f / 460f)) * 5.0f * flankEnv;
+            return y;
         }
 
         /// <summary>The higher of two flanks, the crease between them rounded into a saddle.</summary>
@@ -566,7 +763,7 @@ namespace Mountain
             return Mathf.Max(a, b) + h * h * Saddle * 0.25f;
         }
 
-        static float ResortBase(float x, float z) => SaddleMax(SaddleMax(ZirveBase(x, z), AkBase(x, z)), KaBase(x, z));
+        static float ResortBase(float x, float z) => SaddleMax(SaddleMax(SaddleMax(ZirveBase(x, z), AkBase(x, z)), KaBase(x, z)), GunBase(x, z));
 
         protected override float ResortHeight(float x, float z) => ResortBase(x, z);
 
@@ -587,7 +784,7 @@ namespace Mountain
 
         public override float EdgeDistance(float x, float z)
         {
-            float resort = Mathf.Min(Mathf.Sqrt(x * x + z * z), Mathf.Min(From(AkPeak, x, z), From(KaPeak, x, z)));
+            float resort = Mathf.Min(Mathf.Sqrt(x * x + z * z), Mathf.Min(From(AkPeak, x, z), Mathf.Min(From(KaPeak, x, z), From(GunPeak, x, z))));
             resort = Mathf.Min(resort, MiddleEdge(x, z));
             return Heli != null ? Mathf.Min(resort, Heli.EdgeDistance(x, z, Boundary)) : resort;
         }
@@ -595,6 +792,7 @@ namespace Mountain
         public override float RoughFade(float x, float z)
         {
             int peak = PeakAt(x, z);
+            if (peak == 3) return Mathf.Lerp(1f, 0.2f, Mathf.InverseLerp(560f * Scale, 760f * Scale, z - GunPeak.y));
             float radius = From(SummitOf(x, z), x, z);
             return Mathf.InverseLerp(SummitRadius + 8f, 90f, radius)
                    * Mathf.Lerp(1f, 0.25f, peak > 0 ? Mathf.InverseLerp(1170f, 1330f, radius) : Mathf.InverseLerp(RunOutStart, RunOutEnd, radius));
@@ -602,31 +800,56 @@ namespace Mountain
 
         public override float Altitude(float y) => 2400f + y;
 
+        /// <summary>How far a spot lies from the valley way between the two villages, m.</summary>
+        float ValleyWay(float x, float z)
+        {
+            Vector2 a = Sites[0].At, b = Sites[1].At, p = new(x, z), way = b - a;
+            float t = Mathf.Clamp01(Vector2.Dot(p - a, way) / way.sqrMagnitude);
+            return (p - a - way * t).magnitude;
+        }
+
         public override bool Treeline(float x, float z)
         {
-            // The western tops are bare rock and snow far further down than Zirve's.
+            // Organic alpine treeline: climbs higher in sheltered hollows and warm south aspects,
+            // retreats lower on exposed rocky ribs and north-facing spurs.
             int peak = PeakAt(x, z);
-            float radius = From(SummitOf(x, z), x, z);
-            if (radius > peak switch { 1 => 300f, 2 => 340f, _ => 180f } && radius < PlayEdge + 60f) return true;
+            if (peak == 3) return GunTrees(x - GunPeak.x, z - GunPeak.y);
+            var summit = SummitOf(x, z);
+            float dx = x - summit.x, dz = z - summit.y;
+            float radius = Mathf.Sqrt(dx * dx + dz * dz);
+            float wander = TerrainNoise.Fbm(x * 0.0026f + 13.4f, z * 0.0026f + 47.2f, 3) * 85f;
+            // Warm south-facing flanks (-z) hold trees slightly higher up the slope.
+            float aspect = radius > 1f ? (dz / radius) * 32f : 0f;
+            float start = peak switch { 1 => 305f, 2 => 345f, _ => 185f } + wander + aspect;
+            if (radius > start && radius < PlayEdge + 60f) return true;
+            // Groves in the open valleys between the mountains, below them all.
+            if (radius >= PlayEdge + 60f && (MiddleEdge(x, z) < Boundary + 350f || ValleyWay(x, z) < 620f)) return true;
             if (Heli != null)
             {
                 Heli.Polar(x, z, out float d, out float phi);
-                if (d > 80f && d < Heli.Crest * 0.42f && Mathf.Abs(phi) < Heli.Beta) return true;
+                float hWander = TerrainNoise.SNoise(x * 0.0032f + 22.1f, z * 0.0032f + 9.4f) * 65f;
+                if (d > 80f && d < Heli.Crest * 0.44f + hWander && Mathf.Abs(phi) < Heli.Beta + 0.12f) return true;
+                // Lower wooded apron around the full heli massif's outer base.
+                float rMassif = (new Vector2(x, z) - Heli.PeakAt).magnitude;
+                if (rMassif > 540f + hWander && rMassif < 1020f) return true;
             }
             return false;
         }
     }
 
     /// <summary>
-    /// Modelled on Bansko in Bulgaria: the town at the bottom, the long gondola up to
-    /// Banderishka Polyana, chairlifts above it and runs under their real names. It keeps
-    /// the layout's character at a size that fits a game; it is not a survey.
+    /// Gündoğdu, the fourth mountain, south-east of the others across a wooded valley: a long ridge with two summits, broad
+    /// runs down its north side and an old stone village at its foot. Drawn in a space of its own (south is up), set down at GunPeak.
     /// </summary>
-    public class BanskoMap : MapDefinition
+    public partial class ZirveMap
     {
-        public override MapId Id => MapId.Bansko;
-        public override string Name => "Bansko";
-        public override string SceneName => "Bansko";
+        public static readonly Vector2 GunPeak = new(1250f, -3000f);       // the middle of the mountain, not its top
+        public const string OldTownName = "Taşköy";
+        const float GunHeightScale = 1.2f, GunLift = 257f;                  // its valley floor comes level with Zirve's
+
+        static Vector2 Gun(float x, float z) => GunPeak + new Vector2(x, z) * Scale;
+
+        static T[] Add<T>(T[] to, params T[] more) { var all = new List<T>(to); all.AddRange(more); return all.ToArray(); }
 
         // Height along the mountain's north-south line: z, y. South (negative z) is up.
         static readonly Vector2[] Profile =
@@ -635,94 +858,72 @@ namespace Mountain
             new(150f, -375f), new(480f, -445f), new(720f, -505f), new(800f, -516f), new(1060f, -518f)
         };
 
-        static Vector2 P(float x, float z) => new(x * Scale, z * Scale);
-
-        public override Vector2 Inside(Vector2 at)
-        {
-            if (EdgeDistance(at.x, at.y) <= Boundary) return at;
-            var resort = new Vector2(Mathf.Clamp(at.x, -Boundary, Boundary), Mathf.Clamp(at.y, -Boundary, Boundary));
-            if (Heli == null) return resort;
-            var heli = Heli.ClampInside(at);
-            return (at - heli).sqrMagnitude < (at - resort).sqrMagnitude ? heli : resort;
-        }
         static Piste Run(string name, Grade grade, float halfWidth, float rough, params Vector2[] points) =>
             new(name, grade, halfWidth, rough, points);
 
-        public BanskoMap()
+        static Piste[] GunPistes()
         {
-            Pistes = new[]
+            static Vector2 G(float x, float z) => Gun(x, z);
+            return new[]
             {
-                Run("Plato 1", Grade.Blue, 24f, 0.1f, P(60,-560), P(20,-470), P(80,-360), P(30,-230), P(75,-100), P(25,40), P(8,140)),
-                Run("Plato 2", Grade.Red, 19f, 0.28f, P(60,-560), P(150,-450), P(115,-300), P(165,-160), P(88,-8), P(38,92), P(28,138)),
-                Run("Todorka", Grade.Red, 19f, 0.28f, P(-324,-840), P(-312,-826), P(-250,-765), P(-305,-645), P(-215,-540), P(-195,-420)),
-                Run("Tomba", Grade.Black, 17f, 0.55f, P(-362,-842), P(-386,-826), P(-430,-740), P(-405,-600), P(-305,-470), P(-325,-300), P(-215,-150), P(-105,40), P(-22,140)),
-                Run("Banderitsa", Grade.Red, 19f, 0.25f, P(-192,-400), P(-150,-290), P(-205,-160), P(-122,-30), P(-112,62), P(-98,150), P(-40,188)),
-                Run("Balkaniada", Grade.Red, 17f, 0.3f, P(-330,-842), P(-312,-820), P(-230,-690), P(-112,-560), P(-122,-430), P(-62,-300), P(-112,-180), P(-62,-40), P(-12,130)),
-                Run("Shiligarnik 1", Grade.Blue, 20f, 0.1f, P(342,-502), P(445,-430), P(382,-300), P(432,-170), P(302,-80), P(252,40), P(132,112), P(42,150)),
-                Run("Shiligarnik 2", Grade.Blue, 20f, 0.12f, P(336,-505), P(240,-420), P(305,-270), P(212,-160), P(192,-20), P(100,90), P(26,148)),
-                Run("Strazhite", Grade.Red, 17f, 0.35f, P(470,-150), P(525,-20), P(422,80), P(352,200), P(200,232), P(55,180)),
-                Run("Stara Pista", Grade.Red, 15f, 0.3f, P(0,185), P(-85,290), P(-25,415), P(42,482)),
-                Run("Chalin Valog 1", Grade.Red, 17f, 0.25f, P(432,332), P(330,388), P(232,428), P(140,478), P(52,498)),
-                Run("Chalin Valog 2", Grade.Red, 16f, 0.32f, P(438,340), P(446,452), P(332,522), P(200,532), P(60,505)),
-                Run("Kayak Yolu", Grade.Road, 9f, 0.05f, P(0,185), P(105,262), P(-25,335), P(-150,432), P(-50,522), P(88,602), P(-58,692), P(-12,784)),
-                Run("Todorka Bağlantısı", Grade.Road, 10f, 0.05f, P(55,-562), P(-45,-515), P(-135,-480), P(-193,-418)),
-                Run("Shiligarnik Bağlantısı", Grade.Road, 9f, 0.05f, P(240,-420), P(150,-350), P(105,-290), P(32,-232)),
-                Run("Ulen", Grade.Red, 16f, 0.3f, P(-262,-122), P(-305,38), P(-185,155), P(-42,168))
+                Run("Yayla 1", Grade.Blue, 24f, 0.1f, G(60,-560), G(20,-470), G(80,-360), G(30,-230), G(75,-100), G(25,40), G(8,140)),
+                Run("Yayla 2", Grade.Red, 19f, 0.28f, G(60,-560), G(150,-450), G(115,-300), G(165,-160), G(88,-8), G(38,92), G(28,138)),
+                Run("Sarp", Grade.Red, 19f, 0.28f, G(-324,-840), G(-312,-826), G(-250,-765), G(-305,-645), G(-215,-540), G(-195,-420)),
+                Run("Kurt Boğazı", Grade.Black, 17f, 0.55f, G(-362,-842), G(-386,-826), G(-430,-740), G(-405,-600), G(-305,-470), G(-325,-300), G(-215,-150), G(-105,40), G(-22,140)),
+                Run("Dereboyu", Grade.Red, 19f, 0.25f, G(-192,-400), G(-150,-290), G(-205,-160), G(-122,-30), G(-112,62), G(-98,150), G(-40,188)),
+                Run("Şahin", Grade.Red, 17f, 0.3f, G(-330,-842), G(-312,-820), G(-230,-690), G(-112,-560), G(-122,-430), G(-62,-300), G(-112,-180), G(-62,-40), G(-12,130)),
+                Run("Çamlık 1", Grade.Blue, 20f, 0.1f, G(342,-502), G(445,-430), G(382,-300), G(432,-170), G(302,-80), G(252,40), G(132,112), G(42,150)),
+                Run("Çamlık 2", Grade.Blue, 20f, 0.12f, G(336,-505), G(240,-420), G(305,-270), G(212,-160), G(192,-20), G(100,90), G(26,148)),
+                Run("Gözcü", Grade.Red, 17f, 0.35f, G(470,-150), G(525,-20), G(422,80), G(352,200), G(200,232), G(55,180)),
+                Run("Eski Pist", Grade.Red, 15f, 0.3f, G(0,185), G(-85,290), G(-25,415), G(42,482)),
+                Run("Kuytu 1", Grade.Red, 17f, 0.25f, G(432,332), G(330,388), G(232,428), G(140,478), G(52,498)),
+                Run("Kuytu 2", Grade.Red, 16f, 0.32f, G(438,340), G(446,452), G(332,522), G(200,532), G(60,505)),
+                Run("Köy Yolu", Grade.Road, 9f, 0.05f, G(0,185), G(105,262), G(-25,335), G(-150,432), G(-50,522), G(88,602), G(-58,692), G(-12,784)),
+                Run("Sarp Bağlantısı", Grade.Road, 10f, 0.05f, G(55,-562), G(-45,-515), G(-135,-480), G(-193,-418)),
+                Run("Çamlık Bağlantısı", Grade.Road, 9f, 0.05f, G(240,-420), G(150,-350), G(105,-290), G(32,-232)),
+                Run("Ulu Orman", Grade.Red, 16f, 0.3f, G(-262,-122), G(-305,38), G(-185,155), G(-42,168)),
+                Run("Eski Park", Grade.Park, 24f, 0.05f, G(-335,-262), G(-368,-185), G(-418,-105), G(-462,-35), G(-462,50), G(-400,135), G(-285,184), G(-152,188)),
+                Run("Çamlık Park", Grade.Park, 20f, 0.05f, G(480,-425), G(570,-398), G(638,-330), G(652,-250), G(608,-185), G(528,-152)),
+                Run("Yayla Park", Grade.Park, 24f, 0.05f, G(-215,352), G(-270,430), G(-285,530), G(-250,630), G(-180,718), G(-72,782))
             };
-            Lifts = new[]
-            {
-                new LiftDef("Bansko Gondolu", LiftKind.Gondola, P(0,805), P(8,205)),
-                new LiftDef("Banderitsa 1", LiftKind.Chair, P(-48,142), P(-208,-398)),
-                new LiftDef("Todorka", LiftKind.Chair, P(-236,-432), P(-352,-806)),
-                new LiftDef("Banderitsa 2", LiftKind.Chair, P(54,110), P(34,-176)),
-                new LiftDef("Plato", LiftKind.Chair, P(-12,-196), P(84,-568)),
-                new LiftDef("Shiligarnik", LiftKind.Chair, P(112,142), P(363,-524)),
-                new LiftDef("Mosta", LiftKind.Chair, P(165,292), P(492,-160)),
-                new LiftDef("Chalin Valog", LiftKind.Chair, P(86,462), P(452,318)),
-                new LiftDef("Stara Kotva", LiftKind.TBar, P(-135,165), P(-285,-112)),
-                new LiftDef("Detska Kotva", LiftKind.Platter, P(-196,334), P(-252,232)),
-                new LiftDef("Chalin Pulley", LiftKind.Platter, P(318,605), P(196,552)),
-                new LiftDef("Polyana Acemi İpi", LiftKind.RopeTow, P(-62,232), P(-132,196))
-            };
-            Kickers = new[] { (0, 210f), (6, 300f), (4, 260f) };
-            Village = P(0, 870);
-            VillageRadius = 72f;
-            VillageYaw = 180f;          // the street faces up toward the gondola
-            Spawn = P(0, 848);
-            SpawnHeading = 180f;
-            SpawnName = "Bansko Çarşı";
-            Helipad = Village + new Vector2(99f, 12f);
-            EastExtra = 960f;
-            Heli = new HeliMountain(new Vector2(560f, 820f), 115f, 28f, 1400f, HeliMountain.BanskoKnots, 55f, 55f, 260f, ResortBase);
-            HeliDrop = Heli.Drop;
-            Courses = new[]
-            {
-                new CourseDef("Plato Slalomu", CourseKind.Slalom, 0, 300f, 620f),
-                new CourseDef("Tomba Dev Slalomu", CourseKind.GiantSlalom, 3, 220f, 900f)
-            };
-            SetPlaces();
         }
 
-        static float ResortBase(float x, float z)
+        static float GunBase(float x, float z)
         {
+            x -= GunPeak.x; z -= GunPeak.y;
+            // Past its own edge it sinks away, so the long ridge does not run on behind the other mountains.
+            float past = Mathf.Max(0f, Mathf.Sqrt(x * x + z * z) - 1200f), sink = 0.5f * past * past / (past + 160f);
+            if (past > 2200f) return -900f;
             // The shape is drawn at the first size, then stretched with the map; height a
             // little less than distance, so slopes stay as skiable as before.
-            x /= Scale;
-            z /= Scale;
+            float sx = x / Scale;
+            float sz = z / Scale;
             int i = 0;
-            while (i < Profile.Length - 2 && z > Profile[i + 1].x) i++;
+            while (i < Profile.Length - 2 && sz > Profile[i + 1].x) i++;
             Vector2 a = Profile[i], b = Profile[i + 1];
             // Smoothed corners between the straight parts of the profile.
-            float y = Spline(i, Mathf.InverseLerp(a.x, b.x, z));
+            float y = Spline(i, Mathf.InverseLerp(a.x, b.x, sz));
 
-            // The two summits stand above the line of the ridge.
-            y += 48f * Peak(x, z, -345f, -860f, 150f) + 30f * Peak(x, z, 380f, -560f, 170f);
-            return y * HeightScale;
+            // The two summits stand above the line of the ridge (Sarp west, Çamlık east).
+            y += 52f * Peak(sx, sz, -345f, -860f, 155f) + 34f * Peak(sx, sz, 380f, -560f, 175f);
+
+            // A 3D valley-and-ridge character across the east-west axis: broad 
+            // glacial basin down the centre framed by rising western Todorka and eastern
+            // Shiligarnik-Strazhite ridges, fading cleanly before the meadow so lower cat-tracks
+            // never climb out of a hollow.
+            float valleyEnv = TerrainNoise.Smooth01((sz + 820f) / 170f) * (1f - TerrainNoise.Smooth01((sz + 40f) / 180f));
+            if (valleyEnv > 0f)
+            {
+                float dTodorka = Mathf.Sqrt((sx + 352f) * (sx + 352f) + (sz + 806f) * (sz + 806f));
+                float calm = TerrainNoise.Smooth01((dTodorka - 45f) / 70f);
+                // Framing shoulders east and west (strictly >= 0 so fading downhill toward the meadow always descends).
+                float westWall = 20f * TerrainNoise.Smooth01((-sx - 210f) / 340f);
+                float eastShoulder = 16f * TerrainNoise.Smooth01((sx - 230f) / 340f);
+                float pitch = Mathf.Sin((sz + 550f) * (Mathf.PI * 2f / 360f)) * 3.8f;
+                y += (westWall + eastShoulder + pitch) * valleyEnv * calm;
+            }
+            return y * GunHeightScale + GunLift - sink;
         }
-
-        protected override float ResortHeight(float x, float z) => ResortBase(x, z);
-
-        const float HeightScale = 1.2f;
 
         static float Spline(int i, float t)
         {
@@ -740,26 +941,12 @@ namespace Mountain
             return Mathf.Exp(-d);
         }
 
-        public override float EdgeDistance(float x, float z)
+        static bool GunTrees(float x, float z)
         {
-            float resort = Mathf.Max(Mathf.Abs(x), Mathf.Abs(z));
-            return Heli != null ? Mathf.Min(resort, Heli.EdgeDistance(x, z, Boundary)) : resort;
-        }
-
-        public override float RoughFade(float x, float z) => Mathf.Lerp(1f, 0.2f, Mathf.InverseLerp(560f * Scale, 760f * Scale, z));
-
-        // The town is at 940 m and Todorka's shoulder at about 2540 m.
-        public override float Altitude(float y) => 940f + (y / HeightScale + 518f) * 3.09f;
-
-        public override bool Treeline(float x, float z)
-        {
-            if (z > -520f * Scale && z < 800f * Scale && Mathf.Abs(x) < PlayEdge + 60f) return true;
-            if (Heli != null)
-            {
-                Heli.Polar(x, z, out float d, out float phi);
-                if (d > 80f && d < Heli.Crest * 0.45f && Mathf.Abs(phi) < Heli.Beta) return true;
-            }
-            return false;
+            // The tree line climbs the sheltered gully in the middle and keeps lower on the wind-swept ribs.
+            float wander = TerrainNoise.Fbm(x * 0.0024f + 7.2f, z * 0.0024f + 31.8f, 3) * 115f;
+            float valleyBoost = -65f * Mathf.Exp(-(x * x) / (360f * 360f));
+            return z > -515f * Scale + wander + valleyBoost && z < 1320f;
         }
     }
 }

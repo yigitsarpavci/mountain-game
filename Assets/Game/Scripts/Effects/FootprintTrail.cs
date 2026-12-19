@@ -106,10 +106,18 @@ namespace Mountain
             vertices[first] = centre;
             normals[first] = normal;
             tangents[first] = tangent;
+            // Big marks (a crash scrape is a metre across) would lie as a flat plate: on a slope or over a
+            // crease of the terrain mesh one side sinks under the snow and the depth test cuts a jagged
+            // dark edge into it. Each corner is draped onto the snow instead (ground on the Terrain layer).
+            float reach = Mathf.Max(visualW * 0.09f, visualL * 0.17f);
+            bool drape = reach > 0.2f;
             for (int c = 0; c < Corners; c++)
             {
                 int idx = first + 1 + c;
-                vertices[idx] = centre + right * (Sole[c].x * visualW) + along * (Sole[c].y * visualL);
+                var corner = centre + right * (Sole[c].x * visualW) + along * (Sole[c].y * visualL);
+                if (drape && SnowSurface.Raycast(corner + normal * 0.6f, -normal, out var hit, 1.2f))
+                    corner = hit.point + normal * Lift;
+                vertices[idx] = corner;
                 normals[idx] = normal;
                 tangents[idx] = tangent;
             }

@@ -26,6 +26,7 @@ namespace Mountain
         CachedText<int> far;
         string number, title, shownCustom;
         GameSettings.Language titleIn;
+        Camera cachedCam;
 
         public static Color ColourOf(ulong player) => Colours[(int)(player % (ulong)Colours.Length)];
 
@@ -34,7 +35,8 @@ namespace Mountain
         void OnGUI()
         {
             if (Event.current.type != EventType.Repaint || GameMenu.IsOpen || MapView.IsOpen || InteractionSystem.MenuOpen || PrototypeHud.HelpOpen) return;
-            var eye = Camera.main;
+            if (!cachedCam) cachedCam = Camera.main;
+            var eye = cachedCam;
             if (!eye) return;
             if (Follow) At = Follow.position + Vector3.up * Raise;
             var screen = eye.WorldToScreenPoint(At);
@@ -87,6 +89,7 @@ namespace Mountain
             ui.Flat(new Rect(x - 1f, card.yMax + 1f, 2f, 6f), new Color(colour.r, colour.g, colour.b, 0.9f));
             ui.Dot(new Rect(x - 4f, card.yMax + 6f, 8f, 8f), colour);
             GUI.matrix = scaled;
+            ui.Alpha = 1f;
         }
     }
 }

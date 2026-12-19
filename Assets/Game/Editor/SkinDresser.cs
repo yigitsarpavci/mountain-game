@@ -26,12 +26,12 @@ namespace Mountain.EditorTools
         public static string DressLog = "";
 
         /// <summary>Clears what was made in an earlier build (the assets are made again).</summary>
-        public static void Forget() => made.Clear();
+        public static void Forget() { made.Clear(); ClothesPattern.Forget(); }
 
         public static SkinBody Dress(string folder, Transform body, RiderAnimator animator, bool female,
                                      Material jacket, Material pants, Material accent, Material gear,
                                      System.Func<string, Color, float, Material> material,
-                                     bool shadows, bool far = false)
+                                     bool shadows, bool far = false, bool simple = false)
         {
             string who = female ? "Female" : "Male";
             var source = AssetDatabase.LoadAssetAtPath<GameObject>(Root + $"Superhero_{who}_FullBody.fbx");
@@ -46,9 +46,18 @@ namespace Mountain.EditorTools
             model.transform.localScale = Vector3.one;
 
             var skin = material(female ? "BodySkinF" : "BodySkin", Color.white, 0.28f);
-            skin.SetTexture("_BaseMap", Load<Texture2D>(female ? "Textures/T_Superhero_Female_Dark_BaseColor.png" : "Textures/T_Superhero_Male_Ligh.png"));
+            bool real = ClothesPattern.Load(who + "-skin") != null;        // the heads made in Blender from the MakeHuman base (CC0)
+            if (real)
+            {
+                skin.SetTexture("_BaseMap", AssetDatabase.LoadAssetAtPath<Texture2D>($"{HeadRoot}RiderHead_{who}.jpg"));
+                skin.SetTexture("_BumpMap", AssetDatabase.LoadAssetAtPath<Texture2D>($"{HeadRoot}RiderHead_{who}_Normal.png"));
+                skin.SetFloat("_BumpScale", 0.8f);
+                skin.SetFloat("_Smoothness", 0.34f);
+                skin.EnableKeyword("_NORMALMAP");
+            }
+            else skin.SetTexture("_BaseMap", Load<Texture2D>(female ? "Textures/T_Superhero_Female_Dark_BaseColor.png" : "Textures/T_Superhero_Male_Ligh.png"));
             var normal = Load<Texture2D>(female ? "Textures/T_Superhero_Female_Normal.png" : "Textures/T_Superhero_Male_Normal.png");
-            if (normal)
+            if (normal && !real)
             {
                 skin.SetTexture("_BumpMap", normal);
                 skin.EnableKeyword("_NORMALMAP");
@@ -67,6 +76,7 @@ namespace Mountain.EditorTools
             Vector3 headOrigin = HeadOrigin(main, eyesRenderer);
 
             var faceExtra = new List<Renderer>();
+            if (real) RealFace(folder, who, female, simple, far, model, main, body, material, faceExtra);
             var childRenderers = model.GetComponentsInChildren<SkinnedMeshRenderer>(true);
             foreach (var r in childRenderers)
             {
@@ -74,17 +84,17 @@ namespace Mountain.EditorTools
                 {
                     r.shadowCastingMode = shadows ? ShadowCastingMode.On : ShadowCastingMode.Off;
                     r.updateWhenOffscreen = false;
-                    r.skinnedMotionVectors = false;
+                    r.skinnedMotionVectors = !far;      // or the upscaler smears a figure that moves against the snow
                     continue;
                 }
-                if (far)
+                if (far || real)
                 {
-                    Object.DestroyImmediate(r.gameObject);
+                    if (!faceExtra.Contains(r)) Object.DestroyImmediate(r.gameObject);
                     continue;
                 }
                 r.shadowCastingMode = ShadowCastingMode.Off;
                 r.updateWhenOffscreen = false;
-                r.skinnedMotionVectors = false;
+                r.skinnedMotionVectors = !far;
                 bool eyes = r.name.Contains("Eye") && !r.name.Contains("brow");
                 var m = material(eyes ? (female ? "BodyEyesF" : "BodyEyes") : (female ? "BodyBrowsF" : "BodyBrows"),
                                  Color.white, eyes ? 0.88f : 0.18f);
@@ -95,7 +105,7 @@ namespace Mountain.EditorTools
                 faceExtra.Add(r);
             }
 
-            main.sharedMesh = Dressed(folder, who, female, main, body);
+            main.sharedMesh = real ? Worn(folder, who, female, simple || far, main, body) : Dressed(folder, who, female, main, body);
             main.sharedMaterials = new[] { skin, jacket, pants, accent, gear };
 
             var skinBody = model.AddComponent<SkinBody>();
@@ -126,11 +136,147 @@ namespace Mountain.EditorTools
                         r.gameObject.SetActive(false);
         }
 
+        const string HeadRoot = "Assets/Game/Models/Rider/Textures/";
+
+        static Matrix4x4 BodyToMesh(SkinnedMeshRenderer main, Transform body)
+        {
+            var baked = new Mesh();
+            main.BakeMesh(baked, true);
+            var place = new List<Vector3>();
+            foreach (var v in baked.vertices) place.Add(body.InverseTransformPoint(main.transform.TransformPoint(v)));
+            Object.DestroyImmediate(baked);
+            return FitAffine(place, main.sharedMesh.vertices);
+        }
+
+        static Mesh Keep(string path, Mesh mesh)
+        {
+            if (AssetDatabase.LoadAssetAtPath<Mesh>(path)) AssetDatabase.DeleteAsset(path);
+            AssetDatabase.CreateAsset(mesh, path);
+            made[path] = mesh;
+            return mesh;
+        }
+
+        /// <summary>Eyes, brows and lashes of the new heads, as renderers of their own on the same bones.</summary>
+        static void RealFace(string folder, string who, bool female, bool simple, bool far, GameObject model, SkinnedMeshRenderer main, Transform body,
+                             System.Func<string, Color, float, Material> material, List<Renderer> into)
+        {
+            if (far) return;
+            foreach (var key in simple ? new[] { "eyes", "brows" } : new[] { "eyes", "brows", "lashes" })
+            {
+                string name = $"{who}-{key}{(simple ? "-lo" : "")}", path = $"{folder}/Face {name}.asset";
+                var pattern = ClothesPattern.Load(name);
+                if (pattern == null) continue;
+                if (!made.TryGetValue(path, out var mesh) || !mesh)
+                    mesh = Keep(path, pattern.Make("Face " + name, 1, _ => 0, BodyToMesh(main, body), ClothesPattern.BoneMap(main.bones), main.sharedMesh.bindposes, skin: true));
+                var go = new GameObject("Face " + key);
+                go.transform.SetParent(main.transform.parent, false);
+                go.transform.SetLocalPositionAndRotation(main.transform.localPosition, main.transform.localRotation);
+                go.transform.localScale = main.transform.localScale;
+                var r = go.AddComponent<SkinnedMeshRenderer>();
+                r.sharedMesh = mesh;
+                r.bones = main.bones;
+                r.rootBone = main.rootBone;
+                r.shadowCastingMode = ShadowCastingMode.Off;
+                r.skinnedMotionVectors = !far;
+                bool eyes = key == "eyes";
+                var m = material($"Body{char.ToUpper(key[0])}{key[1..]}{(female ? "F" : "")}", eyes || key == "lashes" ? Color.white : new Color(0.9f, 0.82f, 0.75f), eyes ? 0.93f : 0.15f);
+                m.SetTexture("_BaseMap", AssetDatabase.LoadAssetAtPath<Texture2D>($"{HeadRoot}Rider{char.ToUpper(key[0])}{key[1..]}_{who}.png"));
+                if (eyes)
+                {
+                    m.EnableKeyword("_ALPHATEST_ON");
+                    m.SetFloat("_Cutoff", 0.5f);
+                }
+                else
+                {
+                    m.shader = Shader.Find("Mountain/FaceHair");
+                    m.renderQueue = -1;
+                }
+                m.SetFloat("_Cull", eyes ? 2f : 0f);
+                m.SetFloat("_Variation", 0f);
+                r.sharedMaterial = m;
+                into.Add(r);
+            }
+        }
+
+        /// <summary>Head, jacket and trousers in one mesh (skin, jacket, trousers, accent, gear): what figures wear until the game dresses them, and for good when they are frozen.</summary>
+        static Mesh Worn(string folder, string who, bool female, bool simple, SkinnedMeshRenderer main, Transform body)
+        {
+            string path = $"{folder}/Skin {who}{(simple ? " Simple" : "")}.asset";
+            if (made.TryGetValue(path, out var known) && known) return known;
+            var toMesh = BodyToMesh(main, body);
+            var map = ClothesPattern.BoneMap(main.bones);
+            var poses = main.sharedMesh.bindposes;
+            var style = RiderStyle.Default;
+            var room = new ClothesPattern.Room(ClothesPattern.Load(ClothesPattern.TopName(female, style, simple)), 1f, 0.2f, -0.03f);
+            Mesh Piece(string name, System.Func<ClothesPattern.Part, int> pick) => ClothesPattern.Load(name).Make(name, 5, pick, toMesh, map, poses, under: name.Contains("-Pants-") ? room : null);
+            var pieces = new[]
+            {
+                Piece($"{who}-skin{(simple ? "-lo" : "")}", _ => 0),
+                Piece(ClothesPattern.TopName(female, style, simple), p => p switch { ClothesPattern.Part.Accent => 3, ClothesPattern.Part.Gear => 4, ClothesPattern.Part.Harness => -1, _ => 1 }),
+                Piece(ClothesPattern.PantsName(female, style, simple), p => p switch { ClothesPattern.Part.Accent => 3, ClothesPattern.Part.Gear => 4, ClothesPattern.Part.CargoPocket => -1, ClothesPattern.Part.CargoStrap => -1, _ => 2 })
+            };
+            var vertices = new List<Vector3>();
+            var normals = new List<Vector3>();
+            var uv = new List<Vector2>();
+            var worn = new List<Vector4>();
+            var weights = new List<BoneWeight>();
+            var triangles = new[] { new List<int>(), new List<int>(), new List<int>(), new List<int>(), new List<int>() };
+            var one = new List<Vector4>();
+            var places = new List<Vector4>();
+            foreach (var piece in pieces)
+            {
+                int from = vertices.Count;
+                vertices.AddRange(piece.vertices);
+                normals.AddRange(piece.normals);
+                uv.AddRange(piece.uv);
+                piece.GetUVs(3, one);
+                // The head is skin, not cloth: no weave, no hung folds.
+                if (piece == pieces[0]) for (int i = 0; i < one.Count; i++) one[i] = Vector4.zero;
+                worn.AddRange(one);
+                piece.GetUVs(5, one);
+                if (one.Count == 0) for (int i = 0; i < piece.vertexCount; i++) one.Add(Vector4.zero);
+                places.AddRange(one);
+                weights.AddRange(piece.boneWeights);
+                for (int s = 0; s < 5; s++) foreach (int t in piece.GetTriangles(s)) triangles[s].Add(t + from);
+                Object.DestroyImmediate(piece);
+            }
+            var mesh = new Mesh { name = $"Skin {who}{(simple ? " Simple" : "")}", indexFormat = vertices.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
+            mesh.SetVertices(vertices);
+            mesh.SetNormals(normals);
+            mesh.SetUVs(0, uv);
+            mesh.SetUVs(3, worn);
+            mesh.SetUVs(5, places);
+            mesh.boneWeights = weights.ToArray();
+            mesh.bindposes = poses;
+            mesh.subMeshCount = 5;
+            for (int s = 0; s < 5; s++) mesh.SetTriangles(triangles[s], s);
+            mesh.RecalculateTangents();
+            mesh.RecalculateBounds();
+            DressLog = $"{mesh.name}: verts={vertices.Count} tris={mesh.triangles.Length / 3}";
+            return Keep(path, mesh);
+        }
+
         static T Load<T>(string path) where T : Object => AssetDatabase.LoadAssetAtPath<T>(Root + path);
 
         /// <summary>The 4K source textures are far more than a figure a few metres away needs.</summary>
         static void LimitTextures()
         {
+            foreach (var guid in AssetDatabase.FindAssets("t:Texture2D", new[] { HeadRoot.TrimEnd('/') }))
+            {
+                var path = AssetDatabase.GUIDToAssetPath(guid);
+                if (AssetImporter.GetAtPath(path) is not TextureImporter importer) continue;
+                bool bumps = path.Contains("_Normal"), hairs = path.Contains("Brows") || path.Contains("Lashes"), face = path.EndsWith(".jpg");
+                bool mane = path.Contains("RiderHair");
+                int size = face ? 2048 : bumps || mane ? 1024 : 512;
+                if (importer.maxTextureSize == size && (importer.textureType == TextureImporterType.NormalMap) == bumps && importer.mipMapsPreserveCoverage == mane && (!hairs || importer.alphaTestReferenceValue == 0.5f)) continue;
+                importer.maxTextureSize = size;
+                importer.anisoLevel = face ? 4 : 1;
+                if (bumps) importer.textureType = TextureImporterType.NormalMap;
+                importer.alphaIsTransparency = hairs || mane;
+                importer.mipMapsPreserveCoverage = mane;        // the hair is cut out; brows and lashes are blended
+                importer.alphaTestReferenceValue = mane ? 0.4f : 0.5f;
+                importer.SaveAndReimport();
+            }
             foreach (var guid in AssetDatabase.FindAssets("t:Texture2D", new[] { Root + "Textures" }))
             {
                 var path = AssetDatabase.GUIDToAssetPath(guid);

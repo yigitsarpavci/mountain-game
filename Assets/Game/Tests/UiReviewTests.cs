@@ -26,7 +26,7 @@ namespace Mountain.Tests
         {
             try
             {
-                foreach (MapId id in new[] { MapId.Zirve, MapId.Bansko })
+                foreach (MapId id in new[] { MapId.Zirve })
                 {
                     MountainShape.Use(id);
                     var catalog = MapCatalog.Build();
@@ -71,6 +71,7 @@ namespace Mountain.Tests
         {
             var sent = new float[PoseWire.FloatCount];
             for (int i = 0; i < sent.Length; i++) sent[i] = 0.01f * (i + 1);
+            sent[PoseWire.FloatCount - 4] = (float)GrabKind.Daffy;      // a kind, not an amount: only whole numbers
             var pose = new PoseInput();
             PoseWire.SetFloats(ref pose, sent);
             var back = new float[PoseWire.FloatCount];
@@ -117,11 +118,10 @@ namespace Mountain.Tests
             Assert.IsFalse(clock.Known);
         }
 
-        // Words that speak to the player as "sen". The game speaks as "siz" (olmalısınız,
-        // Kazandınız, Kar paranız...); short key and button labels ("F: kalk", "Devam et")
-        // stay bare commands, as is usual on Turkish buttons.
-        static readonly Regex Informal = new(
-            @"\b(sen|seni|sana|senin|sende)\b|Kaldığın\b|için tıkla\b|tıklarsan\b|\b(kazandın|kaybettin|battın|açtın|geçtin|gördün|bekledin|konumun|süreni)\b|\w+(abilirsin|ebilirsin|malısın|melisin)\b|\b(paran|fişlerin|cüzdanına|elin)\b|kasadan fiş al\b",
+        // The game speaks to the player as "sen", as games do (Kazandın, Önce yavaşla); key and button labels are bare
+        // commands. Signs on the mountain speak to the public and may say "çıkmayın".
+        static readonly Regex Formal = new(
+            @"\b(siz|sizi|sizin|sizde)\b|\w+(ınız|iniz|unuz|ünüz)\b|\w+(abilirsiniz|ebilirsiniz|malısınız|melisiniz)\b",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         static readonly Regex Literal = new("\"(?:[^\"\\\\]|\\\\.)*\"");
 
@@ -130,9 +130,10 @@ namespace Mountain.Tests
         {
             string root = Path.Combine(Application.dataPath, "Game", "Scripts");
             int strings = 0;
-            // Every runtime script, so a new folder cannot slip back to "sen".
+            // Every runtime script, so a new folder cannot slip back to "siz".
             foreach (var file in Directory.GetFiles(root, "*.cs", SearchOption.AllDirectories))
             {
+                if (Path.GetFileName(file) == "SignTranslations.cs") continue;      // words on the signs
                 var lines = File.ReadAllLines(file);
                 for (int n = 0; n < lines.Length; n++)
                 {
@@ -141,8 +142,8 @@ namespace Mountain.Tests
                     foreach (Match literal in Literal.Matches(lines[n]))
                     {
                         strings++;
-                        Assert.IsFalse(Informal.IsMatch(literal.Value),
-                            $"{Path.GetFileName(file)}:{n + 1} speaks as \"sen\": {literal.Value}");
+                        Assert.IsFalse(Formal.IsMatch(literal.Value),
+                            $"{Path.GetFileName(file)}:{n + 1} speaks as \"siz\": {literal.Value}");
                     }
                 }
             }
@@ -155,8 +156,8 @@ namespace Mountain.Tests
             var poker = new PokerGame(new System.Random(5));
             poker.Deal(10);
             poker.Fold();
-            Assert.AreEqual("Pas geçtiniz", poker.Result);
-            Assert.AreEqual("Siz", PokerGame.SeatNames[0]);
+            Assert.AreEqual("Pas geçtin", poker.Result);
+            Assert.AreEqual("Sen", PokerGame.SeatNames[0]);
             var table = new PokerTable(new System.Random(5));
             table.Deal(10, 1000);
             table.Fold();
@@ -164,12 +165,12 @@ namespace Mountain.Tests
         }
 
         [Test]
-        public void PokerCheckIsSaidPolitelyLikeTheOtherMoves()
+        public void PokerCheckIsSaidLikeTheOtherMoves()
         {
             var table = new PokerTable(new System.Random(3));
             table.Deal(10, 1000);
             table.Check();
-            Assert.AreEqual("Beklediniz", table.Said[0]);
+            Assert.AreEqual("Bekledin", table.Said[0]);
         }
     }
 }

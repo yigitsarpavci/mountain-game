@@ -33,11 +33,15 @@ namespace Mountain
         const float Gravity = 9.81f, Bounce = 0.1f, BouncesFrom = 2.2f, MostSpeed = 40f;
         public const float DigInAfter = 1.4f;      // s of sliding before the body manages to dig in
 
-        static readonly float[] Mass = { 12f, 16f, 5f, 5f, 5f, 2.5f, 2.5f, 1.5f, 1.5f, 7f, 7f, 5f, 5f, 4f, 4f };
+        static readonly float[] Mass = { 12f, 16f, 5f, 5f, 5f, 2.5f, 2.5f, 1.6f, 1.6f, 7f, 7f, 5f, 5f, 4.6f, 4.6f };
         /// <summary>How thick the body is round each point, m: the point never comes nearer the snow.</summary>
         public static readonly float[] Radius = { 0.13f, 0.15f, 0.16f, 0.1f, 0.1f, 0.065f, 0.065f, 0.05f, 0.05f, 0.11f, 0.11f, 0.075f, 0.075f, 0.09f, 0.09f };
-        // Sliding friction on snow: bare gloves and knees catch more than a smooth jacket or boot.
-        static readonly float[] Friction = { 0.64f, 0.64f, 0.52f, 0.66f, 0.66f, 0.7f, 0.7f, 0.78f, 0.78f, 0.64f, 0.64f, 0.74f, 0.74f, 0.58f, 0.58f };
+        // Sliding friction on snow: smooth jacket/pelvis carry momentum while gloves and knees catch and induce rolls.
+        static readonly float[] Friction = { 0.54f, 0.54f, 0.48f, 0.58f, 0.58f, 0.68f, 0.68f, 0.78f, 0.78f, 0.56f, 0.56f, 0.72f, 0.72f, 0.56f, 0.56f };
+        // Internal damping scale per joint: distal limbs flop more freely, but not so freely that constraint energy launches the body (below ~0.7 a tree hit could pop the rider 3 m up).
+        static readonly float[] LimbDamp = { 1f, 1f, 0.9f, 0.95f, 0.95f, 0.8f, 0.8f, 0.8f, 0.8f, 0.95f, 0.95f, 0.8f, 0.8f, 0.8f, 0.8f };
+        // Maximum burial depth into waist-deep powder (powder = 1): trunk and limbs sink noticeably while the head stays clear.
+        static readonly float[] PowderSink = { 0.14f, 0.14f, 0.045f, 0.12f, 0.12f, 0.11f, 0.11f, 0.10f, 0.10f, 0.14f, 0.14f, 0.12f, 0.12f, 0.12f, 0.12f };
 
         public const float NeckLength = 0.206f, ShoulderOut = 0.2354f, HipOut = 0.12f;
 
@@ -86,6 +90,13 @@ namespace Mountain
 
         /// <summary>0 limp .. 1 holding itself together, curled a little as someone awake does.</summary>
         public float Tone { get; set; }
+        /// <summary>When true, samples MountainShape.Powder to bury and cushion tumbles in deep powder.</summary>
+        public bool UseMountainPowder { get => useMountainPowder ?? Application.isPlaying; set => useMountainPowder = value; }
+        bool? useMountainPowder;   // unset: decided when first read (never in a constructor, which Unity forbids)
+        /// <summary>Optional deterministic powder sampler (0..1) for tests; overrides MountainShape.Powder when set.</summary>
+        public System.Func<Vector3, float> PowderOverride { get; set; }
+        /// <summary>Current snow powder depth under the tumbling body, 0..1.</summary>
+        public float PowderDepth { get; private set; }
         public float Time { get; private set; }
         /// <summary>The whole body's speed, m/s.</summary>
         public Vector3 Velocity { get; private set; }
@@ -148,6 +159,7 @@ namespace Mountain
             origin = at;
             Tone = tone;
             Time = 0f;
+            PowderDepth = 0f;
             ImpactCount = Contacts = 0;
             lastStep = 0.02f;
             for (int i = 0; i < Count; i++)
@@ -179,6 +191,19 @@ namespace Mountain
         /// <summary>Height of a point above its patch of snow, straight out from the slope.</summary>
         float Above(int i, Vector3 p) => Vector3.Dot(p - groundAt[i], groundUp[i]);
 
+        float SamplePowder(Vector3 world)
+        {
+            if (PowderOverride != null) return Mathf.Clamp01(PowderOverride(world));
+            return UseMountainPowder ? Mathf.Clamp01(MountainShape.Powder(world.x, world.z)) : 0f;
+        }
+
+        float SinkAmount(int i)
+        {
+            if (PowderDepth <= 1e-4f) return 0f;
+            float settle = Mathf.Clamp01(0.45f + 0.55f * (1f - Mathf.Clamp01(Velocity.magnitude / 11f)));
+            return PowderDepth * PowderSink[i] * settle;
+        }
+
         void Sample()
         {
             for (int i = 0; i < Count; i++)
@@ -188,6 +213,7 @@ namespace Mountain
                 groundAt[i] = new Vector3(world.x, height, world.z) - origin;
                 groundUp[i] = normal.y > 0.2f ? normal : Vector3.up;
             }
+            PowderDepth = SamplePowder((pos[Hip] + pos[Chest]) * 0.5f + origin);
         }
 
         public void Step(float dt)
@@ -217,7 +243,8 @@ namespace Mountain
                 previous = h;
                 for (int i = 0; i < Count; i++)
                 {
-                    var v = mean + (incoming[i] - mean) * Mathf.Max(0f, 1f - inner * h);
+                    float limbFactor = Mathf.Lerp(LimbDamp[i], 1f, Mathf.Clamp01(Tone * 0.7f + digging * 0.45f));
+                    var v = mean + (incoming[i] - mean) * Mathf.Max(0f, 1f - inner * limbFactor * h);
                     v *= 1f - 0.04f * h;                    // the air
                     v.y -= Gravity * h;
                     if (v.sqrMagnitude > MostSpeed * MostSpeed) v = v.normalized * MostSpeed;
@@ -259,7 +286,7 @@ namespace Mountain
             Restless = restless / mass;
         }
 
-        /// <summary>What happens where a point meets the snow: a little bounce, and friction against the slide.</summary>
+        /// <summary>What happens where a point meets the snow: a little bounce, momentum-carrying slide, and soft powder drag.</summary>
         void Rub(int i, float h, float digging)
         {
             var up = groundUp[i];
@@ -267,18 +294,20 @@ namespace Mountain
             var v = (pos[i] - prev[i]) / h;
             float rising = Vector3.Dot(v, up);
             var along = v - up * rising;
-            float outward = into < -BouncesFrom ? -into * Bounce : Mathf.Clamp(rising, 0f, 0.4f);
+            float bounce = Bounce * (1f - 0.85f * PowderDepth);
+            float outward = into < -BouncesFrom ? -into * bounce : Mathf.Clamp(rising, 0f, 0.4f);
             if (into < -BouncesFrom && quiet[i] <= 0f)
             {
                 quiet[i] = 0.25f;
                 Note(pos[i] + origin - up * Radius[i], -into, i);
             }
-            // The harder it is pressed on the snow, the more the snow takes from the slide.
+            // The harder it is pressed on the snow, the more the snow takes from the slide;
+            // deep powder cushions bounce and ploughs strongly against sliding momentum.
             float press = Mathf.Max(pushed[i] / h, into < -BouncesFrom ? -into * 0.5f : 0f);
-            float loss = (Friction[i] + digging * 0.3f) * press;
+            float loss = (Friction[i] + digging * 0.32f + PowderDepth * 0.22f) * press;
             float speed = along.magnitude;
             along = speed <= loss ? Vector3.zero : along * ((speed - loss) / speed);
-            along *= 1f - 0.55f * h;                        // snow ploughed up ahead of it
+            along *= Mathf.Max(0f, 1f - (0.42f + PowderDepth * 2.4f) * h);      // snow ploughed up ahead of it
             prev[i] = pos[i] - (along + up * outward) * h;
         }
 
@@ -299,7 +328,7 @@ namespace Mountain
         {
             for (int i = 0; i < Count; i++)
             {
-                float sunk = Radius[i] - Above(i, pos[i]);
+                float sunk = (Radius[i] - SinkAmount(i)) - Above(i, pos[i]);
                 if (sunk <= 0f) continue;
                 pos[i] += groundUp[i] * sunk;
                 pushed[i] += sunk;
@@ -441,7 +470,7 @@ namespace Mountain
         public RiderPose Pose(float alpha)
         {
             for (int i = 0; i < Count; i++) drawn[i] = Vector3.Lerp(before[i], pos[i], alpha);
-            for (int n = 0; n < Count; n++) Rectify(drawn, n, groundAt[Order[n]], groundUp[Order[n]]);
+            for (int n = 0; n < Count; n++) Rectify(drawn, n, groundAt[Order[n]], groundUp[Order[n]], SinkAmount(Order[n]));
             for (int i = 0; i < Count; i++) drawn[i] += origin;
             return Write(drawn);
         }
@@ -460,10 +489,10 @@ namespace Mountain
         /// Gives one bone (the n-th in parent-first order) its exact length. If its far end
         /// would be in the snow, the bone swings up out of it instead of shortening.
         /// </summary>
-        static void Rectify(Vector3[] j, int n, Vector3 snow, Vector3 up)
+        static void Rectify(Vector3[] j, int n, Vector3 snow, Vector3 up, float sink = 0f)
         {
             int i = Order[n];
-            float clear = Radius[i] * 0.85f;
+            float clear = Radius[i] * 0.85f - sink;
             if (Parent[i] < 0)
             {
                 float low = clear - Vector3.Dot(j[i] - snow, up);
@@ -485,9 +514,9 @@ namespace Mountain
         }
 
         /// <summary>Rectifies a whole set of points over one flat patch of snow.</summary>
-        public static void Rectify(Vector3[] j, Vector3 snow, Vector3 up)
+        public static void Rectify(Vector3[] j, Vector3 snow, Vector3 up, float powder = 0f)
         {
-            for (int n = 0; n < Count; n++) Rectify(j, n, snow, up);
+            for (int n = 0; n < Count; n++) Rectify(j, n, snow, up, powder * PowderSink[Order[n]]);
         }
     }
 }

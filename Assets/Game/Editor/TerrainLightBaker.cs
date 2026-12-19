@@ -24,9 +24,11 @@ namespace Mountain.EditorTools
 
             // The land, one height per pixel.
             var heights = new float[wide * deep];
-            for (int z = 0; z < deep; z++)
-            for (int x = 0; x < wide; x++)
-                heights[z * wide + x] = MountainShape.Height(map.MinX + (x + 0.5f) * cellX, map.MinZ + (z + 0.5f) * cellZ);
+            Parallel.For(0, deep, z =>
+            {
+                for (int x = 0; x < wide; x++)
+                    heights[z * wide + x] = MountainShape.Height(map.MinX + (x + 0.5f) * cellX, map.MinZ + (z + 0.5f) * cellZ);
+            });
 
             float HeightAt(float px, float pz)
             {

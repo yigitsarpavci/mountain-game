@@ -133,7 +133,6 @@ namespace Mountain.Tests
     }
 
     [TestFixture(MapId.Zirve)]
-    [TestFixture(MapId.Bansko)]
     public class MapTests
     {
         readonly MapId id;
@@ -304,7 +303,7 @@ namespace Mountain.Tests
 
             for (int l = 0; l < catalog.Lifts.Length; l++)
             {
-                var bot = vp.UvToLocal(catalog.Lifts[l].BottomUv, view, aspect);
+                var bot = catalog.LiftLocalPosition(l, view, aspect, vp);
                 boxes.Add(($"LiftIcon:{catalog.Lifts[l].Name}", new MapObb(bot, 19f, 19f, 0f)));
             }
 
@@ -335,6 +334,28 @@ namespace Mountain.Tests
                 Assert.IsFalse(MapObb.Overlaps(boxes[a].obb, boxes[b].obb),
                                $"{id} map elements overlap: {boxes[a].name} and {boxes[b].name}");
             }
+        }
+
+        [Test]
+        public void PistesVaryWidthRealisticallyWithinIndexedBounds()
+        {
+            bool sawVariation = false;
+            foreach (var piste in MountainShape.Pistes)
+            {
+                Assert.AreEqual(piste.HalfWidth, piste.HalfWidthAt(0f), 1e-3f, $"{piste.Name} keeps nominal width at summit start");
+                float minW = float.MaxValue, maxW = 0f;
+                for (float s = 0f; s <= piste.Length; s += 20f)
+                {
+                    float w = piste.HalfWidthAt(s);
+                    Assert.Greater(w, piste.HalfWidth * 0.8f, piste.Name);
+                    Assert.LessOrEqual(w, piste.MaxHalfWidth + 1e-3f, piste.Name);
+                    if (w < minW) minW = w;
+                    if (w > maxW) maxW = w;
+                }
+                if (piste.Grade != Grade.Park && piste.Length > 300f && maxW - minW > 2f)
+                    sawVariation = true;
+            }
+            Assert.IsTrue(sawVariation, $"{id}: expected pistes to vary naturally in width along their length");
         }
     }
 }

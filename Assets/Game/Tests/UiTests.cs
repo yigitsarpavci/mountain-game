@@ -192,17 +192,16 @@ namespace Mountain.Tests
             {
                 if (string.IsNullOrEmpty(text)) return;
                 foreach (char bad in forbidden)
-                    Assert.Less(text.IndexOf(bad), 0, $"{context} contains unsupported WebGL glyph U+{(int)bad:X4}: \"{text}\"");
+                    Assert.Less(text.IndexOf(bad), 0, $"{context} contains unsupported glyph U+{(int)bad:X4}: \"{text}\"");
             }
 
             try
             {
-                foreach (MapId id in new[] { MapId.Zirve, MapId.Bansko })
+                foreach (MapId id in new[] { MapId.Zirve })
                 {
                     MountainShape.Use(id);
                     var catalog = MapCatalog.Build();
                     Check(catalog.HeaderTitle, $"{id}.HeaderTitle");
-                    Check(catalog.SwitchButtonText, $"{id}.SwitchButtonText");
                     Check(catalog.ElevationRangeText, $"{id}.ElevationRangeText");
                     Check(catalog.PisteSummaryText, $"{id}.PisteSummaryText");
                     foreach (var p in catalog.Pistes)
@@ -251,7 +250,7 @@ namespace Mountain.Tests
         {
             try
             {
-                foreach (MapId id in new[] { MapId.Zirve, MapId.Bansko })
+                foreach (MapId id in new[] { MapId.Zirve })
                 {
                     MountainShape.Use(id);
                     var catalog = MapCatalog.Build();

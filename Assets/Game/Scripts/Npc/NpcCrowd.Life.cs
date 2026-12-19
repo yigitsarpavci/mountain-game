@@ -30,11 +30,11 @@ namespace Mountain
         void FindHaunts()
         {
             haunts.Clear();
-            var middle = MountainShape.Map.Village;
+            var middle = town.At;
             foreach (var spot in FindObjectsByType<Interactable>(FindObjectsInactive.Exclude))
             {
                 var kind = spot.kind;
-                bool seat = kind == PlaceKind.Seat;
+                bool seat = kind is PlaceKind.Seat or PlaceKind.FireSeat;
                 if (!seat && kind != PlaceKind.Shop && kind != PlaceKind.FoodStand && kind != PlaceKind.Bar) continue;
                 var at = spot.transform.position;
                 if ((Flat(at) - middle).sqrMagnitude > 85f * 85f || IndoorArea.At(at + Vector3.up)) continue;
@@ -42,8 +42,9 @@ namespace Mountain
                 if (seat)
                 {
                     bool taken = false;
-                    foreach (var other in seats)
-                        if ((Flat(other.position) - Flat(at)).sqrMagnitude < 0.5f) taken = true;
+                    if (seats != null)
+                        foreach (var other in seats)
+                            if (other && (Flat(other.position) - Flat(at)).sqrMagnitude < 0.5f) taken = true;
                     if (taken) continue;
                     place.stand = at;
                     place.seatTurn = spot.transform.rotation;
@@ -77,13 +78,13 @@ namespace Mountain
             {
                 var place = haunts[random.Next(haunts.Count)];
                 if ((place.stand - p.body.position).sqrMagnitude > 45f * 45f) continue;
-                bool seat = place.kind == PlaceKind.Seat;
+                bool seat = place.kind is PlaceKind.Seat or PlaceKind.FireSeat;
                 if (seat && (place.queue.Count > 0 || p.carries || PlayerNear(place.stand, 2f))) continue;
                 if (!seat && place.queue.Count >= 3) continue;
                 if ((place.kind == PlaceKind.FoodStand || place.kind == PlaceKind.Bar) && p.holdLeft > 0f) continue;
                 p.errand = place.kind switch
                 {
-                    PlaceKind.Seat => Errand.Sit,
+                    PlaceKind.Seat or PlaceKind.FireSeat => Errand.Sit,
                     PlaceKind.FoodStand => Errand.Eat,
                     PlaceKind.Bar => Errand.Drink,
                     _ => Errand.Browse
@@ -103,7 +104,7 @@ namespace Mountain
         Vector3 QueueSpot(Person p)
         {
             var place = p.place;
-            if (place.kind == PlaceKind.Seat) return place.approach;
+            if (place.kind is PlaceKind.Seat or PlaceKind.FireSeat) return place.approach;
             int turn = Mathf.Max(0, place.queue.IndexOf(p));
             var at = place.stand - place.facing * (turn * 0.85f);
             at.y = MountainShape.Height(at.x, at.z);

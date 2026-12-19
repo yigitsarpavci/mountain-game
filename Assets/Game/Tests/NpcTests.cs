@@ -16,6 +16,17 @@ namespace Mountain.Tests
         static Piste Straight() => new("Test", Grade.Blue, 20f, 0f, new Vector2(0f, 0f), new Vector2(0f, 200f));
 
         [Test]
+        public void PosesAreBlendedBetweenTheirNeighbours()
+        {
+            NpcCrowd.Between(2.25f, 7, false, out int a, out int b, out float mix);
+            Assert.AreEqual((2, 3), (a, b)); Assert.AreEqual(0.25f, mix, 1e-4f);
+            NpcCrowd.Between(6f, 7, false, out a, out b, out mix);
+            Assert.AreEqual((6, 6), (a, b)); Assert.AreEqual(0f, mix, 1e-4f);
+            NpcCrowd.Between(15.5f, 16, true, out a, out b, out mix);
+            Assert.AreEqual((15, 0), (a, b), "a stride runs on into the next"); Assert.AreEqual(0.5f, mix, 1e-4f);
+        }
+
+        [Test]
         public void FootprintsMeasureDistanceAndTheWayOut()
         {
             var circle = Footprint.Circle(new Vector2(1f, 1f), 0.5f);

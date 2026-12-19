@@ -26,6 +26,7 @@ Shader "Mountain/Surface"
         _Variation ("Colour variation", Range(0, 1)) = 0.05
         _RoughVariation ("Gloss variation", Range(0, 1)) = 0.2
         _SnowCover ("Snow on faces turned up", Range(0, 1)) = 0
+        _SnowStuck ("Snow stuck to cloth", Range(0, 1)) = 0
         _SnowColor ("Snow colour", Color) = (0.88, 0.91, 0.95, 1)
         _Translucency ("Light through leaves", Range(0, 1)) = 0
         _Scatter ("Light under the surface", Range(0, 1)) = 0
@@ -46,6 +47,13 @@ Shader "Mountain/Surface"
         [Toggle(_ALPHATEST_ON)] _AlphaClip ("Cut out by alpha", Float) = 0
         _Cutoff ("Alpha cutoff", Range(0, 1)) = 0.5
         [HideInInspector] _Cull ("Cull", Float) = 2
+        // Clothes (_CLOTH): panels, seams, weave and creases, see ClothPanels.hlsl. Cut: which panels, which cloth, creases, printed.
+        [Toggle(_CLOTH)] _Cloth ("Sewn cloth", Float) = 0
+        _ClothCut ("Cut", Vector) = (0, 0, 0.8, 0)
+        _ClothB ("Second cloth", Color) = (0.1, 0.1, 0.1, 1)
+        _ClothC ("Third cloth", Color) = (0.9, 0.9, 0.9, 1)
+        [NoScaleOffset] _ClothCreases ("Creases", 2D) = "grey" {}
+        [HideInInspector] _ClothSway ("Cloth sway", Vector) = (0, 0, 0, 0)
     }
     SubShader
     {
@@ -70,6 +78,7 @@ Shader "Mountain/Surface"
             half _Variation;
             half _RoughVariation;
             half _SnowCover;
+            half _SnowStuck;
             half _Translucency;
             half _Scatter;
             half _Sheen;
@@ -80,7 +89,28 @@ Shader "Mountain/Surface"
             half _ScanRoughMean;
             half _Scanned;
             half _Cutoff;
+            half _Cloth;
+            float4 _ClothCut;
+            half4 _ClothB;
+            half4 _ClothC;
+            float4 _ClothSway;      // LooseCloth: where the slack of the clothes swings to (world, metres); w: ripple in the wind
         CBUFFER_END
+
+        /// What clothes carry in their fourth uv set. Anything without one is handed its first uv there instead, as (u, v, 0, 1):
+        /// taken for cloth, half of every helmet, bag and wall saw next to no sky. That is told by its last two numbers.
+        float4 Folds(float4 uv3) { return uv3.z == 0.0 && uv3.w == 1.0 ? float4(0, 0, 0, 0) : uv3; }
+
+        /// Loose cloth out of its resting place: the same in every pass, or shadow and depth would miss it.
+        float3 Swung(float3 positionOS, float3 normalOS, float4 folds)
+        {
+            folds = Folds(folds);
+            float free = folds.y;
+            if (folds.x <= 0.001 || free <= 0.004 || dot(_ClothSway, _ClothSway) < 1e-9) return positionOS;
+            float t = _Time.y * 17.0;
+// By where the point is, not by its place on the pattern: that jumps at every seam, and the two edges of it parted.
+            float ripple = sin(t + dot(positionOS, float3(13.0, -19.0, 11.0))) * 0.6 + sin(t * 1.63 + dot(positionOS, float3(-23.0, 9.0, 17.0))) * 0.4;
+            return positionOS + TransformWorldToObjectDir(_ClothSway.xyz, false) * free + normalOS * (ripple * _ClothSway.w * free);
+        }
         ENDHLSL
 
         Pass
@@ -95,6 +125,7 @@ Shader "Mountain/Surface"
             #pragma shader_feature_local _NORMALMAP
             #pragma shader_feature_local_fragment _EMISSION
             #pragma shader_feature_local_fragment _SCANNED
+            #pragma shader_feature_local _CLOTH
             #pragma shader_feature_local_fragment _ALPHATEST_ON
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile _ _ADDITIONAL_LIGHTS
@@ -119,6 +150,13 @@ Shader "Mountain/Surface"
             TEXTURE2D(_SnowGrainMap); SAMPLER(sampler_SnowGrainMap);
             #include "TerrainLight.hlsl"
             #include "DistanceFade.hlsl"
+            #if defined(_CLOTH)
+                #include "ClothPanels.hlsl"
+            #endif
+            // The warm pools round the village's lamps and windows, drawn once for the snow (WarmSnowLights).
+            TEXTURE2D(_VillageLight); SAMPLER(sampler_VillageLight);
+            float4 _VillageLightRect;
+            float _VillageGroundY;
 
             #if defined(_SCANNED)
                 // One sampler for all three: they tile and filter alike, and the light build has
@@ -149,6 +187,10 @@ Shader "Mountain/Surface"
                 float4 positionOS : POSITION;
                 float3 normalOS   : NORMAL;
                 float2 uv         : TEXCOORD0;
+                float4 folds      : TEXCOORD3;  // loose clothes only (LooseCloth): see ClothFolds
+                #if defined(_CLOTH)
+                    float4 place  : TEXCOORD5;  // where on the garment (ClothesPattern); 4 is Unity's own, for motion
+                #endif
                 #if defined(_NORMALMAP)
                     float4 tangentOS : TANGENT;
                 #endif
@@ -178,17 +220,26 @@ Shader "Mountain/Surface"
                 #if defined(_NORMALMAP)
                     float4 tangentWS : TEXCOORD6;
                 #endif
+                float4 folds      : TEXCOORD7;
+                #if defined(_CLOTH)
+                    float4 place  : TEXCOORD8;
+                #endif
             };
 
             SurfaceVaryings Vert(SurfaceAttributes input)
             {
                 SurfaceVaryings o;
                 UNITY_SETUP_INSTANCE_ID(input);
+                input.positionOS.xyz = Swung(input.positionOS.xyz, input.normalOS, input.folds);
                 VertexPositionInputs p = GetVertexPositionInputs(input.positionOS.xyz);
                 o.positionCS = p.positionCS;
                 o.positionWS = p.positionWS;
                 o.normalWS = TransformObjectToWorldNormal(input.normalOS);
                 o.uv = input.uv * _BaseMap_ST.xy + _BaseMap_ST.zw;
+                o.folds = Folds(input.folds);
+                #if defined(_CLOTH)
+                    o.place = input.place;
+                #endif
                 o.fog = ComputeFogFactor(p.positionCS.z);
                 #if defined(UNITY_INSTANCING_ENABLED)
                     o.positionOS = p.positionWS;
@@ -242,8 +293,19 @@ Shader "Mountain/Surface"
                     normal = normalize(TransformTangentToWorld(normalTS, half3x3(i.tangentWS.xyz, bitangent, baseN)));
                 #endif
 
+                // Clothes hung in Blender bring how much sky each place sees, folds and all.
+                bool worn = i.folds.x > 0.001;
+                half foldShade = worn ? saturate((half)i.folds.x) : 1.0h;
+                if (worn) albedo *= lerp(0.72h, 1.0h, foldShade) * lerp(1.0h, (half)max(1.0, i.folds.x), 0.6h);
+                half clothGloss = 0.0h, clothDark = 1.0h;
+                #if defined(_CLOTH)
+                    if (worn) SewnCloth(i.positionWS, baseN, i.folds.zw, i.place, distanceToEye, albedo, normal, clothGloss, clothDark);
+                #endif
+
                 // Patches a few metres across: no two boards, stones or trees quite alike.
                 float3 p = i.positionOS;
+                // On clothes the weave is laid out on the pattern: it stays in the cloth when the body moves.
+                if (worn) p = float3(i.folds.zw, 0.0);
                 half4 broad = SAMPLE_TEXTURE2D(_SnowDriftMap, sampler_SnowDriftMap, p.xz * (1.0 / 11.0));
                 half patch = broad.r - 0.5h;
                 half hue = saturate(0.5h + (broad.g - 0.5h) * 2.0h);
@@ -262,7 +324,7 @@ Shader "Mountain/Surface"
                 half height = 0.5h;
                 if (relief > 0.001h)
                 {
-                    float3 nOS = normalize(i.normalOS);
+                    float3 nOS = worn ? float3(0, 0, 1) : normalize(i.normalOS);
                     float3 w = nOS * nOS;
                     w *= w;
                     w /= max(w.x + w.y + w.z, 1e-4);
@@ -283,12 +345,22 @@ Shader "Mountain/Surface"
                         slope += ProjectedSlope(p, dpdx, dpdy, float3(0, 0, 1), float3(1, 0, 0), inverseSize, stretch, h, (half)w.y);
                     #endif
                     height = lerp(0.5h, h, saturate(relief * 4.0h));
-                    float3 slopeWS = PATTERN_TO_WORLD(slope, false);
+                    float3 slopeWS;
+                    if (worn)
+                    {
+                        // The pattern's two directions as they lie on the cloth here.
+                        float3 px = ddx(i.positionWS), py = ddy(i.positionWS);
+                        float2 ux = dpdx.xy, uy = dpdy.xy;
+                        float det = ux.x * uy.y - ux.y * uy.x;
+                        float3 alongU = (px * uy.y - py * ux.y) * sign(det), alongV = (py * ux.x - px * uy.x) * sign(det);
+                        slopeWS = normalize(alongU + 1e-9) * slope.x + normalize(alongV + 1e-9) * slope.y;
+                    }
+                    else slopeWS = PATTERN_TO_WORLD(slope, false);
                     slopeWS -= normal * dot(normal, slopeWS);       // keep it along the surface
                     normal = normalize(normal - slopeWS * (relief * 0.5));
                 }
 
-                half smoothness = _Smoothness + (height - 0.5h) * _RoughVariation * 0.6h + patch * _RoughVariation * 0.4h;
+                half smoothness = _Smoothness + clothGloss + (height - 0.5h) * _RoughVariation * 0.6h + patch * _RoughVariation * 0.4h;
 
                 // Scanned surface: the real thing's colour, relief and gloss up close, around the
                 // material's own colour and gloss (so builders and runtime dyes still rule), fading
@@ -359,13 +431,16 @@ Shader "Mountain/Surface"
                 // Hollows in the grain see less sky; so do undersides and the inside of a crown.
                 half occlusion = saturate(1.0h - (0.5h - height) * relief * 0.6h);
                 occlusion *= lerp(1.0h, 0.35h + 0.65h * saturate((half)baseN.y * 0.5h + 0.5h), _Cavity);
+                occlusion *= foldShade;
 
-                // Snow lies where the face turns up enough, in drifts rather than a straight line.
+                // Snow lies where the face turns up enough, in drifts rather than a straight line,
+                // and thins naturally on sun-baked south-facing rock faces (midday winter sun ~ (+0.766, -0.643)).
                 half snow = 0.0h;
                 if (_SnowCover > 0.001h)
                 {
                     half threshold = lerp(1.02h, 0.3h, _SnowCover);
-                    half lie = (half)baseN.y + patch * 0.45h + (height - 0.5h) * 0.25h - threshold;
+                    half southThin = saturate((half)dot(baseN.xz, float2(0.766, -0.643))) * (1.0h - saturate((half)baseN.y * 1.15h)) * 0.28h;
+                    half lie = (half)baseN.y + patch * 0.45h + (height - 0.5h) * 0.25h - threshold - southThin;
                     snow = smoothstep(0.0h, 0.1h, lie);
                     // Melt-water darkens the wood or stone just past the snow's edge.
                     half wet = saturate(1.0h - abs(lie + 0.06h) * 20.0h) * (1.0h - snow);
@@ -381,6 +456,31 @@ Shader "Mountain/Surface"
                     occlusion = lerp(occlusion, 1.0h, snow);
                 }
 
+                // Snow beaten into cloth by a fall: clumps and crumbs held by the weave, so they stay on their
+                // place on the garment however it turns, get smaller as they drop off, and leave a fine dust round them.
+                if (_SnowStuck > 0.001h)
+                {
+                    half big = SAMPLE_TEXTURE2D(_SnowDriftMap, sampler_SnowDriftMap, i.uv * 3.1).r;
+                    half mid = SAMPLE_TEXTURE2D(_SnowGrainMap, sampler_SnowGrainMap, i.uv * 4.3 + 0.37).r;
+                    half fine = SAMPLE_TEXTURE2D(_SnowGrainMap, sampler_SnowGrainMap, i.uv * 15.0).r;
+                    half lump = big * 0.5h + mid * 0.34h + fine * 0.16h + (half)baseN.y * 0.04h;
+                    half edge = lerp(0.74h, 0.43h, _SnowStuck);
+                    half stuck = smoothstep(edge, edge + 0.045h, lump);
+                    half dust = smoothstep(edge - 0.13h, edge + 0.03h, lump) * (0.35h + 0.65h * fine) * 0.5h;
+                    // The clump stands off the cloth: its sides catch the light.
+                    float rise = smoothstep(edge, edge + 0.12h, lump) * 0.006 * saturate(1.0 - distanceToEye / 12.0);
+                    float3 px = ddx(i.positionWS), py = ddy(i.positionWS);
+                    float3 r1 = cross(py, baseN), r2 = cross(baseN, px);
+                    float det = dot(px, r1);
+                    float3 grad = sign(det) * (ddx(rise) * r1 + ddy(rise) * r2);
+                    normal = normalize(lerp(normal, normalize(abs(det) * baseN - grad + baseN * 1e-9), (float)stuck * 0.85));
+                    half3 white = _SnowColor.rgb * (0.86h + 0.16h * fine);
+                    albedo = lerp(albedo, white, max(stuck * 0.96h, dust));
+                    smoothness = lerp(smoothness, 0.18h, max(stuck, dust));
+                    metallic *= 1.0h - stuck;
+                    occlusion *= 1.0h - 0.35h * saturate(1.0h - abs(lump - edge + 0.02h) * 28.0h);
+                }
+
                 InputData inputData = (InputData)0;
                 inputData.positionWS = i.positionWS;
                 inputData.positionCS = i.positionCS;
@@ -392,6 +492,10 @@ Shader "Mountain/Surface"
                 inputData.shadowMask = half4(1, 1, 1, 1);
                 half2 terrain = TerrainLightAt(i.positionWS);
                 half3 sky = SampleSH(normal);
+                // Skin keeps its own warmth in the shade: the blood under it answers the blue of the sky, and the
+                // snow in front of a face throws the day's white back at it. Blue as it came, faces looked ill.
+                half warmSkin = saturate(_Scatter * (_ScatterColor.r - _ScatterColor.b) * 2.0h);
+                sky = lerp(sky, dot(sky, half3(0.3h, 0.5h, 0.2h)) * half3(1.16h, 0.99h, 0.90h), warmSkin);
                 inputData.bakedGI = sky * TerrainSkyShade(terrain.y);
 
                 // Specular anti-aliasing: where the normal turns a lot within one pixel (small
@@ -485,6 +589,23 @@ Shader "Mountain/Surface"
                 #endif
                 colour += surface.emission;
 
+                // Street lamps and lit windows: the same light the snow at their feet gets, on what stands
+                // in it, less the higher up it is, and less on what is turned to the sky.
+                half warmTime = max(saturate((half)_MountainNight), saturate((half)_TerrainSunMix.z * 0.58h));
+                if (warmTime > 0.01h && _VillageLightRect.z > 0.0)
+                {
+                    float2 vUV = (i.positionWS.xz + baseN.xz * 1.2 - _VillageLightRect.xy) * _VillageLightRect.zw;
+                    float above = i.positionWS.y - _VillageGroundY;
+                    if (all(vUV > 0.0) && all(vUV < 1.0) && above > -1.5 && above < 8.0)
+                    {
+                        half2 warm = SAMPLE_TEXTURE2D_LOD(_VillageLight, sampler_VillageLight, vUV, 0).rg;
+                        half reach = saturate(1.0h - (half)max(above - 2.5, 0.0) / 5.5h);
+                        half turned = 0.75h + 0.25h * (half)(above < 0.6 ? 1.0 : -normal.y);
+                        colour += surface.albedo * occlusion * (reach * turned * (1.0h - indoor))
+                                  * (half3(1.06h, 0.72h, 0.34h) * (warm.r * saturate((half)_MountainNight) * 0.34h) + half3(1.12h, 0.66h, 0.28h) * (warm.g * warmTime * 0.28h));
+                    }
+                }
+
                 half3 sunLight = mainLight.color * (mainLight.shadowAttenuation * mainLight.distanceAttenuation);
                 half nDotL = (half)dot(normal, mainLight.direction);
                 half3 albedoNow = surface.albedo;
@@ -540,13 +661,34 @@ Shader "Mountain/Surface"
             Cull [_Cull]
 
             HLSLPROGRAM
-            #pragma vertex ShadowPassVertex
+            #pragma vertex SwungShadowPassVertex
             #pragma fragment ShadowPassFragment
             #pragma multi_compile_instancing
             #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
             #pragma shader_feature_local _ALPHATEST_ON
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/SurfaceInput.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/Shaders/ShadowCasterPass.hlsl"
+            Varyings SwungShadowPassVertex(Attributes input, float4 folds : TEXCOORD3)
+            {
+                UNITY_SETUP_INSTANCE_ID(input);
+                input.positionOS.xyz = Swung(input.positionOS.xyz, input.normalOS, folds);
+                return ShadowPassVertex(input);
+            }
+            ENDHLSL
+        }
+
+        // How each thing moved since the last frame. Without it the temporal upscale took a rider for standing still
+        // and smeared them as soon as the camera moved along fast.
+        Pass
+        {
+            Name "MotionVectors"
+            Tags { "LightMode" = "MotionVectors" }
+            ColorMask RG
+            Cull [_Cull]
+            HLSLPROGRAM
+            #pragma shader_feature_local _ALPHATEST_ON
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/SurfaceInput.hlsl"
+            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/ObjectMotionVectors.hlsl"
             ENDHLSL
         }
 
@@ -559,12 +701,18 @@ Shader "Mountain/Surface"
             Cull [_Cull]
 
             HLSLPROGRAM
-            #pragma vertex DepthOnlyVertex
+            #pragma vertex SwungDepthOnlyVertex
             #pragma fragment DepthOnlyFragment
             #pragma multi_compile_instancing
             #pragma shader_feature_local _ALPHATEST_ON
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/SurfaceInput.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/Shaders/DepthOnlyPass.hlsl"
+            Varyings SwungDepthOnlyVertex(Attributes input, float3 normalOS : NORMAL, float4 folds : TEXCOORD3)
+            {
+                UNITY_SETUP_INSTANCE_ID(input);
+                input.position.xyz = Swung(input.position.xyz, normalOS, folds);
+                return DepthOnlyVertex(input);
+            }
             ENDHLSL
         }
 
@@ -576,15 +724,22 @@ Shader "Mountain/Surface"
             Cull [_Cull]
 
             HLSLPROGRAM
-            #pragma vertex DepthNormalsVertex
+            #pragma vertex SwungDepthNormalsVertex
             #pragma fragment DepthNormalsFragment
             #pragma multi_compile_instancing
             #pragma multi_compile_fragment _ _GBUFFER_NORMALS_OCT
             #pragma shader_feature_local _ALPHATEST_ON
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/SurfaceInput.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/Shaders/DepthNormalsPass.hlsl"
+            Varyings SwungDepthNormalsVertex(Attributes input, float4 folds : TEXCOORD3)
+            {
+                UNITY_SETUP_INSTANCE_ID(input);
+                input.positionOS.xyz = Swung(input.positionOS.xyz, input.normal, folds);
+                return DepthNormalsVertex(input);
+            }
             ENDHLSL
         }
     }
+    // Fallback for graphics cards without the features above.
     FallBack "Universal Render Pipeline/Lit"
 }

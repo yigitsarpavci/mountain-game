@@ -67,6 +67,21 @@ public class SnowConditionsTests
         Assert.Less(powder.Grip, groomed.Grip);
         Assert.Greater(powder.Plough, groomed.Plough);
         Assert.Greater(powder.Soft, 0.9f);
+        Assert.AreEqual(0f, groomed.Depth, 1e-5f);
+        Assert.Greater(powder.Depth, 0.5f);
+    }
+
+    [Test]
+    public void SnowpackDepthScalesWithPowderAndHardness()
+    {
+        Assert.AreEqual(0f, SnowConditions.PackDepth(0f, 0.5f), 1e-5f);
+        float offPiste = SnowConditions.PackDepth(MountainShape.OffPistePowder, 0.5f);
+        float backcountry = SnowConditions.PackDepth(1f, 0.5f);
+        float coldSoft = SnowConditions.PackDepth(1f, 0.1f);
+        float hardCrust = SnowConditions.PackDepth(1f, 0.9f);
+        Assert.Greater(offPiste, 0.4f);
+        Assert.Greater(backcountry, offPiste);
+        Assert.Greater(coldSoft, hardCrust);
     }
 
     [Test]

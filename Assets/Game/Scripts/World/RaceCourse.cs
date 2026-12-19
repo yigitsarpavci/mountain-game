@@ -38,11 +38,20 @@ namespace Mountain
     /// <summary>Where a course's gates stand: worked out from the run, the same in the editor and in play.</summary>
     public static class RaceGates
     {
-        public static string Title(CourseKind kind) => kind switch
+        public static string Title(CourseKind kind) => GameSettings.Lang == GameSettings.Language.English ? TitleEn(kind) : TitleTr(kind);
+
+        public static string TitleTr(CourseKind kind) => kind switch
         {
             CourseKind.Slalom => "Slalom",
             CourseKind.GiantSlalom => "Dev Slalom",
             _ => "Süper-G"
+        };
+
+        public static string TitleEn(CourseKind kind) => kind switch
+        {
+            CourseKind.Slalom => "Slalom",
+            CourseKind.GiantSlalom => "Giant Slalom",
+            _ => "Super-G"
         };
 
         /// <summary>Gate spacing and width as the disciplines have them, a little widened for a game.</summary>

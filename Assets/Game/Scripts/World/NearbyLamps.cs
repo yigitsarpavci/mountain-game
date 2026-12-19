@@ -17,24 +17,53 @@ namespace Mountain
         int[] nearest;
         float[] distance;
         float refresh;
+        bool wasOn;
 
         void Awake()
         {
-            nearest = new int[lights.Length];
-            distance = new float[lights.Length];
+            int count = lights != null ? lights.Length : 0;
+            nearest = new int[count];
+            distance = new float[count];
         }
 
         void LateUpdate()
         {
-            float night = environment.Current.Night;
-            bool on = night > 0.05f;
-            foreach (var lamp in lights)
+            if (!environment || lights == null || lights.Length == 0) return;
+            float glow = PisteLighting.LampGlow(environment.Current.Night);
+            bool on = glow > 0.005f;
+            var tint = PisteLighting.LampColor(glow);
+            float intensity = 140f * glow;
+            for (int i = 0; i < lights.Length; i++)
             {
-                if (lamp.enabled != on) lamp.enabled = on;
-                lamp.intensity = 140f * night;
+                var lamp = lights[i];
+                if (!lamp) continue;
+                bool active = on && (nearest == null || i >= nearest.Length || nearest[i] >= 0 || !wasOn);
+                if (lamp.enabled != active) lamp.enabled = active;
+                if (active)
+                {
+                    if (lamp.intensity != intensity) lamp.intensity = intensity;
+                    if (lamp.color != tint) lamp.color = tint;
+                }
             }
-            if (!on || (refresh -= Time.deltaTime) > 0f) return;
+            if (!on)
+            {
+                wasOn = false;
+                return;
+            }
+            // Snap immediately to the closest posts as soon as lamps begin fading on at dusk.
+            if (!wasOn)
+            {
+                wasOn = true;
+                refresh = 0f;
+            }
+            if (!rider || heads == null || heads.Length == 0 || (refresh -= Time.deltaTime) > 0f) return;
             refresh = 0.25f;
+
+            if (nearest == null || nearest.Length != lights.Length)
+            {
+                nearest = new int[lights.Length];
+                distance = new float[lights.Length];
+            }
 
             // Keep the closest few, in order, without allocating.
             for (int i = 0; i < nearest.Length; i++) { nearest[i] = -1; distance[i] = float.MaxValue; }
@@ -53,9 +82,15 @@ namespace Mountain
             }
             for (int i = 0; i < lights.Length; i++)
             {
-                if (nearest[i] < 0) continue;
+                var lamp = lights[i];
+                if (!lamp) continue;
+                if (nearest[i] < 0)
+                {
+                    lamp.enabled = false;
+                    continue;
+                }
                 var head = heads[nearest[i]];
-                lights[i].transform.SetPositionAndRotation(head, Quaternion.LookRotation(aims[nearest[i]] - head));
+                lamp.transform.SetPositionAndRotation(head, Quaternion.LookRotation(aims[nearest[i]] - head));
             }
         }
     }

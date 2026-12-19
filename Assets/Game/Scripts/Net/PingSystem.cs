@@ -204,7 +204,8 @@ namespace Mountain
             board.Prune(Time.unscaledTime);
 
             bool menuBusy = GameMenu.IsOpen || GameMenu.ClosedFrame == Time.frameCount
-                            || MapView.IsOpen || PrototypeHud.HelpOpen || InteractionSystem.MenuOpen;
+                            || MapView.IsOpen || PrototypeHud.HelpOpen || InteractionSystem.MenuOpen
+                            || RadialWheel.Busy;     // the right stick aims the pad wheel
             if (menuBusy) return;
 
             bool pressed = (Keyboard.current != null && Keyboard.current.tabKey.wasPressedThisFrame)
@@ -249,7 +250,7 @@ namespace Mountain
                 if (flat.sqrMagnitude < 1e-4f) flat = Vector3.forward;
                 flat.Normalize();
                 var ahead = origin + flat * FallbackAhead;
-                target = MountainShape.OnSnow(new Vector2(ahead.x, ahead.z));
+                target = SnowSurface.OnSnow(new Vector2(ahead.x, ahead.z));
             }
             PlaceAt(target);
         }
@@ -285,6 +286,42 @@ namespace Mountain
             return slot.Title;
         }
 
+        /// <summary>
+        /// Projects a screen point into the UI rect, clamping off-screen or behind-camera markers to the edge.
+        /// Mirrors coordinates only when z &lt; 0 (where perspective divide flips them), never for small positive z.
+        /// </summary>
+        public static bool ProjectIndicator(Vector3 screen, float screenHeight, float uiWidth, float uiHeight,
+                                            out float x, out float y, out string arrow)
+        {
+            float scale = screenHeight / uiHeight;
+            x = screen.x / scale;
+            y = (screenHeight - screen.y) / scale;
+            bool behind = screen.z < 0f;
+            bool offScreen = screen.z <= 0.05f || x < EdgeMarginX || x > uiWidth - EdgeMarginX
+                             || y < EdgeMarginY || y > uiHeight - EdgeMarginY;
+            arrow = null;
+            if (!offScreen) return false;
+            if (behind)
+            {
+                x = uiWidth - x;
+                y = uiHeight - y;
+            }
+            var center = new Vector2(uiWidth * 0.5f, uiHeight * 0.5f);
+            var dir = new Vector2(x - center.x, y - center.y);
+            if (dir.sqrMagnitude < 1e-4f) dir = Vector2.down;
+            float halfW = Mathf.Max(40f, uiWidth * 0.5f - EdgeMarginX);
+            float halfH = Mathf.Max(40f, uiHeight * 0.5f - EdgeMarginY);
+            float tx = Mathf.Abs(dir.x) > 1e-4f ? halfW / Mathf.Abs(dir.x) : float.MaxValue;
+            float ty = Mathf.Abs(dir.y) > 1e-4f ? halfH / Mathf.Abs(dir.y) : float.MaxValue;
+            float t = Mathf.Min(tx, ty);
+            x = center.x + dir.x * t;
+            y = center.y + dir.y * t;
+            arrow = Mathf.Abs(dir.x) >= Mathf.Abs(dir.y)
+                ? (dir.x < 0f ? "<" : ">")
+                : (dir.y < 0f ? "^" : "v");
+            return true;
+        }
+
         void OnGUI()
         {
             if (Event.current.type != EventType.Repaint) return;
@@ -300,7 +337,6 @@ namespace Mountain
 
             GUI.depth = 1;
             ui.Begin();
-            float scale = Screen.height / ui.Height;
             var own = FindRider();
             var measureFrom = own ? own.transform.position : eye.transform.position;
 
@@ -314,34 +350,7 @@ namespace Mountain
 
                 var beacon = entry.Position + Vector3.up * 1.4f;
                 var screen = eye.WorldToScreenPoint(beacon);
-                float x = screen.x / scale;
-                float y = (Screen.height - screen.y) / scale;
-                bool behind = screen.z <= 0.05f;
-                bool offScreen = behind || x < EdgeMarginX || x > ui.Width - EdgeMarginX
-                                 || y < EdgeMarginY || y > ui.Height - EdgeMarginY;
-
-                string arrow = null;
-                if (offScreen)
-                {
-                    if (behind)
-                    {
-                        x = ui.Width - x;
-                        y = ui.Height - y;
-                    }
-                    var center = new Vector2(ui.Width * 0.5f, ui.Height * 0.5f);
-                    var dir = new Vector2(x - center.x, y - center.y);
-                    if (dir.sqrMagnitude < 1e-4f) dir = Vector2.down;
-                    float halfW = Mathf.Max(40f, ui.Width * 0.5f - EdgeMarginX);
-                    float halfH = Mathf.Max(40f, ui.Height * 0.5f - EdgeMarginY);
-                    float tx = Mathf.Abs(dir.x) > 1e-4f ? halfW / Mathf.Abs(dir.x) : float.MaxValue;
-                    float ty = Mathf.Abs(dir.y) > 1e-4f ? halfH / Mathf.Abs(dir.y) : float.MaxValue;
-                    float t = Mathf.Min(tx, ty);
-                    x = center.x + dir.x * t;
-                    y = center.y + dir.y * t;
-                    arrow = Mathf.Abs(dir.x) >= Mathf.Abs(dir.y)
-                        ? (dir.x < 0f ? "<" : ">")
-                        : (dir.y < 0f ? "^" : "v");
-                }
+                bool offScreen = ProjectIndicator(screen, Screen.height, ui.Width, ui.Height, out float x, out float y, out string arrow);
 
                 float distance = Vector3.Distance(measureFrom, entry.Position);
                 int metres = distance < 100f ? Mathf.RoundToInt(distance) : Mathf.RoundToInt(distance / 10f) * 10;

@@ -18,6 +18,10 @@ namespace Mountain
         /// <summary>How loud this should be now, 0..1, before distance. 0 is silent.</summary>
         public float level;
         public bool ambience;
+        /// <summary>AudioMixer bus this voice routes into (Master/Music/SFX/Ambience/UI/Voice).</summary>
+        public AudioBus Bus { get; private set; } = AudioBus.SFX;
+        /// <summary>Optional low-pass ceiling for this voice (Hz), e.g. for distant low-frequency motor hum.</summary>
+        public float maxCutoffHz = 21000f;
 
         AudioSource source;
         AudioLowPassFilter dull;
@@ -31,6 +35,14 @@ namespace Mountain
         static float earDue;
         static bool earIndoors;
 
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics()
+        {
+            ear = null;
+            earDue = 0f;
+            earIndoors = false;
+        }
+
         static Transform Ear()
         {
             if (!ear || !ear.gameObject.activeInHierarchy)
@@ -38,7 +50,7 @@ namespace Mountain
                 var listener = FindAnyObjectByType<AudioListener>();
                 ear = listener ? listener.transform : null;
             }
-            if (ear && Time.unscaledTime >= earDue)
+            if (ear && (Time.unscaledTime >= earDue || earDue - Time.unscaledTime > 1f))
             {
                 earDue = Time.unscaledTime + 0.2f;
                 earIndoors = IndoorArea.At(ear.position);
@@ -47,7 +59,7 @@ namespace Mountain
         }
 
         public static Voice3D Make(string name, Transform parent, Vector3 local, AudioClip clip, float decibels,
-                                   bool loop = true, bool ambience = false)
+                                   bool loop = true, bool ambience = false, AudioBus? bus = null)
         {
             var go = new GameObject(name);
             go.transform.SetParent(parent, false);
@@ -57,15 +69,18 @@ namespace Mountain
             source.clip = clip;
             source.loop = loop;
             source.spatialBlend = 1f;
-            source.dopplerLevel = 0.4f;
+            source.dopplerLevel = 0f;   // the camera teleports (start, respawn, stations): doppler made it roar like a jet
             source.spread = 25f;
             source.rolloffMode = AudioRolloffMode.Logarithmic;
             source.priority = Mathf.Clamp(Mathf.RoundToInt(250f - decibels * 1.5f), 40, 220);
             source.volume = 0f;
+            var resolvedBus = bus ?? AudioRouting.InferBus(name, ambience);
+            AudioRouting.Route(source, resolvedBus);
             var voice = go.AddComponent<Voice3D>();
             voice.source = source;
             voice.loops = loop;
             voice.ambience = ambience;
+            voice.Bus = resolvedBus;
             voice.dull = go.AddComponent<AudioLowPassFilter>();
             voice.Strength(decibels);
             return voice;
@@ -90,12 +105,40 @@ namespace Mountain
         static void CopySettings(AudioSource from, AudioSource to)
         {
             to.spatialBlend = from.spatialBlend;
-            to.dopplerLevel = from.dopplerLevel;
+            to.dopplerLevel = 0f;
             to.spread = from.spread;
             to.rolloffMode = from.rolloffMode;
             to.priority = from.priority;
             to.minDistance = from.minDistance;
             to.maxDistance = from.maxDistance;
+            to.outputAudioMixerGroup = from.outputAudioMixerGroup;
+        }
+
+        public const float SettleSeconds = 1.5f;
+
+        /// <summary>
+        /// Effective low-pass cutoff (Hz) and gain (0..1) for a 3D world voice given distance,
+        /// room separation and ambient muffling (snowfall, deep snow, gondola cabin, helmet).
+        /// </summary>
+        public static void EffectiveMuffle(float distance, bool wallBetween, bool bothIndoors,
+                                           float envCutoffHz, float envGain,
+                                           out float cutoffHz, out float gain)
+        {
+            if (wallBetween)
+            {
+                cutoffHz = 750f;
+                gain = 0.18f;
+                return;
+            }
+            float airCutoff = Mathf.Clamp(21000f / (1f + Mathf.Max(0f, distance) / 45f), 900f, 21000f);
+            if (bothIndoors)
+            {
+                cutoffHz = airCutoff;
+                gain = 1f;
+                return;
+            }
+            cutoffHz = Mathf.Min(airCutoff, Mathf.Clamp(envCutoffHz, 900f, 21000f));
+            gain = Mathf.Clamp01(envGain);
         }
 
         void MakeShots()
@@ -110,6 +153,7 @@ namespace Mountain
                 shot.playOnAwake = false;
                 shot.loop = false;
                 CopySettings(source, shot);
+                AudioRouting.Route(shot, Bus);
                 shots[i] = shot;
                 shotDull[i] = go.AddComponent<AudioLowPassFilter>();
             }
@@ -141,11 +185,14 @@ namespace Mountain
             }
         }
 
-        float Setting => ambience ? GameSettings.Ambience : GameSettings.Effects;
+        float Setting => AudioRouting.SourceScale(Bus, source);
 
         /// <summary>One stroke from here.</summary>
         public void Once(AudioClip clip, float volume = 1f, float pitch = 1f)
         {
+            // The first moments after a load: chairs, cabins and the camera still sit at the world
+            // origin before they are laid out, so every lift "passed" right at the ear at once (a roar).
+            if (Time.timeSinceLevelLoad < SettleSeconds) return;
             var listener = Ear();
             if (!clip || !listener) return;
             float d = Vector3.Distance(listener.position, transform.position);
@@ -163,10 +210,12 @@ namespace Mountain
             var shot = shots[pick];
             shotDull[pick].cutoffFrequency = dull.cutoffFrequency;
             shot.clip = clip;
-            shot.volume = Mathf.Clamp01(volume) * Setting * (indoors != earIndoors ? 0.18f : 1f);
+            shot.volume = Mathf.Clamp01(volume) * Setting * muffleGain;
             shot.pitch = pitch;
             shot.Play();
         }
+
+        float muffleGain = 1f;
 
         void Muffle(float distance, bool now)
         {
@@ -175,17 +224,20 @@ namespace Mountain
                 wallDue = Time.unscaledTime + 0.3f + Random.value * 0.2f;
                 indoors = IndoorArea.At(transform.position);
             }
-            // Air and snow take the highs first; a wall takes nearly all of them.
-            float cutoff = indoors != earIndoors ? 750f : Mathf.Clamp(21000f / (1f + distance / 45f), 900f, 21000f);
+            var env = AcousticEnvironment.Current;
+            EffectiveMuffle(distance, indoors != earIndoors, indoors && earIndoors,
+                            env.WorldCutoffHz, env.WorldGain, out float cutoff, out float gain);
+            cutoff = Mathf.Min(cutoff, Mathf.Clamp(maxCutoffHz, 200f, 21000f));
             // A loop glides to it (stepping through a door would otherwise snap the tone);
             // a single stroke takes it at once.
-            dull.cutoffFrequency = now ? cutoff
-                : Mathf.Lerp(dull.cutoffFrequency, cutoff, 1f - Mathf.Exp(-10f * Time.unscaledDeltaTime));
+            float k = 1f - Mathf.Exp(-10f * Time.unscaledDeltaTime);
+            dull.cutoffFrequency = now ? cutoff : Mathf.Lerp(dull.cutoffFrequency, cutoff, k);
+            muffleGain = now ? gain : Mathf.Lerp(muffleGain, gain, k);
         }
 
         void Update()
         {
-            if (!loops || AudioListener.pause) return;
+            if (!loops || AudioListener.pause || Time.timeSinceLevelLoad < SettleSeconds) return;
             var listener = Ear();
             if (!listener) return;
             if (hasPending && (!source.isPlaying || source.volume < 0.002f))
@@ -200,7 +252,7 @@ namespace Mountain
             bool near = !hasPending && level * reach / Mathf.Max(reach, d) >= Faintest;
             if (!near && !source.isPlaying) return;
             Muffle(d, false);
-            float wanted = near ? Mathf.Clamp01(level) * Setting * (indoors != earIndoors ? 0.18f : 1f) : 0f;
+            float wanted = near ? Mathf.Clamp01(level) * Setting * muffleGain : 0f;
             source.volume = Mathf.Lerp(source.volume, wanted, 1f - Mathf.Exp(-6f * Time.deltaTime));
             if (near && !source.isPlaying)
             {

@@ -12,7 +12,8 @@ namespace Mountain.EditorTools
         const float ChunkMetres = 96f;
         const int ChunksPerBlock = 2;                   // drawn together, a block this many chunks each way
         const int FarCells = 6;                         // 16 m cells, for ground seen from far off
-        const float GroundDetail = 430f;                // m: beyond this the coarse ground is drawn
+        const int OuterBlocks = 4;                      // and this many blocks each way beyond the ski area
+        const float GroundDetail = 640f;                // m: beyond this the coarse ground is drawn
         const float Skirt = 5f;                         // m: hung under a block's edge, to hide the join
         const float MarkerCell = 96f, MarkersSeen = 420f;   // m: beyond that a 10 cm pole is lost in the haze
         static int ChunksX => Mathf.RoundToInt((MountainShape.Map.MaxX - MountainShape.Map.MinX) / ChunkMetres);
@@ -52,7 +53,12 @@ namespace Mountain.EditorTools
             if (IsFine(cx, cz)) return CellsPerChunk * Finer;
             var map = MountainShape.Map;
             float x = map.MinX + (cx + 0.5f) * ChunkSizeX, z = map.MinZ + (cz + 0.5f) * ChunkSizeZ;
-            return map.EdgeDistance(x, z) > map.Boundary + ChunkMetres ? CellsPerChunk / 3 : CellsPerChunk;
+            if (map.EdgeDistance(x, z) <= map.Boundary + ChunkMetres) return CellsPerChunk;
+            // Keep the heli-ski massif's outer faces crisp (8 m cells, visual only: no collider)
+            // while distant outer flat chunks stay light (16 m cells). Both 12 and 6 divide 24
+            // (and 6 divides 12) evenly so adjacent chunk edges stitch with zero cracks.
+            if (map.Heli != null && map.Heli.MassifWeight(x, z) > 0.08f) return CellsPerChunk / 2;
+            return CellsPerChunk / 4;
         }
 
         /// <summary>An orange safety net all round the edge of the ski area.</summary>
@@ -185,7 +191,9 @@ namespace Mountain.EditorTools
                 var normals = new Vector3[side * side];
                 var uvs = new Vector2[side * side];
                 var groom = new Vector2[side * side];       // where the piste machine has been
-                for (int r = 0; r < side; r++)
+                // Only reads the map, so the rows can be worked out side by side.
+                System.Threading.Tasks.Parallel.For(0, side, r =>
+                {
                 for (int c = 0; c < side; c++)
                 {
                     float x = x0 + c * cellX, z = z0 + r * cellZ;
@@ -208,10 +216,15 @@ namespace Mountain.EditorTools
                     }
                     int i = r * side + c;
                     vertices[i] = new Vector3(x, y, z);
-                    normals[i] = MountainShape.Normal(x, z, cells > CellsPerChunk ? 0.5f : 1.5f);
-                    uvs[i] = new Vector2(x, z) / textureTile;
+                    // Measured over about the square itself (the larger one on a shared edge): over less, the points
+                    // along a sharp brow fall on its flat or its steep side by turns, and rock shows there as saw teeth.
+                    float square = Mathf.Max(cellX, cellZ) * cells / Mathf.Min(cells, Mathf.Min(along, across));
                     groom[i] = MountainShape.Grooming(x, z);
+                    // Groomed features keep their crisp lips; wild ground and its cliffs are measured wider.
+                    normals[i] = MountainShape.Normal(x, z, square < 1.5f ? Mathf.Lerp(2f, 0.5f, groom[i].x * 4f) : square * 0.75f);
+                    uvs[i] = new Vector2(x, z) / textureTile;
                 }
+                });
 
                 var mesh = new Mesh { name = $"Chunk {cx} {cz}", vertices = vertices, normals = normals, uv = uvs, uv2 = groom, triangles = Triangles(cells) };
                 mesh.RecalculateBounds();
@@ -238,6 +251,18 @@ namespace Mountain.EditorTools
                 go.transform.SetParent(parent, false);
                 go.AddComponent<MeshCollider>().sharedMesh = mesh;
             }
+
+            // Country nobody can get near is coarse all over: it is drawn in far bigger pieces.
+            var outer = new Dictionary<(int, int), (List<CombineInstance> chunks, bool played)>();
+            foreach (var key in new List<(int, int)>(blocks.Keys))
+            {
+                if (blocks[key].played) continue;
+                var big = (10000 + key.Item1 / OuterBlocks, 10000 + key.Item2 / OuterBlocks);
+                if (!outer.TryGetValue(big, out var all)) outer[big] = all = (new List<CombineInstance>(), false);
+                all.chunks.AddRange(blocks[key].chunks);
+                blocks.Remove(key);
+            }
+            foreach (var pair in outer) blocks[pair.Key] = pair.Value;
 
             foreach (var pair in blocks)
             {
@@ -357,9 +382,10 @@ namespace Mountain.EditorTools
         {
             MountainShape.PisteAt(x, z, out float onPiste);
             return onPiste > 0.02f || MountainShape.LiftCorridor(x, z) > 0.02f
-                   || (new Vector2(x, z) - MountainShape.Map.Village).magnitude < MountainShape.Map.VillageRadius + 25f
+                   || (new Vector2(x, z) - MountainShape.Map.SiteNear(new Vector2(x, z)).At).magnitude < MountainShape.Map.SiteNear(new Vector2(x, z)).Radius + 25f
                    || (new Vector2(x, z) - MountainShape.Map.Helipad).magnitude < 26f
-                   || (new Vector2(x, z) - MountainShape.Map.HeliDrop).magnitude < 22f;
+                   || (new Vector2(x, z) - MountainShape.Map.HeliDrop).magnitude < 22f
+                   || Cliffs.InClearZone(x, z);
         }
 
         /// <summary>Spruce meshes drawn instanced near the eye (TreeInstancer) instead of fused.</summary>
@@ -437,22 +463,24 @@ namespace Mountain.EditorTools
             // there is wooded (ForestCover, which the map paints by too): packed close and tall in
             // the heart of a wood, further apart and younger at its ragged edge, the odd loner out
             // on the open snow. Each stand is mostly of one kind, changing slowly across the hill.
-            int budget = Mathf.RoundToInt(9000f * wider);       // as many as before: the frame rate stays where it was
-            for (int attempt = 0; attempt < 420000 * wider && placed < budget; attempt++)
+            int budget = Mathf.RoundToInt(11500f * wider);
+            for (int attempt = 0; attempt < 520000 * wider && placed < budget; attempt++)
             {
                 float x = Range(minX, maxX), z = Range(minZ, maxZ);
                 if (!MountainShape.Map.Treeline(x, z)) continue;
                 float d = ForestCover.At(x, z);
                 double roll = random.NextDouble();
-                bool loner = d < 0.05f && roll < 0.012;
+                bool loner = d < 0.05f && roll < 0.014;
                 if (!loner && roll > d) continue;
                 float stand = Mathf.PerlinNoise(x * 0.0047f + 71.3f, z * 0.0047f + 13.9f);
                 int mainKind = stand < 0.42f ? 1 : stand < 0.6f ? 0 : 2;
                 int kind = random.NextDouble() < 0.8 ? mainKind : random.Next(3);
-                float size = loner ? Range(0.75f, 1.3f)
-                           : random.NextDouble() < 0.3f * (1f - d) ? Range(0.3f, 0.6f)          // saplings at the edges
-                           : Mathf.Lerp(0.7f, 1.25f, d) * Range(0.8f, 1.2f);
-                Plant(x, z, size, kind, loner ? 0f : Mathf.Lerp(7f, 3f, d));
+                // Near the upper treeline trees stunt into wind-shaped subalpine krummholz.
+                float krummholz = (!MountainShape.Map.Treeline(x, z - 45f) || !MountainShape.Map.Treeline(x + 45f, z)) ? 0.72f : 1f;
+                float size = (loner ? Range(0.65f, 1.25f)
+                            : random.NextDouble() < 0.3f * (1f - d) ? Range(0.32f, 0.62f)          // saplings at the edges
+                            : Mathf.Lerp(0.72f, 1.28f, d) * Range(0.8f, 1.2f)) * krummholz;
+                Plant(x, z, size, kind, loner ? 0f : Mathf.Lerp(6.8f, 2.8f, d));
             }
         }
 
@@ -548,11 +576,12 @@ namespace Mountain.EditorTools
 
             // 2. A few felled firewood stumps along the treeline edge outside the village.
             var map = MountainShape.Map;
+            foreach (var site in map.Sites)
             for (int i = 0; i < 48; i++)
             {
                 float a = Range(0f, Mathf.PI * 2f);
-                float r = map.VillageRadius + Range(26f, 52f);
-                Place(map.Village.x + Mathf.Cos(a) * r, map.Village.y + Mathf.Sin(a) * r, Range(0.9f, 1.35f));
+                float r = site.Radius + Range(26f, 52f);
+                Place(site.At.x + Mathf.Cos(a) * r, site.At.y + Mathf.Sin(a) * r, Range(0.9f, 1.35f));
             }
 
             // 3. Natural scatter in forest glades across the playable area.
@@ -572,45 +601,239 @@ namespace Mountain.EditorTools
             var rocks = scanned.Length > 0 ? scanned : new[] { fallback };
             var parent = new GameObject("Rocks").transform;
             var random = new System.Random(23);
+            var map = MountainShape.Map;
             float Range(float a, float b) => a + (float)random.NextDouble() * (b - a);
+
+            void SpawnRock(Vector2 at, float sx, float sy, float sz, float sinkFrac, bool withCollider, bool castShadows)
+            {
+                var slope = MountainShape.Normal(at.x, at.y);
+                var go = new GameObject("Rock");
+                go.transform.SetParent(parent);
+                // Bedded along the slope and sunk deep enough that downhill edges never overhang air.
+                go.transform.position = MountainShape.OnSnow(at) - slope * (sy * sinkFrac);
+                go.transform.rotation = Quaternion.FromToRotation(Vector3.up, slope)
+                                        * Quaternion.Euler(Range(-12f, 12f), Range(0f, 360f), Range(-12f, 12f));
+                go.transform.localScale = new Vector3(sx, sy, sz);
+                var rock = rocks[random.Next(rocks.Length)];
+                go.AddComponent<MeshFilter>().sharedMesh = rock;
+                var mr = go.AddComponent<MeshRenderer>();
+                mr.sharedMaterial = stone;
+                if (!castShadows) mr.shadowCastingMode = ShadowCastingMode.Off;
+                if (withCollider)
+                {
+                    // Box fitted to the scan's bounds: the scans exceed PhysX's 256-polygon
+                    // convex limit (warning spam on every scene load) and a static rock needs no hull.
+                    var collider = go.AddComponent<BoxCollider>();
+                    collider.center = rock.bounds.center;
+                    collider.size = rock.bounds.size * 0.85f;
+                    go.AddComponent<Obstacle>();
+                }
+            }
 
             int placed = 0;
             float reach = MountainShape.PlayEdge - 30f;
-            float minX = -reach - MountainShape.Map.WestExtra, maxX = reach + MountainShape.Map.EastExtra;
-            float minZ = -reach - MountainShape.Map.SouthExtra, maxZ = reach + MountainShape.Map.NorthExtra;
+            float minX = -reach - map.WestExtra, maxX = reach + map.EastExtra;
+            float minZ = -reach - map.SouthExtra, maxZ = reach + map.NorthExtra;
             float wider = (maxX - minX) * (maxZ - minZ) / ((maxX + reach) * 2f * reach);
-            for (int attempt = 0; attempt < 36000 * wider && placed < 760 * wider; attempt++)
+
+            // 1. General alpine boulder & outcrop scatter across off-piste snow.
+            int scatterLimit = Mathf.RoundToInt(780f * wider);
+            for (int attempt = 0; attempt < 38000 * wider && placed < scatterLimit; attempt++)
             {
                 float x = Range(minX, maxX), z = Range(minZ, maxZ);
-                if (new Vector2(x - MountainShape.Map.Spawn.x, z - MountainShape.Map.Spawn.y).sqrMagnitude < 3600f) continue;
-                // Outcrops: a large boulder with a few smaller ones tumbled beside it.
-                int group = random.NextDouble() < 0.45 ? random.Next(2, 5) : 1;
-                float size = Range(0.9f, 3f);
-                for (int i = 0; i < group && placed < 640 * wider; i++)
+                if (new Vector2(x - map.Spawn.x, z - map.Spawn.y).sqrMagnitude < 3600f) continue;
+                int group = random.NextDouble() < 0.48 ? random.Next(2, 5) : 1;
+                float size = Range(0.95f, 3.2f);
+                for (int i = 0; i < group && placed < scatterLimit; i++)
                 {
                     float s = i == 0 ? size : size * Range(0.25f, 0.55f);
                     var at = i == 0 ? new Vector2(x, z)
                         : new Vector2(x, z) + new Vector2(Range(-1f, 1f), Range(-1f, 1f)).normalized * (size * 1.5f + s);
                     if (Occupied(at.x, at.y) || !Occupancy.Free(at, s * 1.25f)) continue;
                     Occupancy.Claim(at, s * 1.25f);
-
-                    var go = new GameObject("Rock");
-                    go.transform.SetParent(parent);
-                    // Bedded along the slope and sunk a little, so it grows out of the snow instead
-                    // of sitting on it: set level on a slope, its downhill edge would hang in the air.
-                    var slope = MountainShape.Normal(at.x, at.y);
-                    go.transform.position = MountainShape.OnSnow(at) - slope * (s * 0.2f);
-                    go.transform.rotation = Quaternion.FromToRotation(Vector3.up, slope)
-                                            * Quaternion.Euler(Range(-10f, 10f), Range(0f, 360f), Range(-10f, 10f));
-                    go.transform.localScale = new Vector3(s * Range(0.8f, 1.4f), s * Range(0.55f, 1f), s);
-                    var rock = rocks[random.Next(rocks.Length)];
-                    go.AddComponent<MeshFilter>().sharedMesh = rock;
-                    go.AddComponent<MeshRenderer>().sharedMaterial = stone;
-                    var collider = go.AddComponent<MeshCollider>();
-                    collider.sharedMesh = rock;
-                    collider.convex = true;
-                    go.AddComponent<Obstacle>();
+                    float edge = map.EdgeDistance(at.x, at.y);
+                    SpawnRock(at, s * Range(0.8f, 1.4f), s * Range(0.55f, 1f), s, 0.24f,
+                              edge <= map.Boundary + 25f, edge <= map.Boundary + 60f);
                     placed++;
+                }
+            }
+
+            // 2. Steep-face rock bands & cliff crags on steep mountain faces (horns, headwalls, couloir walls).
+            int bandPlaced = 0, bandLimit = Mathf.RoundToInt(520f * wider);
+            for (int attempt = 0; attempt < 34000 * wider && bandPlaced < bandLimit; attempt++)
+            {
+                float x = Range(minX, maxX), z = Range(minZ, maxZ);
+                if (new Vector2(x - map.Spawn.x, z - map.Spawn.y).sqrMagnitude < 4200f) continue;
+                var slope = MountainShape.Normal(x, z);
+                if (slope.y > 0.81f) continue;      // only steep faces & cliff bands
+                if (Occupied(x, z)) continue;
+
+                // Place a layered rock-band rib: 2-5 wide crag slabs hugging the contour plus tumbled talus.
+                var contour = new Vector2(-slope.z, slope.x);
+                if (contour.sqrMagnitude < 1e-4f) continue;
+                contour.Normalize();
+                var downhill = new Vector2(slope.x, slope.z).normalized;
+                int slabs = random.Next(2, 6);
+                float baseSize = Range(2.2f, 5.4f);
+                for (int i = 0; i < slabs && bandPlaced < bandLimit; i++)
+                {
+                    float along = (i - (slabs - 1) * 0.5f) * baseSize * Range(1.1f, 1.65f);
+                    float drop = Range(-1.2f, 2.2f);
+                    var at = new Vector2(x, z) + contour * along + downhill * drop;
+                    float s = baseSize * (i == 0 ? 1f : Range(0.55f, 0.95f));
+                    if (Occupied(at.x, at.y) || !Occupancy.Free(at, s * 1.15f)) continue;
+                    Occupancy.Claim(at, s * 1.15f);
+                    float edge = map.EdgeDistance(at.x, at.y);
+                    SpawnRock(at, s * Range(1.1f, 1.75f), s * Range(0.65f, 1.15f), s * Range(0.85f, 1.35f),
+                              0.32f, edge <= map.Boundary + 25f, edge <= map.Boundary + 60f);
+                    bandPlaced++;
+                }
+            }
+
+            // 3. Heli-ski massif crags: summit ridge rocks, sub-peak horns, couloir spines & outer rock faces.
+            if (map.Heli != null)
+            {
+                var heli = map.Heli;
+                int heliPlaced = 0;
+                const int heliLimit = 360;
+                for (int attempt = 0; attempt < 18000 && heliPlaced < heliLimit; attempt++)
+                {
+                    float ang = Range(0f, Mathf.PI * 2f);
+                    float rad = Mathf.Sqrt(Range(0f, 1f)) * 960f;
+                    var at = heli.PeakAt + new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * rad;
+                    if (at.x < map.MinX + 40f || at.x > map.MaxX - 40f || at.y < map.MinZ + 40f || at.y > map.MaxZ - 40f) continue;
+                    // Keep the helicopter landing pad and approach completely clear.
+                    if ((at - map.HeliDrop).sqrMagnitude < 40f * 40f) continue;
+                    if (Occupied(at.x, at.y)) continue;
+
+                    var slope = MountainShape.Normal(at.x, at.y);
+                    bool onCrest = (at - heli.PeakAt).magnitude < 160f || (at - heli.NorthPeak).magnitude < 160f
+                                   || (at - heli.SouthPeak).magnitude < 160f || (at - heli.EastButtress).magnitude < 170f;
+                    if (!onCrest && slope.y > 0.80f) continue;
+
+                    float edge = map.EdgeDistance(at.x, at.y);
+                    bool playable = edge <= map.Boundary + 20f;
+                    float s = playable ? Range(1.5f, 4.2f) : Range(3.2f, 8.8f);
+                    if (!Occupancy.Free(at, s * 1.15f)) continue;
+                    Occupancy.Claim(at, s * 1.15f);
+                    SpawnRock(at, s * Range(1.0f, 1.6f), s * Range(0.7f, 1.25f), s * Range(0.85f, 1.4f),
+                              0.34f, playable, playable);
+                    heliPlaced++;
+                }
+            }
+
+            // 4. Jumpable cliff rock walls (rock_face_01.fbx embedded into each cliff step + flanking buttresses).
+            BuildCliffFaces(parent, folder, stone, rocks, random);
+        }
+
+        static void BuildCliffFaces(Transform parent, string folder, Material stone, Mesh[] boulders, System.Random random)
+        {
+            float Range(float a, float b) => a + (float)random.NextDouble() * (b - a);
+            var cliffFaces = RockModels.LoadCliffFaces(folder);
+
+            foreach (var cliff in Cliffs.Current)
+            {
+                var ice = IceWallBuilder.On(cliff);
+                foreach (var (iceAt, iceHalf) in ice) IceWallBuilder.Build(parent, folder, cliff, iceAt, iceHalf, boulders, random);
+                float faceSpan = Cliffs.FaceSpan(cliff);
+                var faceForward = new Vector3(cliff.Direction.x, 0f, cliff.Direction.y);
+                var baseRot = Quaternion.LookRotation(faceForward, Vector3.up);
+
+                // Tiled rock_face_01 slabs across the cliff width, tilted slightly outward for a
+                // vertical/overhanging rock wall while staying cleanly below the snow rollover lip.
+                float spanWidth = cliff.HalfWidth * 2f + 4.5f;
+                float panelW = Mathf.Clamp(cliff.Height * 1.15f, 7.5f, 15.5f);
+                int panels = Mathf.Max(2, Mathf.CeilToInt(spanWidth / (panelW * 0.74f)));
+                for (int i = 0; i < panels; i++)
+                {
+                    float u = Mathf.Lerp(-cliff.HalfWidth - 1.4f, cliff.HalfWidth + 1.4f, panels > 1 ? i / (float)(panels - 1) : 0.5f);
+                    if (IceWallBuilder.Covers(ice, u, panelW * 0.22f)) continue;
+                    var lipAt = Cliffs.LipPoint(cliff, u, 0.2f);
+                    var footAt = Cliffs.LipPoint(cliff, u, faceSpan + 0.6f);
+                    float lipY = MountainShape.Height(lipAt.x, lipAt.y);
+                    float footY = MountainShape.Height(footAt.x, footAt.y);
+                    float rockTop = lipY - 0.48f;
+                    float rockBot = footY - 1.15f;
+                    float rockH = Mathf.Max(3.0f, rockTop - rockBot);
+
+                    var midXZ = Cliffs.LipPoint(cliff, u, faceSpan * 0.44f);
+                    var pos = new Vector3(midXZ.x, (rockTop + rockBot) * 0.5f, midXZ.y)
+                            + faceForward * Range(0.25f, 0.65f);
+                    var rot = baseRot * Quaternion.Euler(Range(-10.5f, -5.5f), Range(-5.5f, 5.5f), Range(-3.5f, 3.5f));
+
+                    var go = new GameObject("Cliff Face");
+                    go.transform.SetParent(parent);
+                    go.transform.SetPositionAndRotation(pos, rot);
+                    if (cliffFaces.Length > 0)
+                    {
+                        var cliffFace = cliffFaces[random.Next(cliffFaces.Length)];
+                        float depth = Mathf.Clamp(faceSpan * 1.15f + 1.5f, 3.2f, 6.8f);
+                        go.transform.localScale = new Vector3(panelW * 0.55f, rockH * 0.52f, depth);
+                        go.AddComponent<MeshFilter>().sharedMesh = cliffFace;
+                    }
+                    else
+                    {
+                        go.transform.localScale = new Vector3(panelW * 0.52f, rockH * 0.58f, faceSpan * 0.9f + 1.2f);
+                        go.AddComponent<MeshFilter>().sharedMesh = boulders[random.Next(boulders.Length)];
+                    }
+                    go.AddComponent<MeshRenderer>().sharedMaterial = stone;
+                }
+
+                // Layered crag shelves embedded into the mid-lower face for bold 3D rock relief
+                // (strictly below the takeoff lip, visual-only so jumpers never snag a convex hull).
+                int crags = Mathf.Max(3, Mathf.RoundToInt(cliff.HalfWidth * 0.45f));
+                for (int i = 0; i < crags; i++)
+                {
+                    float u = Mathf.Lerp(-cliff.HalfWidth * 0.92f, cliff.HalfWidth * 0.92f, crags > 1 ? i / (float)(crags - 1) : 0.5f)
+                            + Range(-1.2f, 1.2f);
+                    if (IceWallBuilder.Covers(ice, u, 1.5f)) continue;
+                    var lipAt = Cliffs.LipPoint(cliff, u, 0.25f);
+                    var footAt = Cliffs.LipPoint(cliff, u, faceSpan + 0.5f);
+                    float lipY = MountainShape.Height(lipAt.x, lipAt.y);
+                    float footY = MountainShape.Height(footAt.x, footAt.y);
+                    float drop = Mathf.Max(2.5f, lipY - footY);
+                    float y = Mathf.Lerp(footY + 0.4f, lipY - Mathf.Max(1.3f, drop * 0.28f), Range(0.15f, 0.85f));
+                    var midXZ = Cliffs.LipPoint(cliff, u, faceSpan * Range(0.28f, 0.62f));
+                    float s = Mathf.Clamp(drop * Range(0.20f, 0.34f), 1.4f, 4.8f);
+                    var go = new GameObject("Cliff Crag");
+                    go.transform.SetParent(parent);
+                    go.transform.position = new Vector3(midXZ.x, y, midXZ.y);
+                    go.transform.rotation = baseRot * Quaternion.Euler(Range(-14f, 14f), Range(0f, 360f), Range(-14f, 14f));
+                    go.transform.localScale = new Vector3(s * Range(1.1f, 1.65f), s * Range(0.65f, 1.15f), s * Range(0.85f, 1.25f));
+                    go.AddComponent<MeshFilter>().sharedMesh = boulders[random.Next(boulders.Length)];
+                    go.AddComponent<MeshRenderer>().sharedMaterial = stone;
+                }
+
+                // Flanking solid boulder buttresses framing both ends of the cliff band so the
+                // open rock_face_01 edges stay hidden from every side view.
+                foreach (float side in new[] { -1f, 1f })
+                {
+                    int wings = cliff.Height >= 15f ? 5 : 3;
+                    for (int w = 0; w < wings; w++)
+                    {
+                        float t = w / (float)Mathf.Max(1, wings - 1);
+                        float u = side * (cliff.HalfWidth + 1.6f + t * (5.5f + cliff.Height * 0.26f));
+                        float along = Mathf.Lerp(faceSpan * 0.35f, faceSpan + 1.8f, t) + Range(-0.9f, 0.9f);
+                        var at = Cliffs.LipPoint(cliff, u, along);
+                        float s = Mathf.Lerp(Mathf.Clamp(cliff.Height * 0.34f, 2.0f, 5.8f), 1.6f, t) * Range(0.85f, 1.2f);
+                        var slope = MountainShape.Normal(at.x, at.y);
+                        var go = new GameObject("Cliff Buttress");
+                        go.transform.SetParent(parent);
+                        go.transform.position = MountainShape.OnSnow(at) - slope * (s * 0.35f);
+                        go.transform.rotation = Quaternion.FromToRotation(Vector3.up, slope)
+                                              * Quaternion.Euler(Range(-12f, 12f), Range(0f, 360f), Range(-12f, 12f));
+                        go.transform.localScale = new Vector3(s * Range(1.1f, 1.55f), s * Range(0.75f, 1.25f), s * Range(0.95f, 1.35f));
+                        var rock = boulders[random.Next(boulders.Length)];
+                        go.AddComponent<MeshFilter>().sharedMesh = rock;
+                        go.AddComponent<MeshRenderer>().sharedMaterial = stone;
+                        if (Mathf.Abs(u) >= cliff.HalfWidth + 3.0f)
+                        {
+                            var col = go.AddComponent<BoxCollider>();
+                            col.center = rock.bounds.center;
+                            col.size = rock.bounds.size * 0.85f;
+                            go.AddComponent<Obstacle>();
+                        }
+                    }
                 }
             }
         }
@@ -630,7 +853,7 @@ namespace Mountain.EditorTools
                 {
                     var centre = piste.PointAt(distance);
                     var d = piste.DirectionAt(distance);
-                    var at = centre + new Vector2(d.y, -d.x) * (edge * (piste.HalfWidth - 2f));
+                    var at = centre + new Vector2(d.y, -d.x) * (edge * (piste.HalfWidthAt(distance) - 2f));
                     // No poles in the middle of a crossing run.
                     int other = MountainShape.PisteAt(at.x, at.y, out float weight);
                     if (other >= 0 && other != p && weight > 0.97f) continue;
@@ -643,6 +866,36 @@ namespace Mountain.EditorTools
                     Outline(root, "Cylinder", PoleAt, PoleSize);
                     Outline(root, "Cylinder", CapAt, CapSize);
                     root.gameObject.AddComponent<MeshFilter>().sharedMesh = meshes[grade];
+                    var renderer = root.gameObject.AddComponent<MeshRenderer>();
+                    renderer.sharedMaterial = paint;
+                    renderer.shadowCastingMode = ShadowCastingMode.Off;
+                    var cell = (Mathf.FloorToInt(at.x / MarkerCell), Mathf.FloorToInt(at.y / MarkerCell));
+                    if (!nearby.TryGetValue(cell, out var list)) nearby[cell] = list = new List<Renderer>();
+                    list.Add(renderer);
+                }
+            }
+
+            // Orange warning poles lining the top brow of every jumpable cliff band.
+            int orangeIdx = Mathf.Min(3, meshes.Length - 1);
+            foreach (var cliff in Cliffs.Current)
+            {
+                float span = cliff.HalfWidth * 2f;
+                int poles = Mathf.Max(4, Mathf.RoundToInt(span / 4.8f) + 1);
+                for (int i = 0; i < poles; i++)
+                {
+                    float u = Mathf.Lerp(-cliff.HalfWidth - 0.8f, cliff.HalfWidth + 0.8f, i / (float)(poles - 1));
+                    // Leave a clear central takeoff window framed by orange warning poles on both sides,
+                    // with extra boundary poles at the outer edges of wider bands.
+                    if (Mathf.Abs(u) < Mathf.Min(3.4f, cliff.HalfWidth * 0.34f)) continue;
+                    var at = Cliffs.LipPoint(cliff, u, -2.0f);
+                    var root = new GameObject("Cliff Warning Pole").transform;
+                    root.SetParent(parent);
+                    root.position = MountainShape.OnSnow(at);
+                    root.localScale = new Vector3(1.15f, 1.28f, 1.15f);
+                    Occupancy.Claim(at, 0.6f);
+                    Outline(root, "Cylinder", PoleAt, PoleSize);
+                    Outline(root, "Cylinder", CapAt, CapSize);
+                    root.gameObject.AddComponent<MeshFilter>().sharedMesh = meshes[orangeIdx];
                     var renderer = root.gameObject.AddComponent<MeshRenderer>();
                     renderer.sharedMaterial = paint;
                     renderer.shadowCastingMode = ShadowCastingMode.Off;

@@ -36,6 +36,12 @@ Shader "Mountain/DistantPeaks"
             CBUFFER_END
 
             float _MountainNight;
+            float _AlpenglowStrength;
+            half4 _AlpenglowColor;
+            float _ValleyInversion;
+            float _ValleyFogCeiling;
+            half4 _ValleyFogColor;
+            float _FlatLight;
 
             struct Attributes
             {
@@ -108,17 +114,28 @@ Shader "Mountain/DistantPeaks"
 
                 Light sun = GetMainLight();
                 half ndl = (half)saturate(dot(microN, sun.direction));
-                half3 amb = SampleSH(microN) * lerp(half3(1.0h, 1.0h, 1.0h), _ShadowTint.rgb * 1.15h, nightMask * 0.85h);
-                half3 direct = sun.color * ndl * (0.95h + 0.12h * snowLine);
+                half flatMask = saturate((half)_FlatLight);
+                half3 amb = SampleSH(microN) * lerp(half3(1.0h, 1.0h, 1.0h), _ShadowTint.rgb * 1.15h, nightMask * (1.0h - flatMask * 0.45h) * 0.85h);
+                half3 direct = sun.color * ndl * (0.95h + 0.12h * snowLine) * lerp(1.0h, 0.55h, flatMask);
 
-                // Subtle alpenglow warmth on high sun-facing ridges when the sun sits low.
+                // Alpenglow ("Enrosadira") warmth on high snowfields and sun-facing ridges at sunset & dawn.
                 half lowSun = (half)saturate(1.0 - sun.direction.y * 2.4) * nightMask;
+                half peakBand = smoothstep(0.28h, 0.82h, elev);
                 direct += sun.color * (ndl * elev * lowSun * 0.28h);
+                half alpenglowMask = saturate((half)_AlpenglowStrength) * peakBand * (0.28h + 0.72h * saturate(ndl * 1.35h + 0.15h));
+                direct += _AlpenglowColor.rgb * (alpenglowMask * (0.55h + 0.45h * snowLine));
 
                 half3 colour = albedo * (amb * 0.92h + direct);
 
-                // Height-aware valley mist + aerial perspective before global fog.
+                // Height-aware valley mist + morning cloud-inversion blanket + aerial perspective before global fog.
                 half valleyMist = (half)(1.0 - smoothstep(_HazeHeight - _HazeSpan, _HazeHeight + _HazeSpan * 0.4, i.positionWS.y));
+                half invStrength = saturate((half)_ValleyInversion);
+                if (invStrength > 0.005h)
+                {
+                    half invLayer = (half)(1.0 - smoothstep(_ValleyFogCeiling - 160.0, _ValleyFogCeiling + 55.0, i.positionWS.y));
+                    half3 invTint = lerp(unity_FogColor.rgb, _ValleyFogColor.rgb, 0.75h);
+                    colour = lerp(colour, invTint, saturate(invLayer * invStrength * 0.86h));
+                }
                 half baseAerial = lerp(0.62h, 0.42h, elev);
                 // Air between: kilometres of it soften and blue the far ranges, as on a clear day.
                 half far = (half)saturate(distance(i.positionWS, GetCameraPositionWS()) / 3600.0 + 0.25);

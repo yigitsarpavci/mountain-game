@@ -213,12 +213,12 @@ namespace Mountain
                 bool natural = HandCount == 1 && Hands[i].Count == 2 && mine == 21;
                 int paid;
                 string words;
-                if (mine > 21) { paid = 0; words = "21 aşıldı"; }
+                if (mine > 21) { paid = 0; words = GameSettings.T("21 aşıldı", "Bust"); }
                 else if (natural && !dealerNatural) { paid = Bets[i] * 5 / 2; words = "Blackjack!"; }
-                else if (dealerNatural && !natural) { paid = 0; words = "Kasa blackjack yaptı"; }
-                else if (theirs > 21 || mine > theirs) { paid = Bets[i] * 2; words = "Kazandınız"; }
-                else if (mine == theirs) { paid = Bets[i]; words = "Berabere"; }
-                else { paid = 0; words = "Kasa kazandı"; }
+                else if (dealerNatural && !natural) { paid = 0; words = GameSettings.T("Kasa blackjack yaptı", "Dealer has blackjack"); }
+                else if (theirs > 21 || mine > theirs) { paid = Bets[i] * 2; words = GameSettings.T("Kazandın", "You win"); }
+                else if (mine == theirs) { paid = Bets[i]; words = GameSettings.T("Berabere", "Push"); }
+                else { paid = 0; words = GameSettings.T("Kasa kazandı", "Dealer wins"); }
                 HandPayout[i] = paid;
                 HandResult[i] = words;
                 Payout += paid;
@@ -228,8 +228,8 @@ namespace Mountain
             Over = true;
             InsuranceOffered = false;
 
-            string text = HandCount == 1 ? HandResult[0] : $"El 1: {HandResult[0]}  |  El 2: {HandResult[1]}";
-            if (Insurance > 0) text += dealerNatural ? "  |  Sigorta ödedi" : "  |  Sigorta kaybetti";
+            string text = HandCount == 1 ? HandResult[0] : GameSettings.T($"El 1: {HandResult[0]}  |  El 2: {HandResult[1]}", $"Hand 1: {HandResult[0]}  |  Hand 2: {HandResult[1]}");
+            if (Insurance > 0) text += dealerNatural ? GameSettings.T("  |  Sigorta ödedi", "  |  Insurance paid") : GameSettings.T("  |  Sigorta kaybetti", "  |  Insurance lost");
             Result = text;
         }
     }

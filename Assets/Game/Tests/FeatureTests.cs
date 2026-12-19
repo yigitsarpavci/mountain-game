@@ -10,7 +10,6 @@ namespace Mountain.Tests
         // -------------------- 1. Night warm snow light pools --------------------
 
         [TestCase(MapId.Zirve)]
-        [TestCase(MapId.Bansko)]
         public void WarmSnowLightsCoverVillageLampsWindowsAndSummitHuts(MapId id)
         {
             MountainShape.Use(id);
@@ -18,32 +17,36 @@ namespace Mountain.Tests
             try
             {
                 var map = MountainShape.Map;
-                var lampWorld = WarmSnowLights.VillageToWorld(map, new Vector2(9.4f, 0f));
-                WarmSnowLights.EvaluateVillage(map, lampWorld, out float underLamp, out _);
+                foreach (var site in map.Sites)
+                {
+                if (baked) Object.DestroyImmediate(baked);
+                var lampWorld = WarmSnowLights.VillageToWorld(site, VillagePlan.Of(site).Lamps[0].At);
+                WarmSnowLights.EvaluateVillage(site, lampWorld, out float underLamp, out _);
                 Assert.Greater(underLamp, 0.7f, $"{id}: snow under street lamp should glow warmly");
 
-                // Cafe is at (19, 22) yaw -90, front wall at x = 15 facing -x: snow at (12.8, 25.4) is right outside front window.
-                var windowWorld = WarmSnowLights.VillageToWorld(map, new Vector2(12.8f, 25.4f));
-                WarmSnowLights.EvaluateVillage(map, windowWorld, out _, out float outsideWindow);
+                var cafe = VillagePlan.Of(site).Cafe;
+                var windowWorld = WarmSnowLights.VillageToWorld(site, cafe.Out(cafe.Width * 0.31f, cafe.Depth * 0.5f + 2.2f));
+                WarmSnowLights.EvaluateVillage(site, windowWorld, out _, out float outsideWindow);
                 Assert.Greater(outsideWindow, 0.5f, $"{id}: snow outside chalet window should catch warm spill");
 
                 // Far away from the village there is zero village glow.
-                WarmSnowLights.EvaluateVillage(map, map.Village + new Vector2(400f, 400f), out float farLamp, out float farWindow);
+                WarmSnowLights.EvaluateVillage(site, site.At + new Vector2(400f, 400f), out float farLamp, out float farWindow);
                 Assert.AreEqual(0f, farLamp, 1e-4f);
                 Assert.AreEqual(0f, farWindow, 1e-4f);
 
-                // Summit huts exist outside the village on both maps.
+                // Summit huts exist outside the village .
                 var huts = new List<WarmSnowLights.Pool>();
                 WarmSnowLights.CollectSummitPools(map, huts, includeSceneHuts: false);
                 Assert.GreaterOrEqual(huts.Count, 2, $"{id}: summit huts should have warm snow pools");
 
                 // Village texture bakes cleanly with valid rect and dimensions.
-                baked = WarmSnowLights.BakeVillageTexture(map, out var rect);
+                baked = WarmSnowLights.BakeVillageTexture(site, out var rect);
                 Assert.IsNotNull(baked);
                 Assert.AreEqual(WarmSnowLights.TextureSize, baked.width);
                 Assert.AreEqual(WarmSnowLights.TextureSize, baked.height);
                 Assert.Greater(rect.z, 0f);
                 Assert.Greater(rect.w, 0f);
+                }
             }
             finally
             {
@@ -61,7 +64,7 @@ namespace Mountain.Tests
             var active = new List<PingEntry>();
 
             board.Place(1, "Zirve", new Vector3(10f, 20f, 30f), 100f);
-            board.Place(2, "Bansko", new Vector3(-5f, 12f, 8f), 101f);
+            board.Place(2, "Akdoruk", new Vector3(-5f, 12f, 8f), 101f);
 
             Assert.AreEqual(1, board.GetActive("Zirve", 102f, active));
             Assert.AreEqual(1UL, active[0].Sender);
@@ -254,7 +257,7 @@ namespace Mountain.Tests
             }
         }
 
-        // -------------------- WebGL glyph check on new hint strings --------------------
+        // -------------------- glyph check on new hint strings --------------------
 
         [Test]
         public void NewControlAndMapHintsAvoidMissingWebGlGlyphs()
@@ -264,7 +267,7 @@ namespace Mountain.Tests
             {
                 if (string.IsNullOrEmpty(text)) return;
                 foreach (char bad in forbidden)
-                    Assert.Less(text.IndexOf(bad), 0, $"{context} contains unsupported WebGL glyph U+{(int)bad:X4}: \"{text}\"");
+                    Assert.Less(text.IndexOf(bad), 0, $"{context} contains unsupported glyph U+{(int)bad:X4}: \"{text}\"");
             }
 
             foreach (var (_, title, keys) in ControlHints.PadHelp)

@@ -1,4 +1,5 @@
 using System;
+using UnityEngine;
 
 namespace Mountain
 {
@@ -35,6 +36,29 @@ namespace Mountain
         public float crashAngle = 55f;          // ski vs. travel direction on landing, deg
         public float crashImpact = 12.5f;       // speed into the ground on landing, m/s
         public float crashObstacleSpeed = 8f;
+        public float skiWidth = 0.096f;         // waist width in metres (wider skis/boards float higher in powder)
+        public float powderFloat = 1f;          // multiplier on planing floatability in deep powder
+
+        // How much faster (>1) or slower this ski ends up than the all-mountain one, on hard groomed snow and in deep powder.
+        public float hardPace = 1f, softPace = 1f;
+
+        /// <summary>What the snow takes is scaled by this: top speed goes with the square root of it.</summary>
+        public float Resistance(float powder)
+        {
+            float pace = Mathf.Lerp(hardPace, softPace, Mathf.Clamp01(powder));
+            return 1f / Mathf.Max(0.25f, pace * pace);
+        }
+
+        public SkiSettings Copy() => (SkiSettings)MemberwiseClone();
+
+        // Physical aerodynamics & carving geometry (devir/ajan/duet/research/fizik.md §2, §3, §8).
+        public float riderMass = 80f;           // kg, reference rider + equipment mass
+        public float cdaTuck = 0.24f;           // m^2, full egg tuck (0.23-0.24 measured)
+        public float cdaMid = 0.53f;            // m^2, athletic knees-bent carving stance (0.51-0.55 measured)
+        public float cdaUpright = 0.65f;        // m^2, tall upright / air-braking stance (0.63-0.66 measured)
+        public float cdaAir = 0.80f;            // m^2, airborne arms-out posture (0.70-0.90)
+        public float aeroDragScale = 2.65f;     // scales physical 0.5*rho*CdA/m to map-scale speeds while preserving ratios
+        public float sidecutRadius = 16f;       // m, R_sc (16 m piste ski, 8 m snowboard, 26 m sled)
 
         /// <summary>A wooden sledge: sits low, slides straight, steers lazily and cannot jump by itself.</summary>
         public static SkiSettings Sled() => new()
@@ -43,7 +67,10 @@ namespace Mountain
             carveAccel = 5.5f, carveRetention = 0.7f, turnRateSlow = 62f, turnRateFast = 34f, pushAccel = 2.2f,
             pushMaxSpeed = 1.8f, brakeDecel = 2.4f, maxLean = 16f, jumpSpeed = 0f, edgeEngageRate = 2.2f,
             airSpinRate = 45f, flipRate = 0f,
-            crashAngle = 80f, crashImpact = 9f, crashObstacleSpeed = 7f
+            crashAngle = 80f, crashImpact = 9f, crashObstacleSpeed = 7f,
+            skiWidth = 0.14f, powderFloat = 0.9f,
+            cdaTuck = 0.30f, cdaMid = 0.36f, cdaUpright = 0.42f, cdaAir = 0.50f,
+            sidecutRadius = 26f
         };
 
         /// <summary>A snowboard: slower to push, a touch less grip, quicker to spin.</summary>
@@ -52,7 +79,10 @@ namespace Mountain
             snowFriction = 0.058f, dragUpright = 0.0115f, dragTuck = 0.0072f,
             edgeGrip = 15f, brakeGrip = 20f, carveAccel = 10f,
             pushAccel = 2.8f, pushMaxSpeed = 4.5f, turnRateSlow = 90f, turnRateFast = 50f,
-            edgeEngageRate = 2.1f, airSpinRate = 320f, flipRate = 320f
+            edgeEngageRate = 2.1f, airSpinRate = 320f, flipRate = 320f,
+            skiWidth = 0.25f, powderFloat = 1.05f,
+            cdaTuck = 0.30f, cdaMid = 0.48f, cdaUpright = 0.56f, cdaAir = 0.78f,
+            sidecutRadius = 8f
         };
     }
 }

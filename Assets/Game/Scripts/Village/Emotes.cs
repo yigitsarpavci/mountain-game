@@ -2,7 +2,7 @@ using UnityEngine;
 namespace Mountain
 {
     /// <summary>Something held in the right hand and brought to the mouth now and then.</summary>
-    public enum Emote { None, Beer, HotDrink, Food, Cigarette }
+    public enum Emote { None, Beer, HotDrink, Food, Cigarette, Marshmallow }
 
     public static class EmoteInfo
     {
@@ -48,12 +48,56 @@ namespace Mountain
             return Mathf.Max(0f, Mathf.Sin((t - 1.3f) * 9.5f)) * Mathf.Clamp01((3.3f - t) * 2f);
         }
 
+        // ---------- A marshmallow on a stick ----------
+
+        /// <summary>Seconds over the fire until it is golden, until it catches, and until it is charcoal.</summary>
+        public const float GoldenAt = 11f, BurningAt = 21f, CharcoalAt = 29f;
+        /// <summary>Seconds eating takes, and the bites in it.</summary>
+        public const float EatingTakes = 8.2f;
+        public const int Bites = 3;
+        const float FirstBite = 1.3f, BiteEvery = 2.3f;
+
+        public static Color MarshmallowColour(float roasted)
+        {
+            var white = new Color(0.96f, 0.94f, 0.89f);
+            var golden = new Color(0.80f, 0.53f, 0.24f);
+            var brown = new Color(0.34f, 0.17f, 0.07f);
+            var black = new Color(0.045f, 0.035f, 0.03f);
+            if (roasted < GoldenAt) return Color.Lerp(white, golden, Smooth(Mathf.Clamp01(roasted / GoldenAt)));
+            if (roasted < BurningAt) return Color.Lerp(golden, brown, (roasted - GoldenAt) / (BurningAt - GoldenAt));
+            return Color.Lerp(brown, black, Mathf.Clamp01((roasted - BurningAt) / (CharcoalAt - BurningAt)));
+        }
+
+        /// <summary>Bites taken so far, for a time since eating began.</summary>
+        public static int Bitten(float eating) =>
+            eating < FirstBite ? 0 : Mathf.Min(Bites, 1 + (int)((eating - FirstBite) / BiteEvery));
+
+        /// <summary>0..1, how near the mouth it is: brought up, bitten, a little away while chewing.</summary>
+        public static float MarshmallowRaise(float eating)
+        {
+            if (eating <= 0f) return 0f;
+            float up = Smooth(Mathf.Clamp01(eating / 1.1f)) * (1f - Smooth(Mathf.Clamp01((eating - EatingTakes + 1.2f) / 1.2f)));
+            float t = eating - FirstBite;
+            if (t <= 0f) return up;
+            t %= BiteEvery;
+            float away = Smooth(Mathf.Clamp01((t - 0.15f) / 0.45f)) * (1f - Smooth(Mathf.Clamp01((t - BiteEvery + 0.55f) / 0.5f)));
+            return up * (1f - 0.35f * away);
+        }
+
+        public static float MarshmallowChew(float eating)
+        {
+            float t = eating - FirstBite;
+            if (t < 0.2f || eating > EatingTakes) return 0f;
+            t %= BiteEvery;
+            return t < 0.2f || t > 1.8f ? 0f : Mathf.Max(0f, Mathf.Sin((t - 0.2f) * 9.5f));
+        }
+
         static float Smooth(float x) => x * x * (3f - 2f * x);
 
         public static string Name(Emote e) => e switch
         {
-            Emote.Beer => "İçki", Emote.HotDrink => "Sıcak içecek", Emote.Food => "Atıştırma",
-            Emote.Cigarette => "Sigara", _ => ""
+            Emote.Beer => GameSettings.T("İçki", "Drink"), Emote.HotDrink => GameSettings.T("Sıcak içecek", "Hot drink"), Emote.Food => GameSettings.T("Atıştırma", "Snack"),
+            Emote.Cigarette => GameSettings.T("Sigara", "Cigarette"), Emote.Marshmallow => GameSettings.T("Marşmelov", "Marshmallow"), _ => ""
         };
     }
 }

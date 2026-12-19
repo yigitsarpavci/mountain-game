@@ -35,6 +35,66 @@ namespace Mountain
 
         public Zone[] zones;
 
+        /// <summary>A wide piece of scenery whose many far pictures give way to one, seen from really far off.</summary>
+        [System.Serializable]
+        public struct Stretch
+        {
+            public Bounds bounds;
+            public float distance;
+            public Renderer[] distant, covers;
+        }
+
+        public Stretch[] stretches;
+        byte[] stretched;       // 0 not yet looked at, 1 near, 2 far off
+
+        static readonly System.Collections.Generic.List<Zone> late = new();
+
+        /// <summary>For things made while running: drawn only from within this distance of the box round them.</summary>
+        public static void AddLate(Transform thing, float distance)
+        {
+            var drawn = new System.Collections.Generic.List<Renderer>();
+            var bounds = default(Bounds);
+            foreach (var renderer in thing.GetComponentsInChildren<MeshRenderer>(false))
+            {
+                if (!renderer.enabled) continue;
+                if (drawn.Count == 0) bounds = renderer.bounds; else bounds.Encapsulate(renderer.bounds);
+                drawn.Add(renderer);
+            }
+            if (drawn.Count > 0) late.Add(new Zone { bounds = bounds, distance = distance, near = drawn.ToArray(), far = System.Array.Empty<Renderer>() });
+        }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void Forget() => late.Clear();
+
+        /// <summary>Takes in what was made since the last look, keeping how far every dissolve has got.</summary>
+        void TakeLate()
+        {
+            if (late.Count == 0) return;
+            int had = zones?.Length ?? 0;
+            System.Array.Resize(ref zones, had + late.Count);
+            late.CopyTo(zones, had);
+            late.Clear();
+            if (state == null || state.Length != had) return;
+            System.Array.Resize(ref state, zones.Length);
+            System.Array.Resize(ref blend, zones.Length);
+        }
+
+        void ApplyStretches(Vector3 eye)
+        {
+            if (stretches == null) return;
+            if (stretched == null || stretched.Length != stretches.Length) stretched = new byte[stretches.Length];
+            for (int i = 0; i < stretches.Length; i++)
+            {
+                bool near = IsNear(stretches[i].bounds.SqrDistance(eye), stretches[i].distance, stretched[i] == 1);
+                byte now = near ? (byte)1 : (byte)2;
+                if (now == stretched[i]) continue;
+                stretched[i] = now;
+                foreach (var one in stretches[i].distant) if (one) one.enabled = !near;
+                // Not through enabled, which belongs to each cell's own near and far pictures.
+                foreach (var one in stretches[i].covers) if (one) one.forceRenderingOff = !near;
+            }
+        }
+
         byte[] state;       // 0 not yet looked at, 1 near, 2 far
         float[] blend;      // share of the near picture drawn, 0..1
         int fading;         // zones part way through a dissolve
@@ -169,7 +229,9 @@ namespace Mountain
             bool cut = haveEye && (eye - lastEye).sqrMagnitude > 60f * 60f;
             lastEye = eye;
             haveEye = true;
+            TakeLate();
             Apply(eye, cut ? 1f : Time.deltaTime / FadeSeconds);
+            ApplyStretches(eye);
         }
 
         Vector3 lastEye;

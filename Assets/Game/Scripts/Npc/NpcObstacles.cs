@@ -132,7 +132,7 @@ namespace Mountain
         public float FreeLength(Vector2 from, Vector2 to, float radius, float start)
         {
             float length = Vector2.Distance(from, to);
-            int steps = Mathf.Max(1, Mathf.CeilToInt(length / (radius * 0.7f)));
+            int steps = Mathf.Max(1, Mathf.CeilToInt(length / Mathf.Max(0.05f, radius * 0.7f)));
             for (int i = 1; i <= steps; i++)
             {
                 float d = Clearance(Vector2.Lerp(from, to, i / (float)steps), radius);
@@ -217,6 +217,21 @@ namespace Mountain
         /// </summary>
         public static float CrabSpeed(float speed, bool stopping) =>
             Mathf.Max(stopping ? 0f : 0.6f, Mathf.Min(SideSpeed(speed), speed * 1.2f));
+
+        /// <summary>The tightest arc someone holds at this speed, m: what the edges carry, and never a pivot on the spot.</summary>
+        public static float TightestArc(float speed, float skill, bool hurried) =>
+            hurried ? Mathf.Max(3f, speed * speed / 8f) : Mathf.Max(Mathf.Lerp(6f, 8f, skill), speed * speed / Mathf.Lerp(3.2f, 5.4f, skill));
+
+        /// <summary>Turns a skier's course toward another, rolling into the arc and out of it, no tighter than they can hold.</summary>
+        public static float Carve(float course, float aim, ref float rate, float speed, float skill, bool hurried, float dt)
+        {
+            if (dt <= 1e-5f) return course;
+            float most = speed / TightestArc(speed, skill, hurried), ease = hurried ? 0.25f : 0.5f;
+            float wanted = Mathf.Clamp((aim - course) / ease, -most, most);
+            // Onto the other edge takes a moment.
+            rate = Mathf.MoveTowards(rate, wanted, most * (hurried ? 6f : 2.6f) * dt);
+            return Mathf.Clamp(course + rate * dt, -1.3f, 1.3f);
+        }
 
         /// <summary>
         /// Which way a skier's skis point. "Drift" is how fast they are going to the right of

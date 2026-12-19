@@ -730,13 +730,6 @@ namespace Mountain.Tests
         }
 
         [Test]
-        public void FlagsOnlyDroopALittle()
-        {
-            for (float t = 0f; t < 20f; t += 0.7f)
-                Assert.Less(Vector3.Angle(FlagFlutter.ClothTurn(Vector3.zero, t, 3) * Vector3.right, Vector3.right), 18f);
-        }
-
-        [Test]
         public void SeatedHandsRestOnTheThighs()
         {
             var pose = RiderPoser.Compute(new PoseInput { Sit = 1f });

@@ -32,6 +32,8 @@ namespace Mountain
         public bool Loose;
         public float ReleaseAt;         // s into the fall; negative: stays on
         public bool Upright;            // a horse stays on its legs
+        public bool HasSkiBrake;        // spring-loaded ski brakes dig into snow once released
+        public bool BrakeEngaged { get; private set; }
         public Vector3 Position, Velocity, Spin;        // spin in deg/s about world axes
         public Quaternion Rotation;
         public float Friction, HalfLength, Height;     // Height: how far the middle rests above the snow
@@ -45,6 +47,7 @@ namespace Mountain
         public void Release(Vector3 position, Quaternion rotation, Vector3 velocity, Vector3 spin)
         {
             Loose = true;
+            BrakeEngaged = false;
             Position = lastPosition = position;
             Rotation = lastRotation = rotation;
             Velocity = velocity;
@@ -52,7 +55,7 @@ namespace Mountain
             age = 0f;
         }
 
-        public void Step(float dt, IFallGround ground)
+        public void Step(float dt, IFallGround ground, float powder = 0f)
         {
             if (!Loose) return;
             lastPosition = Position;
@@ -62,25 +65,32 @@ namespace Mountain
             Position += Velocity * dt;
             if (Spin.sqrMagnitude > 1f) Rotation = Quaternion.AngleAxis(Spin.magnitude * dt, Spin.normalized) * Rotation;
             ground.Sample(Position, out float height, out var up);
-            // How low the lower end reaches: nothing long may poke into the snow.
+            // How low the lower end reaches: nothing long may poke into the snow (buries slightly in powder).
+            float sink = Upright ? 0f : Mathf.Clamp01(powder) * 0.02f;
             var along = Rotation * Vector3.forward;
             float low = Upright ? 0f : Mathf.Abs(along.y) * HalfLength;
-            float gap = (Position.y - height) * up.y - Height - low;
+            float gap = (Position.y - height) * up.y - (Height - sink) - low;
             if (gap > 0.04f) return;
             if (gap < 0f) Position += up * -gap;
             float into = Vector3.Dot(Velocity, up);
-            if (into < 0f) Velocity -= up * (into * (into < -2f ? 1.22f : 1f));
-            // The longer it slides, the sooner it catches in the snow.
-            float loss = (Friction + Mathf.Max(0f, age - 3f) * 0.2f) * 9.81f * up.y * dt;
+            float bounce = into < -2f ? Mathf.Lerp(1.22f, 1.04f, Mathf.Clamp01(powder)) : 1f;
+            if (into < 0f) Velocity -= up * (into * bounce);
+            // Ski brakes pop down on release and dig twin prongs into the snow so a lost ski stops nearby.
+            if (HasSkiBrake && !Upright) BrakeEngaged = true;
+            float brakeFriction = BrakeEngaged ? 0.56f : 0f;
+            float brakePlough = BrakeEngaged ? 0.45f : 0f;
+            // The longer it slides (or the deeper the powder), the sooner it catches in the snow.
+            float loss = (Friction + brakeFriction + Mathf.Clamp01(powder) * 0.45f + Mathf.Max(0f, age - 3f) * 0.2f) * 9.81f * up.y * dt;
             var slide = Velocity - up * Vector3.Dot(Velocity, up);
             float speed = slide.magnitude;
-            if (speed > 0f) Velocity -= slide * Mathf.Min(1f, (loss + speed * 0.12f * dt) / speed);
+            if (speed > 0f) Velocity -= slide * Mathf.Min(1f, (loss + speed * (0.12f + brakePlough + Mathf.Clamp01(powder) * 0.75f) * dt) / speed);
             // It comes to lie flat on the snow, still turning a little as it slides.
             var flat = Vector3.ProjectOnPlane(Upright && Velocity.sqrMagnitude > 1f ? Velocity : Rotation * Vector3.forward, up);
             if (flat.sqrMagnitude < 1e-4f) flat = Vector3.ProjectOnPlane(Vector3.forward, up);
             var lying = Quaternion.LookRotation(flat.normalized, up);
             Rotation = Quaternion.Slerp(Rotation, lying, 1f - Mathf.Exp((Upright ? -4f : -11f) * dt));
-            var turning = up * (Vector3.Dot(Spin, up) * Mathf.Exp(-2.2f * dt));
+            float spinDamp = 2.2f + (BrakeEngaged ? 3.2f : 0f) + Mathf.Clamp01(powder) * 2.5f;
+            var turning = up * (Vector3.Dot(Spin, up) * Mathf.Exp(-spinDamp * dt));
             Spin = Upright ? Vector3.zero : turning;
         }
     }
@@ -98,6 +108,28 @@ namespace Mountain
 
         public FallRagdoll Ragdoll { get; } = new FallRagdoll();
         public readonly LooseGear[] Gear = new LooseGear[GearCount];
+        /// <summary>Goggles knocked off the helmet in a hard yard-sale crash (separate from the 5 networked gear slots).</summary>
+        public LooseGear Goggles;
+        /// <summary>True when a ski crash scattered both skis and at least one pole (yard sale).</summary>
+        public bool IsYardSale => Kind == MoveKind.Ski && Gear[SkiLeft].Loose && Gear[SkiRight].Loose
+                                  && (Gear[PoleLeft].Loose || Gear[PoleRight].Loose);
+
+        /// <summary>When true, deep powder buries and cushions the ragdoll and loose gear.</summary>
+        public bool UseMountainPowder
+        {
+            get => Ragdoll.UseMountainPowder;
+            set => Ragdoll.UseMountainPowder = value;
+        }
+
+        /// <summary>Optional deterministic powder sampler (0..1) for unit tests.</summary>
+        public System.Func<Vector3, float> PowderOverride
+        {
+            get => Ragdoll.PowderOverride;
+            set => Ragdoll.PowderOverride = value;
+        }
+
+        /// <summary>Current snow powder depth under the fallen rider, 0..1.</summary>
+        public float PowderDepth => Ragdoll.PowderDepth;
 
         public bool Active { get; private set; }
         public bool GettingUp { get; private set; }
@@ -121,7 +153,12 @@ namespace Mountain
         readonly Vector3[] joints = new Vector3[FallRagdoll.Count], speeds = new Vector3[FallRagdoll.Count];
 
         /// <summary>Ends the fall at once: the rider has been put somewhere else.</summary>
-        public void Cancel() => Active = false;
+        public void Cancel()
+        {
+            // Put somewhere else mid-fall or mid-rise: nothing of the fall may linger as "getting up".
+            Active = false;
+            GettingUp = false;
+        }
 
         IFallGround ground;
         Dice dice;
@@ -134,6 +171,7 @@ namespace Mountain
         readonly Vector3[] blended = new Vector3[FallRagdoll.Count], risen = new Vector3[FallRagdoll.Count],
                            risenBefore = new Vector3[FallRagdoll.Count], between = new Vector3[FallRagdoll.Count];
         Vector3 upGround, upNormal;
+        float upPowder;
 
         public RiderFall()
         {
@@ -215,28 +253,29 @@ namespace Mountain
                 }
                 case FallCause.CaughtEdge:
                 {
-                    // The edge stops the feet; the rest of the body carries on over them.
-                    lower = dice.Range(0.45f, 0.75f);
-                    upper = dice.Range(1f, 1.1f);
-                    spin += tumble * (Mathf.Clamp(speed * 0.28f, 1.2f, 4.8f) * dice.Range(0.6f, 1.25f));
-                    spin += way * (dice.Side() * dice.Range(0.6f, 0.24f * speed + 1.1f));
+                    // The edge stops the feet; the rest of the body carries on over them into a roll/tomahawk.
+                    lower = dice.Range(0.42f, 0.72f);
+                    upper = dice.Range(1.02f, 1.14f);
+                    spin += tumble * (Mathf.Clamp(speed * 0.32f, 1.4f, 5.4f) * dice.Range(0.65f, 1.25f));
+                    spin += way * (dice.Side() * dice.Range(0.8f, 0.28f * speed + 1.3f));
                     spin += Vector3.up * dice.Range(-2.5f, 2.5f);
-                    velocity += Vector3.up * dice.Range(0.1f, 0.35f + Mathf.Min(0.9f, speed * 0.05f));
+                    velocity += Vector3.up * dice.Range(0.15f, 0.42f + Mathf.Min(0.95f, speed * 0.055f));
                     break;
                 }
                 case FallCause.FlipLanding:
                 {
                     // Still turning as it was, and tipped the way it came down short or long.
                     float error = Mathf.Clamp(start.FlipError / 90f, -1.5f, 1.5f);
-                    spin += across * (start.FlipRate * Mathf.Deg2Rad * 0.45f + error * 1.6f);
-                    spin += tumble * dice.Range(0f, speed * 0.1f) + Vector3.up * dice.Range(-1f, 1f);
-                    lower = 0.8f;
+                    spin += across * (start.FlipRate * Mathf.Deg2Rad * 0.62f + error * 1.8f);
+                    spin += tumble * dice.Range(0f, speed * 0.12f) + Vector3.up * dice.Range(-1f, 1f);
+                    lower = 0.78f;
                     break;
                 }
                 case FallCause.HardLanding:
                 {
-                    // The legs give way and everything comes down on them.
-                    spin += tumble * (Mathf.Min(3f, speed * 0.18f) * dice.Range(0.6f, 1.3f)) + dice.Scatter(0.9f);
+                    // The legs give way and the body rolls forward/sideways carrying its speed.
+                    spin += tumble * (Mathf.Min(3.4f, speed * 0.22f) * dice.Range(0.65f, 1.35f))
+                            + way * (dice.Side() * dice.Range(0.4f, 1.4f)) + dice.Scatter(0.8f);
                     velocity.y = Mathf.Min(velocity.y, -start.Impact * 0.35f);
                     break;
                 }
@@ -297,18 +336,32 @@ namespace Mountain
         void Equip(in FallStart start)
         {
             System.Array.Clear(Gear, 0, Gear.Length);
+            Goggles = default;
             bool gentle = Cause == FallCause.LostBalance;
             float Release(float needed) =>
                 !gentle && Severity + dice.Range(-0.18f, 0.18f) > needed ? dice.Range(0.02f, 0.3f) : -1f;
             if (start.Kind == MoveKind.Ski)
             {
+                // Hard landings and obstacle hits reliably pop bindings; severe falls cause a full yard sale.
+                bool yardSale = !gentle && Severity >= 0.62f;
+                float skiThreshold = Cause == FallCause.HitObstacle || start.Impact > 9.5f ? 0.32f : 0.40f;
                 for (int i = SkiLeft; i <= SkiRight; i++)
-                    Gear[i] = new LooseGear { Present = true, ReleaseAt = Release(0.45f), Friction = 0.58f, HalfLength = 0.85f, Height = 0.03f };
+                {
+                    float rel = yardSale ? dice.Range(0.02f, 0.24f) : Release(skiThreshold);
+                    Gear[i] = new LooseGear { Present = true, ReleaseAt = rel, HasSkiBrake = true, Friction = 0.58f, HalfLength = 0.85f, Height = 0.03f };
+                }
                 for (int i = PoleLeft; i <= PoleRight; i++)
-                    Gear[i] = new LooseGear { Present = true, ReleaseAt = Release(0.3f), Friction = 0.62f, HalfLength = RiderPoser.PoleLength * 0.5f, Height = 0.025f };
+                {
+                    float rel = yardSale ? dice.Range(0.02f, 0.22f) : Release(0.28f);
+                    Gear[i] = new LooseGear { Present = true, ReleaseAt = rel, Friction = 0.62f, HalfLength = RiderPoser.PoleLength * 0.5f, Height = 0.025f };
+                }
+                Goggles = new LooseGear { Present = true, ReleaseAt = yardSale ? dice.Range(0.04f, 0.20f) : Release(0.56f), Friction = 0.72f, HalfLength = 0.09f, Height = 0.045f };
             }
             else if (start.Kind == MoveKind.Snowboard)      // strapped to both feet, it rarely comes off
+            {
                 Gear[SkiLeft] = new LooseGear { Present = true, ReleaseAt = Release(0.86f), Friction = 0.42f, HalfLength = 0.75f, Height = 0.03f };
+                Goggles = new LooseGear { Present = true, ReleaseAt = Release(0.58f), Friction = 0.72f, HalfLength = 0.09f, Height = 0.045f };
+            }
             else if (start.Kind is MoveKind.Horse or MoveKind.Sled)
             {
                 // A sledge or a horse and its rider part company at once.
@@ -348,11 +401,21 @@ namespace Mountain
                     joint = i == SkiRight ? FallRagdoll.FootR : FallRagdoll.FootL;
                     OnFeet(pose, i, out position, out rotation);
                 }
-                float scatter = 1f + Severity * 2.5f;
+                float scatter = 1.15f + Severity * 2.7f;
+                float popUp = i < PoleLeft ? dice.Range(0.65f, 1.55f) : dice.Range(0.35f, 1.25f);
                 var velocity = Ragdoll.JointVelocity(joint) * dice.Range(0.55f, 1.05f)
-                               + new Vector3(dice.Range(-1f, 1f), dice.Range(0.3f, 1.3f), dice.Range(-1f, 1f)) * scatter;
-                var spin = dice.Scatter(90f + Severity * 280f);
+                               + new Vector3(dice.Range(-1f, 1f), popUp, dice.Range(-1f, 1f)) * scatter;
+                var spin = dice.Scatter(110f + Severity * 300f);
                 Gear[i].Release(position, rotation, velocity, spin);
+            }
+            if (Goggles.Present && !Goggles.Loose && Goggles.ReleaseAt >= 0f && Time >= Goggles.ReleaseAt)
+            {
+                var pose = Ragdoll.Pose(1f);
+                var headPos = pose.Head + pose.ChestFacing * new Vector3(0f, 0.05f, 0.09f);
+                float scatter = 1.0f + Severity * 2.4f;
+                var vel = Ragdoll.JointVelocity(FallRagdoll.Head) * dice.Range(0.6f, 1.05f)
+                          + new Vector3(dice.Range(-1f, 1f), dice.Range(0.75f, 1.85f), dice.Range(-1f, 1f)) * scatter;
+                Goggles.Release(headPos, pose.ChestFacing, vel, dice.Scatter(180f + Severity * 360f));
             }
         }
 
@@ -364,13 +427,18 @@ namespace Mountain
             {
                 upTime += dt;
                 Rise(dt);
-                for (int i = 0; i < GearCount; i++) Gear[i].Step(dt, ground);
-                if (upTime >= upLength) Active = false;
+                for (int i = 0; i < GearCount; i++) Gear[i].Step(dt, ground, upPowder);
+                Goggles.Step(dt, ground, upPowder);
+                // Done once the keyed time is up AND the limbs (speed-limited in Rise) have caught up with
+                // the standing pose, so a slow stiff rise never ends half-stooped; a hard cap keeps it finite.
+                if (upTime >= upLength && (upTime >= upLength + 1.5f || RiseSettled())) Active = false;
                 return;
             }
             Ragdoll.Step(dt);
             LetGo();
-            for (int i = 0; i < GearCount; i++) Gear[i].Step(dt, ground);
+            float powder = Ragdoll.PowderDepth;
+            for (int i = 0; i < GearCount; i++) Gear[i].Step(dt, ground, powder);
+            Goggles.Step(dt, ground, powder);
             Follow();
 
             bool resting = Ragdoll.Contacts >= 2 && Ragdoll.Velocity.magnitude < 0.6f && Ragdoll.Restless < 1f;
@@ -420,7 +488,8 @@ namespace Mountain
             if (GettingUp)
             {
                 for (int i = 0; i < FallRagdoll.Count; i++) between[i] = Vector3.Lerp(risenBefore[i], risen[i], alpha);
-                FallRagdoll.Rectify(between, upGround, upNormal);
+                float risePowder = upPowder * (1f - Mathf.SmoothStep(0f, 1f, GetUpProgress * 2.5f));
+                FallRagdoll.Rectify(between, upGround, upNormal, risePowder);
                 pose = FallRagdoll.Write(between);
             }
             else pose = Ragdoll.Pose(alpha);
@@ -469,6 +538,8 @@ namespace Mountain
             along = Vector3.ProjectOnPlane(along, sole);
             if (along.sqrMagnitude < 1e-4f) along = Vector3.ProjectOnPlane(p.PelvisFacing * Vector3.up, sole);
             along.Normalize();
+            // Folded in a fall the rigid ski would pass through the thighs and torso: turn it about the sole clear of them.
+            if (Kind != MoveKind.Snowboard) along = RiderPoser.KeepSkiClear(p, ankle, along, sole, p.Chest);
             middle = ankle - sole * (RiderPoser.AnkleHeight - 0.027f);
             rotation = Quaternion.LookRotation(along, sole);
             // A long ski cannot go into the snow: whichever end would, rests on it.
@@ -603,6 +674,7 @@ namespace Mountain
             ground.Sample(settled.Hip, out float height, out var normal);
             upNormal = normal;
             upGround = new Vector3(settled.Hip.x, height, settled.Hip.z);
+            upPowder = Ragdoll.PowderDepth;
             Root = upGround;
             GroundNormal = normal;
             Rest = RestOf(settled, normal);
@@ -699,11 +771,19 @@ namespace Mountain
                 Turn(a, b, u, FallRagdoll.HipL + side, FallRagdoll.KneeL + side);
                 Turn(a, b, u, FallRagdoll.KneeL + side, FallRagdoll.FootL + side);
             }
-            FallRagdoll.Rectify(blended, upGround, upNormal);
+            float risePowder = upPowder * (1f - Mathf.SmoothStep(0f, 1f, t * 2.5f));
+            FallRagdoll.Rectify(blended, upGround, upNormal, risePowder);
         }
 
         void Turn(Vector3[] a, Vector3[] b, float u, int parent, int child) =>
             blended[child] = blended[parent] + Vector3.Slerp(a[child] - a[parent], b[child] - b[parent], u);
+
+        bool RiseSettled()
+        {
+            for (int i = 0; i < FallRagdoll.Count; i++)
+                if ((risen[i] - blended[i]).sqrMagnitude > 0.0004f) return false;
+            return true;
+        }
 
         /// <summary>
         /// Moves the rising body one step toward where it should be by now. No joint may go
@@ -712,11 +792,13 @@ namespace Mountain
         void Rise(float dt)
         {
             System.Array.Copy(risen, risenBefore, risen.Length);
-            Aim(Mathf.Clamp01(upTime / upLength));
+            float t = Mathf.Clamp01(upTime / upLength);
+            Aim(t);
             var carried = blended[FallRagdoll.Hip] - risen[FallRagdoll.Hip];
             for (int i = 0; i < FallRagdoll.Count; i++)
                 risen[i] = Vector3.MoveTowards(risen[i] + carried, blended[i], MostSwing * dt);
-            FallRagdoll.Rectify(risen, upGround, upNormal);
+            float risePowder = upPowder * (1f - Mathf.SmoothStep(0f, 1f, t * 2.5f));
+            FallRagdoll.Rectify(risen, upGround, upNormal, risePowder);
         }
     }
 }

@@ -430,7 +430,7 @@ public static class FullGame
         }
 
         await Begin();
-        m.TravelTo(MountainShape.Map.Id == MapId.Zirve ? Stations.VillageIndex : 1);
+        m.TravelTo(Stations.VillageIndex);
         await Wait(0.7f);
         await Press(new RiderInput { ToggleHorsePressed = true });
         var gaits = new StringBuilder("horse gaits on the flat:");

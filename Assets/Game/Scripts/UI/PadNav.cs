@@ -38,8 +38,15 @@ namespace Mountain
             }
             var pad = Gamepad.current;
             if (pad != null && (pad.dpad.ReadValue().sqrMagnitude > 0.25f || pad.leftStick.ReadValue().sqrMagnitude > 0.25f
-                                || pad.buttonSouth.wasPressedThisFrame))
+                                || pad.buttonSouth.wasPressedThisFrame || pad.buttonEast.wasPressedThisFrame
+                                || pad.startButton.wasPressedThisFrame || pad.leftShoulder.wasPressedThisFrame
+                                || pad.rightShoulder.wasPressedThisFrame))
                 UsingPad = true;
+            var keys = Keyboard.current;
+            if (keys != null && (keys.upArrowKey.wasPressedThisFrame || keys.downArrowKey.wasPressedThisFrame
+                                 || keys.leftArrowKey.wasPressedThisFrame || keys.rightArrowKey.wasPressedThisFrame
+                                 || keys.escapeKey.wasPressedThisFrame))
+                UsingPad = false;
         }
 
         /// <summary>Call first in OnGUI: once a frame it reads the pad and moves the highlight.</summary>
@@ -91,7 +98,7 @@ namespace Mountain
         }
 
         /// <summary>Forgets the highlight (a panel closed or changed page).</summary>
-        public void Reset() { focus = -1; drawing.Clear(); shown.Clear(); }
+        public void Reset() { focus = -1; heldDirection = Vector2.zero; repeatAt = 0f; press = false; drawing.Clear(); shown.Clear(); }
 
         int First()
         {

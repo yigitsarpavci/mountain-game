@@ -13,7 +13,7 @@ namespace Mountain
         // The groups of the scene whose parts are measured even without a collider.
         static readonly string[] Groups =
         {
-            "Village", "Casino Fixtures", "Signs", "Floodlights", "Park Rails", "Boundary", "Helipad", "Flags", "Piste Markers"
+            "Village", "Old Village", "Casino Fixtures", "Signs", "Floodlights", "Park Rails", "Boundary", "Helipad", "Flags", "Piste Markers"
         };
 
         /// <summary>How much room the parked helicopter and its pad are given, m.</summary>

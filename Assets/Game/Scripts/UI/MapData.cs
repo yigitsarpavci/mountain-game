@@ -58,7 +58,7 @@ namespace Mountain
             float pxPerMetreZ = height / spanZ;
             float pxScale = height / 640f;
 
-            // 1. Sample MountainShape.Height on a terrain grid (capped for fast WebGL build).
+            // 1. Sample MountainShape.Height on a terrain grid (capped, so it is quick).
             int gridH = Mathf.Min(height, 240);
             int gridW = Mathf.Min(width, Mathf.Max(2, Mathf.RoundToInt(gridH * Aspect)));
             float gStepX = spanX / gridW, gStepZ = spanZ / gridH;
@@ -78,7 +78,7 @@ namespace Mountain
             }
             if (highest - lowest < 1f) highest = lowest + 1f;
 
-            // Linear altitude conversion (matches MapDefinition.Altitude on both Zirve and Bansko).
+            // Linear altitude conversion (matches MapDefinition.Altitude).
             float alt0 = map.Altitude(0f);
             float altPerY = (map.Altitude(100f) - alt0) * 0.01f;
 
@@ -411,9 +411,9 @@ namespace Mountain
             }
 
             // Village, helipad, heli-drop
-            StampMaskDisc(mask, width, height,
-                          new Vector2((map.Village.x - minX) * pxPerMetreX, (map.Village.y - minZ) * pxPerMetreZ),
-                          (map.VillageRadius + 24f) * pxPerMetre, 4);
+            foreach (var site in map.Sites)
+                StampMaskDisc(mask, width, height, new Vector2((site.At.x - minX) * pxPerMetreX, (site.At.y - minZ) * pxPerMetreZ),
+                              (site.Radius + 24f) * pxPerMetre, 4);
             StampMaskDisc(mask, width, height,
                           new Vector2((map.Helipad.x - minX) * pxPerMetreX, (map.Helipad.y - minZ) * pxPerMetreZ),
                           26f * pxPerMetre, 4);
@@ -472,37 +472,44 @@ namespace Mountain
         static void PaintVillage(Color32[] pixels, int width, int height, MapDefinition map,
                                  float minX, float minZ, float pxPerMetreX, float pxPerMetreZ, float pxScale)
         {
-            var rot = Quaternion.Euler(0f, map.VillageYaw, 0f);
-            Vector2 ToPx(float lx, float lz)
-            {
-                var w = rot * new Vector3(lx, 0f, lz);
-                return new Vector2((map.Village.x + w.x - minX) * pxPerMetreX,
-                                   (map.Village.y + w.z - minZ) * pxPerMetreZ);
-            }
-
-            // Warm snow-cleared plaza & street.
-            var centre = ToPx(0f, 0f);
-            float padR = map.VillageRadius * (pxPerMetreX + pxPerMetreZ) * 0.45f;
-            DrawDisc(pixels, width, height, centre, padR, new Color(0.95f, 0.93f, 0.89f, 0.55f));
-            DrawSegment(pixels, width, height, ToPx(0f, -52f), ToPx(0f, 52f), 2.4f * pxScale, new Color(0.76f, 0.72f, 0.66f, 0.85f));
-
-            // Key chalet footprints along both sides of the street (matching VillageBuilder).
-            var chaletRoof = new Color(0.56f, 0.30f, 0.18f, 0.92f);
-            var casinoRoof = new Color(0.68f, 0.16f, 0.18f, 0.95f);
-            var rinkIce = new Color(0.42f, 0.72f, 0.92f, 0.88f);
-
-            DrawSegment(pixels, width, height, ToPx(-23.6f, 13f), ToPx(-23.6f, 31f), 2.8f * pxScale, casinoRoof);
-            DrawSegment(pixels, width, height, ToPx(34f, -7f), ToPx(34f, 9f), 2.0f * pxScale, rinkIce);
-            foreach (float z in new[] { -42f, -26f, -12f, 3f, 22f, 39f })
-            {
-                DrawDisc(pixels, width, height, ToPx(19f, z), 2.1f * pxScale, chaletRoof);
-                if (z < 12f || z > 32f) DrawDisc(pixels, width, height, ToPx(-19f, z), 2.1f * pxScale, chaletRoof);
-            }
-
+            foreach (var site in map.Sites) PaintHouses(pixels, width, height, site, minX, minZ, pxPerMetreX, pxPerMetreZ, pxScale);
             // Helipad ring beside the village.
             var pad = new Vector2((map.Helipad.x - minX) * pxPerMetreX, (map.Helipad.y - minZ) * pxPerMetreZ);
             DrawDisc(pixels, width, height, pad, 4.0f * pxScale, new Color(0.18f, 0.22f, 0.28f, 0.88f));
             DrawDisc(pixels, width, height, pad, 2.7f * pxScale, new Color(0.95f, 0.76f, 0.14f, 0.92f));
+        }
+
+        static void PaintHouses(Color32[] pixels, int width, int height, VillageSite site,
+                                float minX, float minZ, float pxPerMetreX, float pxPerMetreZ, float pxScale)
+        {
+            Vector2 ToPx(float lx, float lz)
+            {
+                var w = site.ToWorld(new Vector2(lx, lz));
+                return new Vector2((w.x - minX) * pxPerMetreX, (w.y - minZ) * pxPerMetreZ);
+            }
+
+            // Warm snow-cleared plaza & street.
+            var centre = ToPx(0f, 0f);
+            float padR = site.Radius * (pxPerMetreX + pxPerMetreZ) * 0.45f;
+            DrawDisc(pixels, width, height, centre, padR, new Color(0.95f, 0.93f, 0.89f, 0.55f));
+            var plan = VillagePlan.Of(site);
+            foreach (var lane in plan.Lanes)
+                DrawSegment(pixels, width, height, ToPx(lane.From.x, lane.From.y), ToPx(lane.To.x, lane.To.y), 2.2f * pxScale, new Color(0.76f, 0.72f, 0.66f, 0.85f));
+
+            // Every house by the width of its front.
+            var chaletRoof = new Color(0.56f, 0.30f, 0.18f, 0.92f);
+            var casinoRoof = new Color(0.68f, 0.16f, 0.18f, 0.95f);
+            var rinkIce = new Color(0.42f, 0.72f, 0.92f, 0.88f);
+
+            void Footprint(Vector2 at, float yaw, float half, float radius, Color colour)
+            {
+                var a = at + VillagePlan.Turn(new Vector2(-half, 0f), yaw);
+                var b = at + VillagePlan.Turn(new Vector2(half, 0f), yaw);
+                DrawSegment(pixels, width, height, ToPx(a.x, a.y), ToPx(b.x, b.y), radius * pxScale, colour);
+            }
+            if (plan.HasCasino) Footprint(plan.Casino.At, plan.Casino.Yaw, 9f, 2.8f, casinoRoof);
+            Footprint(plan.Rink.At, plan.Rink.Yaw + 90f, 8f, 2.0f, rinkIce);
+            foreach (var house in plan.Houses) Footprint(house.At, house.Yaw, Mathf.Max(0.5f, house.Width * 0.5f - 2f), 1.5f, chaletRoof);
         }
 
         static void DrawPolyline(Color32[] pixels, int width, int height, Vector2[] worldPoints,

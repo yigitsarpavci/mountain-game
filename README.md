@@ -1,25 +1,19 @@
 # Mountain Game — Open-World Alpine Sports Game
 
-[![Play in Browser](https://img.shields.io/badge/Play%20in%20Browser-itch.io-FA5C5C?logo=itchdotio&logoColor=white)](https://yigitsarpavci.itch.io/mountain-game)
 [![Unity](https://img.shields.io/badge/Engine-Unity%206%20(URP)-000000?logo=unity&logoColor=white)](#build--run)
-[![EditMode Tests](https://img.shields.io/badge/Tests-580%2B%20EditMode-brightgreen)](#tests--builds)
+[![EditMode Tests](https://img.shields.io/badge/Tests-900%2B%20EditMode-brightgreen)](#tests--builds)
 
-An open-world alpine sports game built in **Unity 6 (URP)** with **C#** and custom **HLSL** shaders. Ski or snowboard across two large maps (51 pistes and link trails served by 29 lifts of five types), drop into off-piste heli-ski bowls, and unwind in a base village with a lodge lounge and mini-games. The maps are built by code from data; most models come from C# and Blender scripts, joined by a few CC0 models, character base bodies and surface textures; sounds are CC0 recordings. A desktop game, alone or with friends online: it runs on macOS, and the same project builds for other desktop systems.
+An open-world alpine sports game built in **Unity 6 (URP)** with **C#** and custom **HLSL** shaders. Ski or snowboard across one large map with four mountains and two villages (58 pistes and link trails served by 30 lifts of five types), drop into off-piste heli-ski bowls, and unwind in a village with a lodge lounge and mini-games. The map is built by code from data; most models come from C# and Blender scripts, joined by a few CC0 models, character base bodies and surface textures; sounds are CC0 recordings. A desktop game, alone or with friends online: it runs on macOS, and the same project builds for other desktop systems.
 
 ## Play
 
-| Version | How |
-| :-- | :-- |
-| **Full version (computer)** | The best way to see the game, with the desktop quality settings (sharper, longer shadows, HDR and anti-aliasing). Follow the steps below. |
-| **Browser demo** | [Play on itch.io](https://yigitsarpavci.itch.io/mountain-game) with no installation. It is a demo with lighter graphics settings, **Bansko map only** (the three-peak Zirve map is too large for itch.io's file limit), and does not show the game at its best. |
-
-**Full version on a Mac (Apple Silicon, macOS 12 or later)**
+**On a Mac (Apple Silicon, macOS 12 or later)**
 
 1. Download `MountainGame-macOS.zip` from the [latest release](https://github.com/yigitsarpavci/mountain-game/releases/latest) and unzip it.
 2. Move `MountainGame.app` to Applications.
 3. The app is not notarized, so the first time macOS blocks it: open it once, then go to **System Settings → Privacy & Security** and choose **Open Anyway**.
 
-**Full version on other computers:** build it from source as described under [Build & Run](#build--run).
+**On other computers:** build it from source as described under [Build & Run](#build--run).
 
 ---
 
@@ -43,12 +37,15 @@ An open-world alpine sports game built in **Unity 6 (URP)** with **C#** and cust
 
 ---
 
-## Maps
+## The Map
 
-- **Zirve Mountain:** Three peaks joined by saddles: Zirve, the far bigger **Akdoruk** (about 600 m of descent) to the west, and beyond it the tallest and steepest, **Karadoruk** (about 2730 m, two black runs off its rock horn), each skiable in every direction. Ringed by high ranges whose shade reaches across the valleys at dawn and dusk. Features **35 pistes and link trails**, **17 lifts**, a **Snow Park** (jumps, rails, halfpipe), and an off-piste **heli-ski mountain** to the east with powder snow, chutes, and an open bowl feeding back into the Valley Chairlift.
-- **Bansko:** A stylized map inspired by Bansko, Bulgaria. Uses real piste names but is **not to scale** and is not an official trail map. Features **16 pistes and link trails**, **12 lifts**, and an off-piste **heli-ski mountain** to the east.
+One map, four mountains joined by saddles and valleys, ringed by high ranges whose shade reaches across at dawn and dusk:
 
-Switch between maps anytime using the button inside the interactive map (`M`).
+- **Zirve:** the middle of it all, skiable in every direction, with the Snow Park and the modern resort village **Zirve Köyü** at its foot.
+- **Akdoruk:** far bigger, to the west, with about 600 m of descent.
+- **Karadoruk:** the tallest and steepest (about 2730 m), with two black runs off its rock horn.
+- **Gündoğdu:** a long ridge to the south-east with broad runs, three snow parks and the old stone village **Taşköy** below it. A long gondola links the two villages' sides.
+- **Heli-ski mountain:** off-piste powder, chutes and an open bowl to the east.
 
 ---
 
@@ -95,7 +92,7 @@ Switch between maps anytime using the button inside the interactive map (`M`).
 ## Build & Run
 
 1. Open the project in Unity Hub using **Unity 6000.6.11f1**.
-2. Run **Mountain → Build All Maps** from the menu to generate `Assets/Game/Zirve.unity` and `Assets/Game/Bansko.unity`.
+2. Run **Mountain → Build Zirve** from the menu to generate `Assets/Game/Zirve.unity`.
 3. Open `Assets/Game/Zirve.unity` and press **Play**.
 4. Press **H** for controls and **M** for the interactive map.
 
@@ -157,14 +154,14 @@ Left stick steer, `RT`/`LT` throttle/brake, `LB` sprint/flip/lift boost, `RB` gr
 
 ## Tests & Builds
 
-- **EditMode Tests:** Run via **Window → General → Test Runner → EditMode → Run All** in Unity (covers ski/vehicle/wing/horse physics, posture/herringbone solvers, both maps, heli-ski bowl, lifts, NPC obstacle avoidance, and mini-game rules).
-- **macOS & WebGL Builds:** Run **Mountain → Build macOS** (`Builds/macOS/MountainGame.app`) or **Mountain → Build Web** (`Builds/Web/`, Brotli, Bansko map only).
+- **EditMode Tests:** Run via **Window → General → Test Runner → EditMode → Run All** in Unity (covers ski/vehicle/wing/horse physics, posture/herringbone solvers, the map, heli-ski bowl, lifts, NPC obstacle avoidance, and mini-game rules).
+- **macOS Build:** Run **Mountain → Build macOS** (`Builds/macOS/MountainGame.app`).
 
 ---
 
 ## Architecture Notes
 
-- **Code-first scenes:** Both maps are generated from `MapDefinition` data using shared builders.
+- **Code-first scenes:** The map is generated from `MapDefinition` data using shared builders.
 - **Single elevation source:** `MountainShape` drives terrain, trees, lifts, rails, and the interactive map.
 - **Testable pure math:** Ski, vehicle, wing, horse, posture, lift loop, and sky calculations are decoupled from scene objects.
 - **Time-based lift loop:** Carrier positions are computed deterministically from elapsed time (`LiftLoop`).
@@ -174,11 +171,15 @@ Left stick steer, `RT`/`LT` throttle/brake, `LB` sprint/flip/lift boost, `RB` gr
 
 ## Third-Party Assets
 
-All CC0 (public domain):
+CC0 (public domain) unless noted:
 
 - Character base bodies: [Quaternius Universal Base Characters](Assets/ThirdParty/Quaternius/README.md), dressed by code.
-- A few rock and furniture models and the surface textures: Poly Haven ([models](Assets/Game/Models/Scanned/LICENSE.md), [textures](Assets/Game/Textures/Scanned/LICENSE.md)).
-- Sound recordings: [sources](Assets/Game/Audio/SOURCES.md).
+- Heads, skin, eyes, brows and lashes: MakeHuman / MPFB2, CC0, reshaped for this project ([list](Assets/Game/Models/Rider/LICENSE.md)). Clothes are made for this project in Blender.
+- Rock, cliff, boulder and furniture scans, surface textures and sky HDRIs: Poly Haven ([models](Assets/Game/Models/Scanned/LICENSE.md), [textures](Assets/Game/Textures/Scanned/LICENSE.md), [HDRIs](Assets/Game/Resources/HDRI/LICENSE.md)).
+- Fabric print textures: generated for this project, CC0 ([list](Assets/Game/Textures/Fabric/LICENSE.md)).
+- Sound recordings: [sources](Assets/Game/Audio/SOURCES.md); some newer Freesound clips are CC-BY, credited in [Audio/LICENSE.md](Assets/Game/Audio/LICENSE.md).
+- UI fonts: SIL Open Font License 1.1 ([list](Assets/Game/UI/LICENSE.md)).
+- Distant mountain ranges: elevation from [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen; includes SRTM, NASA/USGS public domain, and other open sources; see their attribution page).
 
 ---
 

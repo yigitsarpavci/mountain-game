@@ -23,6 +23,7 @@ namespace Mountain
         public Transform waiterHome, aisle;
 
         static readonly int[] Values = { 500, 100, 25, 5, 1 };
+        static readonly string[] Suits = { "♣", "♦", "♥", "♠" };
 
         class Move
         {
@@ -56,20 +57,20 @@ namespace Mountain
         {
             MakeSounds();
             if (!crowd || !crowd.template) return;
-            staff = new Puppet[standing.Length];
-            for (int i = 0; i < standing.Length; i++)
+            staff = new Puppet[standing != null ? standing.Length : 0];
+            for (int i = 0; i < staff.Length; i++)
             {
                 staff[i] = crowd.MakePuppet(standing[i], i + 1);
                 staff[i].Pose(default, MoveKind.Walk, 0f);
             }
             if (cashier && staff.Length > 2) cashier.cashier = staff[2];
-            guests = new Puppet[seated.Length];
-            for (int i = 0; i < seated.Length; i++)
+            guests = new Puppet[seated != null ? seated.Length : 0];
+            for (int i = 0; i < guests.Length; i++)
             {
                 guests[i] = crowd.MakePuppet(seated[i], i * 3 + 3);
                 guests[i].Pose(new PoseInput { Sit = 1f }, MoveKind.Walk, 0f);
             }
-            dealingAt = new float[standing.Length];
+            dealingAt = new float[staff.Length];
             for (int i = 0; i < dealingAt.Length; i++) dealingAt[i] = -100f;
             loungers = new Puppet[idlers != null ? idlers.Length : 0];
             for (int i = 0; i < loungers.Length; i++)
@@ -77,13 +78,16 @@ namespace Mountain
                 loungers[i] = crowd.MakePuppet(idlers[i], i * 5 + 2);
                 loungers[i].Pose(default, MoveKind.Walk, 0f);
             }
-            waiter = crowd.MakePuppet(waiterHome, 1);
-            waiter.Pose(default, MoveKind.Walk, 0f);
-            if (trayTemplate)
+            if (waiterHome)
             {
-                tray = Instantiate(trayTemplate, waiter.transform);
-                tray.localPosition = new Vector3(0.27f, 1.2f, 0.34f);
-                tray.gameObject.SetActive(false);
+                waiter = crowd.MakePuppet(waiterHome, 1);
+                waiter.Pose(default, MoveKind.Walk, 0f);
+                if (trayTemplate)
+                {
+                    tray = Instantiate(trayTemplate, waiter.transform);
+                    tray.localPosition = new Vector3(0.27f, 1.2f, 0.34f);
+                    tray.gameObject.SetActive(false);
+                }
             }
         }
 
@@ -93,6 +97,7 @@ namespace Mountain
             for (int i = 0; i < Voices; i++)
             {
                 voices[i] = new GameObject("Casino Sound").AddComponent<AudioSource>();
+                voices[i].dopplerLevel = 0f;
                 voices[i].transform.SetParent(transform, false);
                 voices[i].playOnAwake = false;
                 voices[i].spatialBlend = 0.85f;
@@ -101,6 +106,7 @@ namespace Mountain
                 voices[i].rolloffMode = AudioRolloffMode.Linear;
             }
             var bed = new GameObject("Casino Murmur").AddComponent<AudioSource>();
+            bed.dopplerLevel = 0f;
             bed.transform.SetParent(transform, false);
             bed.loop = true;
             bed.playOnAwake = false;
@@ -153,9 +159,9 @@ namespace Mountain
         public Transform NewCard(int value)
         {
             var card = Instantiate(cardTemplate, transform);
-            int suit = value / 13;
+            int suit = Mathf.Clamp(value / 13, 0, Suits.Length - 1);
             var text = card.GetComponentInChildren<TextMesh>(true);
-            text.text = PokerHand.RankName(value) + "\n" + new[] { "♣", "♦", "♥", "♠" }[suit];
+            text.text = PokerHand.RankName(value) + "\n" + Suits[suit];
             var colour = suit is 1 or 2 ? cardRed : cardBlack;
             text.color = colour.GetColor("_BaseColor");
             return card;
@@ -402,15 +408,15 @@ namespace Mountain
         Camera cachedCam;
 
         // The room's people and tables: their parts are many and small, and from further off
-        // than this not one can be made out through the door, m.
-        const float PeopleSeen = 70f;
+        // than this from the walls not one can be made out through the door, m.
+        const float PeopleSeen = 18f;
         Renderer[] within;
         bool unseen;
 
         void ShowRoom()
         {
             if (!cachedCam || !room) return;
-            bool far = (cachedCam.transform.position - room.transform.position).sqrMagnitude > PeopleSeen * PeopleSeen;
+            bool far = !room.Contains(cachedCam.transform.position, PeopleSeen);
             // Looked up again each time it empties of eyes, so whoever came in meanwhile is caught.
             if (far == unseen) return;
             unseen = far;
@@ -421,6 +427,7 @@ namespace Mountain
                 foreach (var table in GetComponentsInChildren<CasinoStation>(true)) found.AddRange(table.GetComponentsInChildren<Renderer>(true));
                 within = found.ToArray();
             }
+            if (within == null) return;
             foreach (var drawn in within)
                 if (drawn) drawn.forceRenderingOff = far;
         }
@@ -433,7 +440,7 @@ namespace Mountain
                 var move = moves[i];
                 if (!move.thing) { moves.RemoveAt(i); continue; }
                 if (now < move.start) continue;
-                float t = Mathf.SmoothStep(0f, 1f, (now - move.start) / move.duration);
+                float t = move.duration <= 0f ? 1f : Mathf.SmoothStep(0f, 1f, (now - move.start) / move.duration);
                 move.thing.position = Vector3.Lerp(move.from, move.to, t) + Vector3.up * (Mathf.Sin(t * Mathf.PI) * move.arc);
                 if (t < 1f) continue;
                 if (move.remove > 0f) doomed.Add((move.thing, now + move.remove));

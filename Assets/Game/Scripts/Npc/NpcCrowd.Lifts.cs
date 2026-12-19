@@ -58,6 +58,7 @@ namespace Mountain
             p.boardSpot = spot;
             p.seatJitter = jitter;
             p.boardBy = seconds + 4f;
+            LiftStationDetails.NotifyNpcGateScan(line);
             return true;
         }
 
@@ -153,7 +154,13 @@ namespace Mountain
 
         void GetOff(Ride ride)
         {
-            if (ride.line) ride.line.Occupy(ride.carrier, null);
+            if (ride.line)
+            {
+                ride.line.Occupy(ride.carrier, null);
+                // Occasional realistic top-ramp stumble briefly pauses the chairlift.
+                if (ride.line.Kind == LiftKind.Chair && random != null && random.NextDouble() < 0.06)
+                    ride.line.TriggerTopStop(4.6f);
+            }
             var seated = ride.seated;
             if (seated.live != null) Release(seated.live);
             people.Remove(seated);

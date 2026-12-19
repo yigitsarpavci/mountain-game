@@ -204,7 +204,7 @@ namespace Mountain
             {
                 var hit = ahead[i];
                 if (hit.distance <= 0f || hit.distance >= nearest) continue;
-                if (!hit.collider.GetComponentInParent<Obstacle>() && !hit.collider.GetComponentInParent<Barrier>()) continue;
+                if (!ColliderTags.Has(hit.collider, ColliderTags.Tag.Obstacle | ColliderTags.Tag.Barrier)) continue;
                 nearest = hit.distance;
                 // Steer away from whichever side the near point is on.
                 side = Vector3.Cross(facing, hit.point - motor.Body.position).y > 0f ? -1f : 1f;

@@ -12,18 +12,18 @@ namespace Mountain
     public class WorldSounds : MonoBehaviour
     {
         // Strengths at 1 m, dB: roughly what each makes in real life.
-        const float StationNoise = 87f, CableNoise = 73f, TowerNoise = 80f, SkiNoise = 79f, BootNoise = 64f,
-                    TalkNoise = 68f, TableNoise = 70f, BarNoise = 77f, FireNoise = 62f, FlagNoise = 67f,
-                    ChildNoise = 78f, HorseNoise = 73f;
+        const float StationNoise = 87f, DistantLiftNoise = 96f, CableNoise = 73f, TowerNoise = 80f, SkiNoise = 79f,
+                    BootNoise = 64f, TalkNoise = 68f, TableNoise = 70f, BarNoise = 77f, FireNoise = 62f,
+                    FlagNoise = 67f, ChildNoise = 78f, HorseNoise = 73f;
 
         const int Skiers = 8, Walkers = 6, Talkers = 4, Flags = 2;
+        const float AmbienceSettleSeconds = 1.5f;
 
         class Cable
         {
             public LiftLine line;
             public Voice3D rope, passing;
             public int carrier = -1;
-            public float nearestWas;
         }
 
         readonly List<Cable> cables = new();
@@ -38,7 +38,15 @@ namespace Mountain
         readonly List<(Voice3D voice, float due)> horses = new();
         NpcCrowd crowd;
         FlagFlutter cloths;
+        EnvironmentController environment;
+        RiderMotor rider;
+        RiderLook riderLook;
         Transform ear;
+        AudioReverbFilter listenerReverb;
+        bool ownsReverb;
+        GameObject forestChannel;
+        AudioSource forestBed, forestSwell;
+        AudioLowPassFilter forestLowPass;
         float sortDue, childDue = 20f;
         Voice3D child;
 
@@ -55,47 +63,136 @@ namespace Mountain
             SceneManager.MoveGameObjectToScene(new GameObject("World Sounds", typeof(WorldSounds)), scene);
         }
 
-        Voice3D Make(string name, string clip, float decibels, bool loop = true, Transform at = null, Vector3 local = default) =>
-            Voice3D.Make(name, at ? at : transform, local, clip == null ? null : SoundBank.Get(clip), decibels, loop, true);
+        Voice3D Make(string name, string clip, float decibels, bool loop = true, Transform at = null, Vector3 local = default,
+                     AudioBus? bus = null) =>
+            Voice3D.Make(name, at ? at : transform, local, clip == null ? null : SoundBank.Get(clip), decibels, loop, true, bus);
 
         void Start()
         {
             crowd = FindAnyObjectByType<NpcCrowd>();
             cloths = FindAnyObjectByType<FlagFlutter>();
+            environment = FindAnyObjectByType<EnvironmentController>();
+            rider = FindAnyObjectByType<RiderMotor>();
+            if (rider) riderLook = rider.GetComponent<RiderLook>();
             foreach (var line in FindObjectsByType<LiftLine>()) Lift(line);
 
             foreach (var place in FindObjectsByType<Interactable>())
                 if (place.kind == PlaceKind.Bar && !IndoorArea.At(place.transform.position))
-                    Make("Bar Talk", "crowd-restaurant", BarNoise, true, place.transform, new Vector3(0f, 1.4f, 0f)).level = 0.8f;
+                    Make("Bar Talk", "crowd-restaurant", BarNoise, true, place.transform, new Vector3(0f, 1.4f, 0f), AudioBus.Voice).level = 0.8f;
 
             foreach (var light in FindObjectsByType<Light>(FindObjectsInactive.Include))
                 if (light.name == "Fire Light")
-                    Make("Crackle", "fire", FireNoise, true, light.transform).level = 1f;
+                    Make("Crackle", "fire", FireNoise, true, light.transform, default, AudioBus.Ambience).level = 1f;
 
             foreach (var horse in FindObjectsByType<HorseVisual>())
                 if (!horse.motor)
-                    horses.Add((Make("Horse Breath", null, HorseNoise, false, horse.transform, new Vector3(0f, 1.6f, 0.9f)), Random.Range(4f, 20f)));
+                    horses.Add((Make("Horse Breath", null, HorseNoise, false, horse.transform, new Vector3(0f, 1.6f, 0.9f), AudioBus.Ambience), Random.Range(4f, 20f)));
 
-            for (int i = 0; i < Skiers; i++) skiers[i] = Make("Passing Skis", i % 2 == 0 ? "ski-glide" : "ski-glide2", SkiNoise);
-            for (int i = 0; i < Walkers; i++) boots[i] = Make("Their Boots", null, BootNoise, false);
-            for (int i = 0; i < Talkers; i++) talk[i] = Make("Talk", "crowd-outside", TalkNoise);
-            for (int i = 0; i < Flags; i++) flags[i] = Make("Flag Cloth", "flag", FlagNoise);
-            child = Make("Child", null, ChildNoise, false);
+            for (int i = 0; i < Skiers; i++) skiers[i] = Make("Passing Skis", i % 2 == 0 ? "ski-glide" : "ski-glide2", SkiNoise, bus: AudioBus.SFX);
+            for (int i = 0; i < Walkers; i++) boots[i] = Make("Their Boots", null, BootNoise, false, bus: AudioBus.SFX);
+            for (int i = 0; i < Talkers; i++) talk[i] = Make("Talk", "crowd-outside", TalkNoise, bus: AudioBus.Voice);
+            for (int i = 0; i < Flags; i++) flags[i] = Make("Flag Cloth", "flag", FlagNoise, bus: AudioBus.Ambience);
+            child = Make("Child", null, ChildNoise, false, bus: AudioBus.Voice);
+
+            SetupForestWind();
+        }
+
+        static void Kill(Object o) { if (Application.isPlaying) Destroy(o); else DestroyImmediate(o); }
+
+        void OnDestroy()
+        {
+            if (ownsReverb && listenerReverb) Kill(listenerReverb);
+            if (forestChannel) Kill(forestChannel);
+        }
+
+        void SetupForestWind()
+        {
+            forestChannel = new GameObject("ForestWindAudio");
+            forestChannel.transform.SetParent(transform, false);
+            var forestAnchor = forestChannel.AddComponent<AudioSource>();   // the filter needs a source on the same object
+            forestAnchor.playOnAwake = false;
+            forestAnchor.spatialBlend = 0f;
+            forestAnchor.clip = AudioRouting.Silence;
+            AudioRouting.Route(forestAnchor, AudioBus.Ambience);
+            forestLowPass = forestChannel.AddComponent<AudioLowPassFilter>();
+            forestLowPass.cutoffFrequency = 2600f;
+            forestLowPass.lowpassResonanceQ = 1f;
+
+            var forestClip = SoundBank.TryGet("forest-winter") ?? SoundBank.TryGet("forest-alt");
+            forestBed = MakeAmbienceLoop(forestChannel, forestClip);
+            forestSwell = MakeAmbienceLoop(forestChannel, SoundBank.TryGet("wind-alpine") ?? SoundBank.Get("wind"));
+        }
+
+        static AudioSource MakeAmbienceLoop(GameObject host, AudioClip clip)
+        {
+            var src = host.AddComponent<AudioSource>();
+            src.playOnAwake = false;
+            src.dopplerLevel = 0f;
+            src.spatialBlend = 0f;
+            src.loop = true;
+            src.volume = 0f;
+            src.clip = clip;
+            AudioRouting.Route(src, AudioBus.Ambience);
+            if (clip)
+            {
+                src.Play();
+                if (clip.samples > 1) src.timeSamples = Random.Range(0, clip.samples - 1);
+            }
+            return src;
+        }
+
+        /// <summary>
+        /// Computes wind-in-trees volume and canopy low-pass cutoff from forest density and wind speed.
+        /// Pure maths so EditMode tests can verify spruce forest wind behaviour directly.
+        /// </summary>
+        public static void ForestWindLevel(float forestDensity, float windSpeed, float gust,
+                                           bool indoors, bool inCabin,
+                                           out float bedVolume, out float swellVolume, out float cutoffHz)
+        {
+            float cover = Mathf.Clamp01(forestDensity);
+            if (cover <= 0.01f || indoors)
+            {
+                bedVolume = 0f;
+                swellVolume = 0f;
+                cutoffHz = 1200f;
+                return;
+            }
+            float shelter = inCabin ? 0.22f : 1f;
+            float w = Mathf.Max(0f, windSpeed) * Mathf.Clamp(gust, 0.5f, 2f);
+            // Soft winter forest canopy ambience even in light breeze; sighing spruce wind rises with gusts.
+            bedVolume = cover * Mathf.Lerp(0.10f, 0.34f, Mathf.InverseLerp(0.5f, 8f, w)) * shelter;
+            swellVolume = cover * Mathf.InverseLerp(1.5f, 13f, w) * 0.42f * shelter;
+            cutoffHz = Mathf.Clamp(Mathf.Lerp(1400f, 4400f, Mathf.InverseLerp(1f, 14f, w)) * (inCabin ? 0.45f : 1f), 900f, 5000f);
         }
 
         void Lift(LiftLine line)
         {
             if (line.Loop == null) return;
             bool surface = line.Kind != LiftKind.Chair && line.Kind != LiftKind.Gondola;
-            foreach (float at in new[] { line.Loop.BoardUp, line.Loop.BoardDown })
-            {
-                var drive = Make(line.Title + " Station", "lift-station", surface ? StationNoise - 5f : StationNoise);
-                drive.transform.position = line.Loop.Path.PointAt(at);
-                drive.level = 0.85f;
-                drive.Pitch = line.Kind == LiftKind.Gondola ? 0.9f : surface ? 1.12f : 1f;
-            }
-            var cable = new Cable { line = line, rope = Make(line.Title + " Cable", "lift-creak", CableNoise),
-                                    passing = Make(line.Title + " Carrier", null, TowerNoise, false) };
+            string motorClip = surface && SoundBank.TryGet("lift-motor") ? "lift-motor" : "lift-station";
+            string arrivalClip = !surface && SoundBank.TryGet("lift-arrival") ? "lift-arrival" : "lift-station";
+
+            // Bottom drive station + long-carrying distant low-frequency motor hum across the mountain.
+            var bottomPos = line.Loop.Path.PointAt(line.Loop.BoardUp);
+            var drive = Make(line.Title + " Bottom Station", motorClip, surface ? StationNoise - 4f : StationNoise, bus: AudioBus.Ambience);
+            drive.transform.position = bottomPos;
+            drive.level = 0.85f;
+            drive.Pitch = line.Kind == LiftKind.Gondola ? 0.9f : surface ? 1.06f : 1f;
+
+            var distantHum = Make(line.Title + " Distant Motor", motorClip, DistantLiftNoise, bus: AudioBus.Ambience);
+            distantHum.transform.position = bottomPos;
+            distantHum.level = 0.24f;
+            distantHum.maxCutoffHz = 460f;
+            distantHum.Pitch = line.Kind == LiftKind.Gondola ? 0.72f : 0.78f;
+
+            // Top bullwheel / arrival mechanism station.
+            var topDrive = Make(line.Title + " Top Station", arrivalClip, surface ? StationNoise - 5f : StationNoise - 2f, bus: AudioBus.Ambience);
+            topDrive.transform.position = line.Loop.Path.PointAt(line.Loop.BoardDown);
+            topDrive.level = 0.80f;
+            topDrive.Pitch = line.Kind == LiftKind.Gondola ? 0.92f : surface ? 1.12f : 1f;
+
+            var cable = new Cable { line = line, rope = Make(line.Title + " Cable", "lift-creak", CableNoise, bus: AudioBus.Ambience),
+                                    passing = Make(line.Title + " Carrier", null, TowerNoise, false, bus: AudioBus.SFX) };
             cables.Add(cable);
         }
 
@@ -118,13 +215,18 @@ namespace Mountain
             return along;
         }
 
+        float findEarAt;
+
         void Update()
         {
             if (!ear)
             {
+                if (Time.unscaledTime < findEarAt) return;
+                findEarAt = Time.unscaledTime + 0.25f;
                 var listener = FindAnyObjectByType<AudioListener>();
                 if (!listener) return;
                 ear = listener.transform;
+                AttachReverb(ear.gameObject);
             }
             var at = ear.position;
             sortDue -= Time.deltaTime;
@@ -132,31 +234,36 @@ namespace Mountain
             if (sort)
             {
                 sortDue = 0.25f;
+                SampleAcoustics(at);
                 Share(at);
             }
-            Others(Time.deltaTime);
+            Others();
+            UpdateForestAndReverb();
 
-            foreach (var cable in cables)
+            if (sort)
             {
-                if (!sort) continue;
-                Nearest(cable.line.Loop.Path, at, out var point);
-                cable.rope.transform.position = point;
-                cable.rope.level = 0.9f;
-                // A chair or cabin passing close rattles and clunks as it goes.
-                var carriers = cable.line.carriers;
-                int near = -1;
-                float best = 14f * 14f;
-                for (int i = 0; i < carriers.Length; i++)
+                foreach (var cable in cables)
                 {
-                    float d = (carriers[i].position - at).sqrMagnitude;
-                    if (d < best) { best = d; near = i; }
+                    if (!cable.line || cable.line.Loop == null) continue;
+                    Nearest(cable.line.Loop.Path, at, out var point);
+                    cable.rope.transform.position = point;
+                    cable.rope.level = 0.9f;
+                    // A chair or cabin passing close rattles and clunks as it goes.
+                    var carriers = cable.line.carriers;
+                    int near = -1;
+                    float best = 14f * 14f;
+                    for (int i = 0; i < carriers.Length; i++)
+                    {
+                        float d = (carriers[i].position - at).sqrMagnitude;
+                        if (d < best) { best = d; near = i; }
+                    }
+                    if (near >= 0 && near != cable.carrier)
+                    {
+                        cable.passing.transform.position = carriers[near].position;
+                        cable.passing.Once(SoundBank.Get("lift-tower"), 0.9f, Random.Range(0.9f, 1.1f));
+                    }
+                    cable.carrier = near;
                 }
-                if (near >= 0 && near != cable.carrier)
-                {
-                    cable.passing.transform.position = carriers[near].position;
-                    cable.passing.Once(SoundBank.Get("lift-tower"), 0.9f, Random.Range(0.9f, 1.1f));
-                }
-                cable.carrier = near;
             }
 
             float wind = Breeze.Wind.magnitude;
@@ -170,6 +277,7 @@ namespace Mountain
             for (int i = 0; i < horses.Count; i++)
             {
                 var (voice, due) = horses[i];
+                if (!voice) continue;
                 due -= Time.deltaTime;
                 if (due <= 0f)
                 {
@@ -269,7 +377,7 @@ namespace Mountain
                 }
         }
 
-        void Others(float dt)
+        void Others()
         {
             for (int i = 0; i < Skiers; i++)
             {
@@ -291,8 +399,118 @@ namespace Mountain
                 stepWas[i] = step;
                 if (first) continue;
                 boots[i].transform.position = body.position;
-                boots[i].Once(SoundBank.Any(IndoorArea.At(body.position) ? "step-wood" : "step-snow"),
-                              Random.Range(0.55f, 0.85f), Random.Range(0.9f, 1.1f));
+                bool inside = IndoorArea.At(body.position);
+                var env = AcousticEnvironment.Current;
+                AudioClip stepClip = null;
+                if (inside)
+                    stepClip = SoundBank.Any("step-wood");
+                else if (env.ColdSqueak > 0.45f)
+                {
+                    var coldSet = SoundBank.TrySet("step-cold");
+                    if (coldSet.Length > 0) stepClip = coldSet[Random.Range(0, coldSet.Length)];
+                }
+                if (!stepClip) stepClip = SoundBank.Any("step-snow");
+                float stepPitch = Random.Range(0.9f, 1.1f) * (inside ? 1f : Mathf.Lerp(1f, 1.12f, env.ColdSqueak));
+                boots[i].Once(stepClip, Random.Range(0.55f, 0.85f), stepPitch);
+            }
+        }
+
+        void AttachReverb(GameObject listenerHost)
+        {
+            listenerReverb = listenerHost.GetComponent<AudioReverbFilter>();
+            if (!listenerReverb)
+            {
+                listenerReverb = listenerHost.AddComponent<AudioReverbFilter>();
+                ownsReverb = true;
+            }
+            listenerReverb.reverbPreset = AudioReverbPreset.User;
+            listenerReverb.dryLevel = 0f;
+            listenerReverb.diffusion = 80f;
+            listenerReverb.density = 75f;
+            listenerReverb.lfReference = 250f;
+            listenerReverb.roomLF = -300f;
+        }
+
+        void SampleAcoustics(Vector3 at)
+        {
+            var sky = environment ? environment.Current : SkyState.Compose(TimeOfDay.Day, Weather.Clear);
+            float windSpeed = Breeze.Wind.magnitude;
+            float alt = Mathf.Max(0f, at.y - MountainShape.VillageHeight);
+            float tempC = AcousticEnvironment.EstimateTemperatureC(sky.Hours, alt, sky.SnowHardness, sky.SnowPerSecond, windSpeed);
+            float deepPowder = MountainShape.Powder(at.x, at.z);
+            float sinkDepth = rider ? rider.SinkDepth : 0f;
+            bool inCabin = rider && rider.InCabin;
+            bool indoors = IndoorArea.At(at, 0.2f);
+            bool helmet = riderLook && riderLook.Style.Headwear == HeadwearStyle.Helmet;
+            bool fpv = FollowCamera.InFirstPerson;
+
+            AcousticEnvironment.ComputeWorldMuffle(
+                sky.SnowPerSecond, deepPowder, sinkDepth, inCabin, helmet, fpv, indoors,
+                out float worldGain, out float worldCutoff, out float snowfallMuffle, out float deepSnowMuffle);
+
+            float forest = ForestCover.At(at.x, at.z);
+            float village = MountainShape.VillageGround(at.x, at.z);
+            float cliffs = AcousticEnvironment.CliffProximityAt(at.x, at.z);
+            float stillness = AcousticEnvironment.ComputeColdNightStillness(
+                sky.Night, sky.ShadowStrength, tempC, windSpeed, sky.SnowPerSecond, indoors, inCabin);
+            var reverb = AcousticEnvironment.ComputeReverbProfile(
+                forest, cliffs, village, snowfallMuffle, deepSnowMuffle, inCabin, indoors);
+
+            AcousticEnvironment.Current = new AcousticEnvironment.Snapshot
+            {
+                TemperatureC = tempC,
+                ColdSqueak = AcousticEnvironment.ColdSqueakFactor(tempC),
+                WetSlush = AcousticEnvironment.WetSlushFactor(tempC, sky.SnowHardness, deepPowder),
+                SnowfallMuffle = snowfallMuffle,
+                DeepSnowMuffle = deepSnowMuffle,
+                WorldGain = worldGain,
+                WorldCutoffHz = worldCutoff,
+                ForestDensity = forest,
+                VillageWeight = village,
+                CliffProximity = cliffs,
+                NightStillness = stillness,
+                SinkDepth = sinkDepth,
+                Indoors = indoors,
+                InCabin = inCabin,
+                WearingHelmet = helmet,
+                FirstPerson = fpv,
+                Reverb = reverb
+            };
+        }
+
+        void UpdateForestAndReverb()
+        {
+            float dt = Time.deltaTime;
+            float k = 1f - Mathf.Exp(-4f * dt);
+            var env = AcousticEnvironment.Current;
+
+            if (Time.timeSinceLevelLoad >= AmbienceSettleSeconds && forestBed && forestSwell)
+            {
+                bool indoors = ear && IndoorArea.At(ear.position, 0.2f);
+                float wind = Breeze.Wind.magnitude;
+                float gust = Breeze.Gust(Time.time);
+                ForestWindLevel(env.ForestDensity, wind, gust, indoors, env.InCabin,
+                                out float bedVol, out float swellVol, out float cutHz);
+                float amb = AudioRouting.SourceScale(AudioBus.Ambience, forestBed);
+                forestBed.volume = Mathf.Lerp(forestBed.volume, bedVol * amb, k);
+                forestSwell.volume = Mathf.Lerp(forestSwell.volume, swellVol * amb, k);
+                forestSwell.pitch = Mathf.Lerp(forestSwell.pitch, 0.82f + 0.025f * Mathf.Min(12f, wind), k);
+                if (forestLowPass)
+                    forestLowPass.cutoffFrequency = Mathf.Lerp(forestLowPass.cutoffFrequency, cutHz, k);
+            }
+
+            if (listenerReverb)
+            {
+                var r = env.Reverb;
+                listenerReverb.decayTime = Mathf.Lerp(listenerReverb.decayTime, r.DecayTime, k);
+                listenerReverb.reverbDelay = Mathf.Lerp(listenerReverb.reverbDelay, r.PreDelay, k);
+                listenerReverb.reflectionsDelay = Mathf.Lerp(listenerReverb.reflectionsDelay, r.PreDelay * 0.5f, k);
+                listenerReverb.reverbLevel = Mathf.Lerp(listenerReverb.reverbLevel, r.WetLevelDb * 100f, k);
+                listenerReverb.reflectionsLevel = Mathf.Lerp(listenerReverb.reflectionsLevel, (r.WetLevelDb - 4f) * 100f, k);
+                listenerReverb.room = Mathf.Lerp(listenerReverb.room, r.RoomLevelDb * 100f, k);
+                listenerReverb.roomHF = Mathf.Lerp(listenerReverb.roomHF, Mathf.Lerp(-1800f, -300f, r.DecayHfRatio), k);
+                listenerReverb.decayHFRatio = Mathf.Lerp(listenerReverb.decayHFRatio, r.DecayHfRatio, k);
+                listenerReverb.hfReference = Mathf.Lerp(listenerReverb.hfReference, r.WetCutoffHz, k);
             }
         }
     }

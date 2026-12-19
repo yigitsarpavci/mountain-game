@@ -13,6 +13,26 @@ namespace Mountain.Tests
         [TearDown] public void PutScaleBack() => DistanceCuller.DetailScale = savedScale;
 
         [Test]
+        public void InstancesSplitByDistanceFromTheEye()
+        {
+            var all = new Matrix4x4[4];
+            float[] xs = { 10f, 200f, 50f, 51f };
+            for (int i = 0; i < 4; i++) all[i] = Matrix4x4.Translate(new Vector3(xs[i], 0f, 0f));
+            var near = new Matrix4x4[4]; var far = new Matrix4x4[4];
+            int n = TreeInstancer.Split(all, 0, 4, Vector3.zero, 50.5f, near, far, out int f);
+            Assert.AreEqual(2, n);
+            Assert.AreEqual(2, f);
+            Assert.AreEqual(10f, near[0].m03);
+            Assert.AreEqual(50f, near[1].m03);
+            Assert.AreEqual(200f, far[0].m03);
+            Assert.AreEqual(51f, far[1].m03);
+            // A chunk in the middle of the list is read from its start.
+            n = TreeInstancer.Split(all, 2, 2, Vector3.zero, 100f, near, far, out f);
+            Assert.AreEqual(2, n);
+            Assert.AreEqual(0, f);
+        }
+
+        [Test]
         public void AZoneLeftMustBeLeftALittleFurther()
         {
             Assert.IsTrue(DistanceCuller.IsNear(99f * 99f, 100f, false));

@@ -26,6 +26,11 @@ Shader "Mountain/Snow"
         _ScanStrength ("Scanned strength", Range(0, 1)) = 1
         _ScanAlbedoMean ("Scanned albedo mean (linear)", Vector) = (0.214, 0.214, 0.214, 1)
         _ScanRoughMean ("Scanned roughness mean", Range(0, 1)) = 0.5
+        // Bare rock where the ground is too steep to hold snow (the faces of the cliffs), the same as the boulders.
+        [NoScaleOffset] _RockMap ("Rock", 2D) = "grey" {}
+        [NoScaleOffset][Normal] _RockNormal ("Rock normal", 2D) = "bump" {}
+        // 1 on the deep-powder deformation patch (SnowDeformation.cs): same snow, moved by the field.
+        [HideInInspector] _SnowPatch ("Deformation patch", Float) = 0
     }
     SubShader
     {
@@ -52,7 +57,9 @@ Shader "Mountain/Snow"
             half _ScanStrength;
             half _ScanRoughMean;
             half _Scanned;
+            float _SnowPatch;
         CBUFFER_END
+        #include "SnowDeform.hlsl"
         ENDHLSL
 
         Pass
@@ -71,6 +78,7 @@ Shader "Mountain/Snow"
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
             #pragma multi_compile_fog
             #pragma shader_feature_local_fragment _SCANNED
+            #pragma multi_compile _ _SNOW_DEFORM      // global: on while deep-powder marks exist
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
@@ -82,6 +90,7 @@ Shader "Mountain/Snow"
             #endif
 
             TEXTURE2D(_BaseMap);    SAMPLER(sampler_BaseMap);
+            TEXTURE2D(_RockMap);    SAMPLER(sampler_RockMap);    TEXTURE2D(_RockNormal);
             // Drawn by SnowTextures when the game starts, shared by every snow material.
             TEXTURE2D(_SnowDriftMap); SAMPLER(sampler_SnowDriftMap);
             TEXTURE2D(_SnowGrainMap); SAMPLER(sampler_SnowGrainMap);
@@ -89,6 +98,10 @@ Shader "Mountain/Snow"
             #include "TerrainLight.hlsl"
 
             float _MountainNight;       // set globally by the environment
+            // Dynamic alpine snow conditions set globally by SnowRealismController (safe zero defaults).
+            float4 _SnowDayState;       // x: afternoon mogul build, y: corduroy freshness, z: fresh snowfall cover, w: night grooming
+            float4 _SnowClimate;        // x: slush/wetness, y: wind crust/sastrugi boost, z: sun-cup strength, w: air temp C
+            float4 _SnowWindDir;        // xy: prevailing wind dir XZ, z: clear-sun shadow contrast, w: 1 when active
             // Soft warm pools from village street lamps, chalet windows and summit huts (WarmSnowLights).
             TEXTURE2D(_VillageLight); SAMPLER(sampler_VillageLight);
             float4 _VillageLightRect;   // corner (x, z), one over size; zero when none
@@ -116,17 +129,27 @@ Shader "Mountain/Snow"
             Varyings Vert(Attributes input)
             {
                 Varyings o;
-                VertexPositionInputs p = GetVertexPositionInputs(input.positionOS.xyz);
-                o.positionCS = p.positionCS;
-                o.positionWS = p.positionWS;
-                o.normalWS = TransformObjectToWorldNormal(input.normalOS);
+                float3 positionWS = TransformObjectToWorld(input.positionOS.xyz);
+                float3 normalWS = TransformObjectToWorldNormal(input.normalOS);
+                float2 groom = input.groom;
+                #if defined(_SNOW_DEFORM)
+                if (_SnowPatch > 0.5)
+                {
+                    float g;
+                    SnowDeformPatchVertex(positionWS, normalWS, g);
+                    groom = float2(0.0, g);
+                }
+                #endif
+                o.positionCS = TransformWorldToHClip(positionWS);
+                o.positionWS = positionWS;
+                o.normalWS = normalWS;
                 o.uv = input.uv * _BaseMap_ST.xy + _BaseMap_ST.zw;
-                o.fog = ComputeFogFactor(p.positionCS.z);
-                o.groom = input.groom;
+                o.fog = ComputeFogFactor(o.positionCS.z);
+                o.groom = groom;
                 return o;
             }
 
-            // Sin-free hash: avoids WebGL/GLES3 precision banding at large world coordinates.
+            // Sin-free hash: avoids precision banding at large world coordinates.
             float Hash(float2 p)
             {
                 float3 p3 = frac(float3(p.xyx) * 0.1031);
@@ -163,6 +186,16 @@ Shader "Mountain/Snow"
             half4 Frag(Varyings i) : SV_Target
             {
                 float3 baseN = normalize(i.normalWS);
+                float deformOffset = 0.0;
+                #if defined(_SNOW_DEFORM)
+                {
+                    bool deformPatch = _SnowPatch > 0.5;
+                    if (deformPatch)
+                    {
+                        deformOffset = SnowDeformOffset(i.positionWS.xz);
+                    }
+                }
+                #endif
                 float3 toEye = GetCameraPositionWS() - i.positionWS;
                 float distanceToEye = length(toEye);
                 float3 viewDir = toEye / max(distanceToEye, 1e-4);
@@ -171,6 +204,22 @@ Shader "Mountain/Snow"
                 half offPiste = 1.0h - groomed;
                 half nightMask = 1.0h - saturate((half)_MountainNight);
                 float2 wp = i.positionWS.xz;
+
+                // Dynamic snow realism state (falls back cleanly to legacy defaults when _SnowWindDir.w == 0).
+                half snowActive = saturate((half)_SnowWindDir.w);
+                half afternoonBuild = saturate((half)_SnowDayState.x) * snowActive;
+                half cordFresh = lerp(1.0h, saturate((half)_SnowDayState.y), snowActive);
+                half freshCover = saturate((half)_SnowDayState.z) * snowActive;
+                half slushState = saturate((half)_SnowClimate.x) * snowActive;
+                half windCrustState = lerp(0.35h, saturate((half)_SnowClimate.y), snowActive);
+                half sunCupState = saturate((half)_SnowClimate.z) * snowActive;
+                half airTempC = lerp(-6.0h, (half)_SnowClimate.w, snowActive);
+                half clearContrast = lerp(1.0h, saturate((half)_SnowWindDir.z), snowActive);
+                float2 windDirXZ = snowActive > 0.5h ? normalize(_SnowWindDir.xy + float2(1e-4, 0.0)) : float2(0.7071, 0.7071);
+                float2 windPerpXZ = float2(-windDirXZ.y, windDirXZ.x);
+                half steepMask = smoothstep(0.955h, 0.855h, (half)baseN.y);
+                half southAspect = saturate((half)dot(normalize(baseN.xz + float2(1e-4, 0.0)), float2(0.766, -0.643)) * 0.5h + 0.5h)
+                                 * smoothstep(0.985h, 0.86h, (half)baseN.y);
 
                 // Multi-scale packed snow detail (R: height, G/B: analytical dH/dx, dH/dz, A: fine grain).
                 // Scale 1: macro wind drifts & snow pillows (~58 m), readable near and far.
@@ -257,17 +306,69 @@ Shader "Mountain/Snow"
 
                 half macroFade = saturate((half)(1.0 - distanceToEye / 760.0)) * (0.36h + 0.64h * offPiste);
                 half midFade = saturate((half)(1.0 - distanceToEye / 145.0)) * (0.26h + 0.74h * offPiste);
+                // Piste edges pushed into soft choppy piles through the day.
+                half edgePileBand = smoothstep(0.10h, 0.45h, groomed) * (1.0h - smoothstep(0.55h, 0.88h, groomed));
+                half edgePile = edgePileBand * (0.35h + 0.65h * afternoonBuild) * saturate((half)(1.0 - distanceToEye / 130.0));
                 half2 totalGrad = gradMacroWS * (0.40h * macroFade)
                                 + gradMidWS * (0.62h * midFade)
-                                + gradFineWS * (0.80h * grainWeight)
-                                + gradClodWS * (0.42h * saturate((half)(1.0 - distanceToEye / 95.0)) * _Grain * (0.15h + 0.3h * offPiste));
+                                + gradFineWS * (0.80h * grainWeight * (1.0h + edgePile * 0.55h))
+                                + gradClodWS * (0.42h * saturate((half)(1.0 - distanceToEye / 95.0)) * _Grain * (0.15h + 0.3h * offPiste + 0.55h * edgePile));
                 float3 detailSlope = float3(-totalGrad.x, 0.0, -totalGrad.y) * (float)(_Relief * 0.62h) + scanSlope * (float)_Relief;
                 float3 normal = normalize(baseN + detailSlope - baseN * dot(baseN, detailSlope));
 
-                // Groomed piste corduroy: physical tilted normal ridges (~18 cm spacing) with
-                // subtle snowcat pass variation, strictly on groomed pistes and anti-aliased cleanly.
+                // Sastrugi / wind-carved ripples on exposed off-piste slopes & ridges.
+                half sastrugiMask = offPiste * smoothstep(0.955h, 0.72h, (half)baseN.y) * (0.40h + 0.60h * windCrustState)
+                                  * (1.0h - freshCover * 0.65h) * saturate((half)(1.0 - distanceToEye / 165.0));
+                half sastrugiAO = 1.0h;
+                if (sastrugiMask > 0.01h)
+                {
+                    float uAlong = dot(wp, windDirXZ) * 0.38 + (float)macroS.r * 2.1;
+                    float uAcross = dot(wp, windPerpXZ) * 1.28 + (float)midS.r * 2.4;
+                    float sasWave = sin(uAcross + sin(uAlong) * 0.85);
+                    float sasSlope = cos(uAcross + sin(uAlong) * 0.85) * (1.0 + 0.48 * saturate(-sasWave));
+                    float3 sasTilt = float3(windPerpXZ.x, 0.0, windPerpXZ.y) * (sasSlope * 0.19 * (float)sastrugiMask);
+                    normal = normalize(normal + sasTilt - baseN * dot(baseN, sasTilt));
+                    sastrugiAO = 1.0h - saturate((half)(-sasWave)) * 0.14h * sastrugiMask;
+                }
+
+                // Afternoon moguls forming on steep runs through the day (smoothed back overnight by groomers).
+                half mogulMask = afternoonBuild * steepMask * smoothstep(0.32h, 0.72h, groomed)
+                               * saturate((half)(1.0 - distanceToEye / 220.0));
+                half mogulCrest = 0.5h;
+                half mogulAO = 1.0h;
+                if (mogulMask > 0.01h)
+                {
+                    float2 mogW = wp + float2((float)macroS.r - 0.5, (float)midS.r - 0.5) * 2.4;
+                    float mx = mogW.x * 1.78 + mogW.y * 0.62;
+                    float mz = -mogW.x * 0.62 + mogW.y * 1.84 + 1.2;
+                    float sX = sin(mx), cX = cos(mx), sZ = sin(mz), cZ = cos(mz);
+                    float dMx = cX * sZ, dMz = sX * cZ;
+                    float2 mGrad = float2(dMx * 1.78 - dMz * 0.62, dMx * 0.62 + dMz * 1.84);
+                    float3 mogTilt = float3(-mGrad.x, 0.0, -mGrad.y) * (0.14 * (float)mogulMask);
+                    normal = normalize(normal + mogTilt - baseN * dot(baseN, mogTilt));
+                    mogulCrest = (half)(sX * sZ * 0.5 + 0.5);
+                    mogulAO = lerp(1.0h, 0.82h + 0.18h * mogulCrest, mogulMask);
+                }
+
+                // Scalloped sun cups on sunny warm afternoon off-piste snow.
+                half sunCupMask = sunCupState * offPiste * (0.45h + 0.55h * southAspect)
+                                * (1.0h - freshCover * 0.75h) * saturate((half)(1.0 - distanceToEye / 52.0));
+                half sunCupAO = 1.0h;
+                if (sunCupMask > 0.01h)
+                {
+                    float2 cupUV = wp * 6.4 + float2((float)midS.r, (float)macroS.r) * 1.4;
+                    float cx = sin(cupUV.x), cz = sin(cupUV.y);
+                    float cup = abs(cx * cz);
+                    float2 cGrad = float2(cos(cupUV.x) * cz, cx * cos(cupUV.y)) * (cx * cz >= 0.0 ? 1.0 : -1.0);
+                    float3 cupTilt = float3(cGrad.x, 0.0, cGrad.y) * (0.11 * (float)sunCupMask);
+                    normal = normalize(normal + cupTilt - baseN * dot(baseN, cupTilt));
+                    sunCupAO = 1.0h - (1.0h - (half)cup) * 0.11h * sunCupMask;
+                }
+
+                // Groomed piste corduroy: physical tilted normal ridges (~14 cm spacing) with
+                // snowcat pass variation, fading through the day and restored overnight by groomers.
                 half cordAO = 1.0h;
-                half cordMask = smoothstep(0.55h, 0.82h, groomed) * _Corduroy;
+                half cordMask = smoothstep(0.55h, 0.82h, groomed) * _Corduroy * cordFresh;
                 half cordDist = saturate((half)(1.0 - distanceToEye / 62.0));
                 if (cordMask * cordDist > 0.002h)
                 {
@@ -276,7 +377,7 @@ Shader "Mountain/Snow"
                     half aa = saturate((half)(1.45 - ridgeFw * 0.65));
                     half catPass = 0.82h + 0.18h * saturate((half)(abs(sin(i.groom.x * (3.14159265 / 4.2))) * 6.0));
                     half broken = saturate(0.35h + midS.r * 0.9h + (clodS.r - 0.5h) * 0.8h);
-                    half cordW = cordMask * cordDist * aa * catPass * broken * (1.0h - hollow * 0.5h);
+                    half cordW = cordMask * cordDist * aa * catPass * broken * (1.0h - hollow * 0.5h) * (1.0h - mogulMask * 0.75h);
 
                     float3 px = ddx(i.positionWS);
                     float3 py = ddy(i.positionWS);
@@ -310,13 +411,64 @@ Shader "Mountain/Snow"
                                grainShadow * _Grain * nightMask * saturate((half)sunNow.direction.y * 4.0h));
                 albedo = saturate(albedo);
 
-                half cavityAO = saturate(1.0h + midH * 0.09h * offPiste * nearFade - hollow * 0.22h) * cordAO;
+                half cavityAO = saturate(1.0h + midH * 0.09h * offPiste * nearFade - hollow * 0.22h) * cordAO * mogulAO * sastrugiAO * sunCupAO;
+                // Inside a pressed hollow the sky is half hidden: bluer, darker snow the deeper it goes.
+                half deepShade = (half)saturate(-deformOffset / 0.42);
+                albedo *= lerp(half3(1.0h, 1.0h, 1.0h), half3(0.76h, 0.85h, 0.98h), deepShade * 0.85h);
+                cavityAO *= 1.0h - 0.3h * deepShade;
+
+                // Snow types shading: glacial icy patches on cold steep pistes, damp afternoon slush,
+                // wind-scoured ridge crust sheen, and crisp bright fresh snowfall blanket.
+                half coldSnow = smoothstep(-1.0h, -9.0h, airTempC);
+                half icePatch = groomed * smoothstep(0.94h, 0.82h, (half)baseN.y)
+                              * saturate((0.35h + 0.65h * coldSnow) * (1.0h - slushState))
+                              * smoothstep(0.32h, 0.72h, macroS.r * 0.60h + midS.r * 0.40h)
+                              * (1.0h - freshCover * 0.78h);
+                half slushMask = slushState * (0.65h + 0.35h * southAspect) * (1.0h - icePatch) * (1.0h - freshCover * 0.55h);
+                albedo = lerp(albedo, albedo * half3(0.89h, 0.96h, 1.05h), icePatch * 0.70h);
+                albedo = lerp(albedo, albedo * half3(0.935h, 0.95h, 0.975h), slushMask * 0.85h);
+                albedo = lerp(albedo, saturate(_BaseColor.rgb * 1.025h), freshCover * 0.26h);
 
                 // Wind-scoured steep faces & packed groomed runs catch slightly crisper sheen;
-                // off-piste powder reads softer and more velvety.
+                // icy scraped pitches glint brightly; wet slush carries a damp sheen; off-piste powder & edge piles stay velvety.
                 half windScour = smoothstep(0.88h, 0.66h, (half)baseN.y) * offPiste;
-                half smoothness = saturate(_Smoothness + groomed * 0.08h - offPiste * 0.06h
-                                           + windScour * 0.07h + microGrain * 0.12h + scanGloss);
+                half mogulIceTrough = mogulMask * (1.0h - mogulCrest) * 0.14h * (1.0h - slushState);
+                half smoothness = saturate(_Smoothness + groomed * 0.08h - offPiste * 0.06h - edgePile * 0.06h
+                                           + windScour * 0.07h + sastrugiMask * 0.12h + icePatch * 0.34h + mogulIceTrough
+                                           + slushMask * 0.16h - freshCover * 0.08h + microGrain * 0.12h + scanGloss);
+
+                // Cliff faces: snow does not stay on a wall, so rock comes through, in patches at first; what
+                // snow there is lies on its ledges. Flat ground never gets in here.
+                float ragged = ((float)macroS.r - 0.5) * 0.10 + ((float)midS.r - 0.5) * 0.16;
+                half bare = (half)smoothstep(0.66, 0.50, baseN.y + ragged) * (1.0h - groomed);
+                UNITY_BRANCH
+                if (bare > 0.003h)
+                {
+                    float3 side = abs(baseN); side.y = 0; side = pow(side, 4.0); side /= max(side.x + side.z, 1e-4);
+                    float2 uvA = i.positionWS.zy * 0.22, uvB = i.positionWS.xy * 0.22;
+                    float2 dxA = ddx(uvA), dyA = ddy(uvA), dxB = ddx(uvB), dyB = ddy(uvB);
+                    half3 rock = SAMPLE_TEXTURE2D_GRAD(_RockMap, sampler_RockMap, uvA, dxA, dyA).rgb * (half)side.x
+                               + SAMPLE_TEXTURE2D_GRAD(_RockMap, sampler_RockMap, uvB, dxB, dyB).rgb * (half)side.z;
+                    // Once more, five times as large, so the pattern does not repeat up a tall face.
+                    half3 broad = SAMPLE_TEXTURE2D_GRAD(_RockMap, sampler_RockMap, uvA * 0.19, dxA * 0.19, dyA * 0.19).rgb * (half)side.x
+                                + SAMPLE_TEXTURE2D_GRAD(_RockMap, sampler_RockMap, uvB * 0.19, dxB * 0.19, dyB * 0.19).rgb * (half)side.z;
+                    half3 nA = UnpackNormal(SAMPLE_TEXTURE2D_GRAD(_RockNormal, sampler_RockMap, uvA, dxA, dyA));
+                    half3 nB = UnpackNormal(SAMPLE_TEXTURE2D_GRAD(_RockNormal, sampler_RockMap, uvB, dxB, dyB));
+                    half3 wA = UnpackNormal(SAMPLE_TEXTURE2D_GRAD(_RockNormal, sampler_RockMap, uvA * 0.19, dxA * 0.19, dyA * 0.19));
+                    half3 wB = UnpackNormal(SAMPLE_TEXTURE2D_GRAD(_RockNormal, sampler_RockMap, uvB * 0.19, dxB * 0.19, dyB * 0.19));
+                    nA.xy = nA.xy * 0.8h + wA.xy * 1.3h; nB.xy = nB.xy * 0.8h + wB.xy * 1.3h;
+                    float3 lump = float3(nB.x * side.z, nA.y * side.x + nB.y * side.z, nA.x * side.x);
+                    float3 rockN = normalize(baseN + lump * 1.1);
+                    half mean = dot(broad, half3(0.333h, 0.333h, 0.333h));
+                    rock *= half3(0.98h, 0.99h, 1.03h) * saturate(0.55h + mean * 2.2h);
+                    // Ledges, and hollows the wind has packed, keep their snow.
+                    half ledge = (half)smoothstep(0.50, 0.74, rockN.y + ragged * 1.4 + (float)mean * 0.15);
+                    half face = bare * (1.0h - ledge);
+                    albedo = lerp(albedo, rock, face);
+                    normal = normalize(lerp(normal, rockN, (float)bare * 0.9));
+                    smoothness = lerp(smoothness, 0.16h, face);
+                    cavityAO = lerp(cavityAO, saturate(0.72h + mean * 1.2h), face);
+                }
 
                 InputData data = (InputData)0;
                 data.positionWS = i.positionWS;
@@ -326,8 +478,8 @@ Shader "Mountain/Snow"
                 data.shadowCoord = TransformWorldToShadowCoord(i.positionWS);
                 data.fogCoord = i.fog;
                 half3 rawGI = SampleSH(normal);
-                // Cool alpine sky bounce in shadows (disabled at night so floodlights stay warm).
-                half3 shadowShift = lerp(half3(1.0h, 1.0h, 1.0h), _ShadowTint.rgb * 1.14h, nightMask * 0.78h);
+                // Cool alpine blue shadows in clear sun (softened under overcast flat light & disabled at night).
+                half3 shadowShift = lerp(half3(1.0h, 1.0h, 1.0h), _ShadowTint.rgb * lerp(1.06h, 1.16h, clearContrast), nightMask * lerp(0.55h, 0.84h, clearContrast));
                 half3 cavityTint = lerp(half3(0.91h, 0.96h, 1.05h), half3(1.0h, 1.0h, 1.0h), cavityAO);
                 half2 terrain = TerrainLightAt(i.positionWS);
                 data.bakedGI = rawGI * shadowShift * cavityTint * TerrainSkyShade(terrain.y);
@@ -433,13 +585,19 @@ Shader "Mountain/Snow"
                     #endif
                     half distFade = sqrt(saturate((half)(1.0 - distanceToEye / sparkleDist)));
                     half powderBoost = lerp(1.20h, 0.75h, groomed);
+                    // Cold dry diamond-dust & fresh snow crystals glitter brighter; warm wet slush dulls sparkle.
+                    half climateSparkle = (1.0h + coldSnow * 0.42h + freshCover * 0.32h + sastrugiMask * 0.25h) * (1.0h - slushMask * 0.72h);
                     // Glints flare brightest along the forward sun-path and stay quieter looking away.
                     half towardSun = (half)saturate(dot(-viewDir, sun.direction));
                     half sunPath = 0.62h + 1.28h * towardSun * towardSun;
+                    // Subtle prismatic diamond-dust rainbow tint on crisp cold-air glints.
+                    half prismSeed = (half)Hash(floor(wp * 8.0));
+                    half3 prismTint = lerp(half3(0.92h, 0.99h, 1.12h), half3(1.12h, 0.99h, 0.90h), prismSeed);
                     half3 glintTint = lerp(lerp(half3(0.95h, 0.98h, 1.06h), half3(1.08h, 1.03h, 0.93h), towardSun),
                                            half3(0.82h, 0.92h, 1.08h), night);
+                    glintTint = lerp(glintTint, glintTint * prismTint, coldSnow * (1.0h - night) * 0.35h);
                     surface.emission += sun.color * glintTint * (glint * _Glitter * sparkleVis * saturate(rawNdotL * 3.5h)
-                                                                 * distFade * powderBoost * sunPath * 1.65h);
+                                                                 * distFade * powderBoost * climateSparkle * sunPath * 1.65h);
                 }
 
                 half4 colour = UniversalFragmentPBR(data, surface);
@@ -459,6 +617,11 @@ Shader "Mountain/Snow"
                 half aerial = smoothstep(190.0h, 1350.0h, (half)distanceToEye) * 0.13h * nightMask;
                 colour.rgb = lerp(colour.rgb, unity_FogColor.rgb, aerial);
                 colour.rgb = MixFog(colour.rgb, data.fogCoord);
+                #if defined(_SNOW_DEFORM)
+                // Last, not first: a pixel dropped before the textures are read spoils the detail level its neighbours
+                // work out from it, which drew a black line round every hollow.
+                SnowDeformClip(i.positionWS, _SnowPatch > 0.5);
+                #endif
                 return colour;
             }
             ENDHLSL
@@ -474,10 +637,47 @@ Shader "Mountain/Snow"
             Cull Back
 
             HLSLPROGRAM
-            #pragma vertex ShadowPassVertex
-            #pragma fragment ShadowPassFragment
+            #pragma vertex ShadowVert
+            #pragma fragment ShadowFrag
             #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
-            #include "Packages/com.unity.render-pipelines.universal/Shaders/ShadowCasterPass.hlsl"
+            #pragma multi_compile _ _SNOW_DEFORM
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"
+
+            float3 _LightDirection;
+            float3 _LightPosition;
+
+            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; };
+            struct Varyings { float4 positionCS : SV_POSITION; float3 positionWS : TEXCOORD0; };
+
+            Varyings ShadowVert(Attributes input)
+            {
+                Varyings o;
+                float3 positionWS = TransformObjectToWorld(input.positionOS.xyz);
+                float3 normalWS = TransformObjectToWorldNormal(input.normalOS);
+                #if defined(_SNOW_DEFORM)
+                if (_SnowPatch > 0.5)
+                {
+                    float g;
+                    SnowDeformPatchVertex(positionWS, normalWS, g);
+                }
+                #endif
+                #if _CASTING_PUNCTUAL_LIGHT_SHADOW
+                    float3 lightDirectionWS = normalize(_LightPosition - positionWS);
+                #else
+                    float3 lightDirectionWS = _LightDirection;
+                #endif
+                o.positionCS = ApplyShadowClamping(TransformWorldToHClip(ApplyShadowBias(positionWS, normalWS, lightDirectionWS)));
+                o.positionWS = positionWS;
+                return o;
+            }
+
+            half4 ShadowFrag(Varyings i) : SV_Target
+            {
+                #if defined(_SNOW_DEFORM)
+                    SnowDeformClipShadow(i.positionWS, _SnowPatch > 0.5);
+                #endif
+                return 0;
+            }
             ENDHLSL
         }
 
@@ -490,9 +690,36 @@ Shader "Mountain/Snow"
             Cull Back
 
             HLSLPROGRAM
-            #pragma vertex DepthOnlyVertex
-            #pragma fragment DepthOnlyFragment
-            #include "Packages/com.unity.render-pipelines.universal/Shaders/DepthOnlyPass.hlsl"
+            #pragma vertex DepthVert
+            #pragma fragment DepthFrag
+            #pragma multi_compile _ _SNOW_DEFORM
+
+            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; };
+            struct Varyings { float4 positionCS : SV_POSITION; float3 positionWS : TEXCOORD0; };
+
+            Varyings DepthVert(Attributes input)
+            {
+                Varyings o;
+                float3 positionWS = TransformObjectToWorld(input.positionOS.xyz);
+                #if defined(_SNOW_DEFORM)
+                if (_SnowPatch > 0.5)
+                {
+                    float3 n; float g;
+                    SnowDeformPatchVertex(positionWS, n, g);
+                }
+                #endif
+                o.positionCS = TransformWorldToHClip(positionWS);
+                o.positionWS = positionWS;
+                return o;
+            }
+
+            half DepthFrag(Varyings i) : SV_Target
+            {
+                #if defined(_SNOW_DEFORM)
+                    SnowDeformClip(i.positionWS, _SnowPatch > 0.5);
+                #endif
+                return i.positionCS.z;
+            }
             ENDHLSL
         }
 
@@ -504,10 +731,47 @@ Shader "Mountain/Snow"
             Cull Back
 
             HLSLPROGRAM
-            #pragma vertex DepthNormalsVertex
-            #pragma fragment DepthNormalsFragment
+            #pragma vertex NormalsVert
+            #pragma fragment NormalsFrag
             #pragma multi_compile_fragment _ _GBUFFER_NORMALS_OCT
-            #include "Packages/com.unity.render-pipelines.universal/Shaders/DepthNormalsPass.hlsl"
+            #pragma multi_compile _ _SNOW_DEFORM
+
+            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; };
+            struct Varyings { float4 positionCS : SV_POSITION; float3 positionWS : TEXCOORD0; float3 normalWS : TEXCOORD1; };
+
+            Varyings NormalsVert(Attributes input)
+            {
+                Varyings o;
+                float3 positionWS = TransformObjectToWorld(input.positionOS.xyz);
+                float3 normalWS = TransformObjectToWorldNormal(input.normalOS);
+                #if defined(_SNOW_DEFORM)
+                if (_SnowPatch > 0.5)
+                {
+                    float g;
+                    SnowDeformPatchVertex(positionWS, normalWS, g);
+                }
+                #endif
+                o.positionCS = TransformWorldToHClip(positionWS);
+                o.positionWS = positionWS;
+                o.normalWS = normalWS;
+                return o;
+            }
+
+            half4 NormalsFrag(Varyings i) : SV_Target
+            {
+                float3 normalWS = normalize(i.normalWS);
+                #if defined(_SNOW_DEFORM)
+                    bool deformPatch = _SnowPatch > 0.5;
+                    SnowDeformClip(i.positionWS, deformPatch);
+                #endif
+                #if defined(_GBUFFER_NORMALS_OCT)
+                    float2 octNormalWS = PackNormalOctQuadEncode(normalWS);
+                    float2 remappedOctNormalWS = saturate(octNormalWS * 0.5 + 0.5);
+                    return half4(PackFloat2To888(remappedOctNormalWS), 0.0);
+                #else
+                    return half4(normalWS, 0.0);
+                #endif
+            }
             ENDHLSL
         }
     }

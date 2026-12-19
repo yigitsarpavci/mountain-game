@@ -5,7 +5,6 @@ namespace Mountain.Tests
 {
     /// <summary>Promises every mountain must keep, checked on both maps.</summary>
     [TestFixture(MapId.Zirve)]
-    [TestFixture(MapId.Bansko)]
     public class WorldTests
     {
         readonly MapId id;
@@ -339,15 +338,14 @@ namespace Mountain.Tests
         public void NoWallOfSnowStandsRoundTheVillage()
         {
             var map = MountainShape.Map;
-            float home = MountainShape.Height(map.Village.x, map.Village.y);
             // On the side away from the mountain, nothing towers over the village.
-            var outward = new Vector2(map.Village.x, map.Village.y).normalized;
-            for (float d = map.VillageRadius; d < 420f; d += 15f)
+            foreach (var (site, outward) in new[] { (map.Sites[0], map.Village.normalized), (map.Sites[1], Vector2.up) })
+            for (float d = site.Radius; d < 420f; d += 15f)
                 for (float turn = -50f; turn <= 50f; turn += 25f)
                 {
-                    var p = map.Village + (Vector2)(Quaternion.Euler(0f, 0f, turn) * outward) * d;
-                    if (Mathf.Abs(p.x) > map.HalfSize || Mathf.Abs(p.y) > map.HalfSize) continue;
-                    Assert.Less(MountainShape.Height(p.x, p.y) - home, 12f, $"{d:F0} m out, {turn:F0} degrees");
+                    var p = site.At + (Vector2)(Quaternion.Euler(0f, 0f, turn) * outward) * d;
+                    if (map.EdgeDistance(p.x, p.y) > map.Boundary) continue;
+                    Assert.Less(MountainShape.Height(p.x, p.y) - site.Height, 12f, $"{site.Name} {d:F0} m out, {turn:F0} degrees");
                 }
         }
 
@@ -355,12 +353,45 @@ namespace Mountain.Tests
         public void VillageGroundIsLevel()
         {
             var map = MountainShape.Map;
-            float middle = MountainShape.Height(map.Village.x, map.Village.y);
+            foreach (var site in map.Sites)
             for (int a = 0; a < 360; a += 30)
             {
-                var p = map.Village + new Vector2(Mathf.Sin(a * Mathf.Deg2Rad), Mathf.Cos(a * Mathf.Deg2Rad)) * (map.VillageRadius - 6f);
-                Assert.AreEqual(middle, MountainShape.Height(p.x, p.y), 0.4f, $"angle {a}");
+                float middle = MountainShape.Height(site.At.x, site.At.y);
+                var p = site.At + new Vector2(Mathf.Sin(a * Mathf.Deg2Rad), Mathf.Cos(a * Mathf.Deg2Rad)) * (site.Radius - 6f);
+                Assert.AreEqual(middle, MountainShape.Height(p.x, p.y), 0.4f, $"{site.Name} angle {a}");
             }
+        }
+
+        [Test]
+        public void EveryBigParkHasALinkedLineOfShapedSnow()
+        {
+            var map = MountainShape.Map;
+            foreach (int park in map.Parks)
+            {
+                if (map.Pistes[park].HalfWidth < 19f) continue;
+                var line = new System.Collections.Generic.List<SnowFeature>();
+                var kinds = new System.Collections.Generic.HashSet<SnowKind>();
+                foreach (var piece in map.Snow) if (piece.Piste == park && piece.Side == 0f) { line.Add(piece); kinds.Add(piece.Kind); }
+                Assert.GreaterOrEqual(line.Count, 4, map.Pistes[park].Name);
+                Assert.GreaterOrEqual(kinds.Count, 3, map.Pistes[park].Name);
+                int linked = 0;
+                for (int i = 1; i < line.Count; i++)
+                {
+                    float gap = line[i].Start - line[i - 1].Start - line[i - 1].Length;
+                    Assert.GreaterOrEqual(gap, 0f, $"{map.Pistes[park].Name}: two features lie in each other");
+                    if (gap < 12f) linked++;
+                }
+                Assert.GreaterOrEqual(linked, line.Count / 2, $"{map.Pistes[park].Name}: the line is broken up");
+            }
+            // Nothing in them is a wall: no more than a steep piste's worth of change over a metre.
+            foreach (var piece in map.Snow)
+                for (float d = 0f; d < piece.Length; d += 1f)
+                for (float u = -piece.HalfWidth; u < piece.HalfWidth; u += 0.5f)
+                {
+                    float here = piece.Height(d / piece.Length, u);
+                    Assert.Less(Mathf.Abs(piece.Height((d + 1f) / piece.Length, u) - here), 1.35f, $"{piece.Kind} {d} {u} along");
+                    Assert.Less(Mathf.Abs(piece.Height(d / piece.Length, u + 1f) - here), 2f, $"{piece.Kind} {d} {u} across");
+                }
         }
 
         [Test]

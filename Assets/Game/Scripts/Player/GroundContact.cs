@@ -19,12 +19,35 @@ namespace Mountain
             _ => 0.25f                                                          // legs step down
         };
 
+        /// <summary>
+        /// Touch tolerance widened gently in deep powder so skis submerged in rough off-piste
+        /// snow do not flicker airborne over small terrain facet dips. Zero powder matches Touch(kind).
+        /// </summary>
+        public static float Touch(MoveKind kind, float powder)
+        {
+            float baseTouch = Touch(kind);
+            if (powder <= 0f) return baseTouch;
+            return kind is MoveKind.Ski or MoveKind.Snowboard or MoveKind.Sled
+                ? baseTouch + 0.055f * Mathf.Clamp01(powder)
+                : baseTouch;
+        }
+
         /// <summary>A gap this small may be bridged for a moment if it was touching just before.</summary>
         public static float Bridge(MoveKind kind) => kind switch
         {
             MoveKind.Ski or MoveKind.Snowboard or MoveKind.Sled => 0.16f,
             _ => 0.3f
         };
+
+        /// <summary>Bridge gap widened gently in deep powder to prevent sink-depth jitter on bumpy terrain.</summary>
+        public static float Bridge(MoveKind kind, float powder)
+        {
+            float baseBridge = Bridge(kind);
+            if (powder <= 0f) return baseBridge;
+            return kind is MoveKind.Ski or MoveKind.Snowboard or MoveKind.Sled
+                ? baseBridge + 0.12f * Mathf.Clamp01(powder)
+                : baseBridge;
+        }
 
         public const float SettleGap = 0.2f;        // how far above the snow someone just put down already stands, m
         public const float SettleTime = 0.25f;      // how long that allowance lasts, s
@@ -51,6 +74,21 @@ namespace Mountain
             // small push away from it; only the opening gap really means flying.
             if (gap <= Touch(kind)) return leaving < 4.5f;
             return sinceTouch <= BridgeTime && gap <= Bridge(kind) && leaving < 1.8f;
+        }
+
+        /// <summary>Powder-aware ground contact check; identical to Counts(...) when powder is 0.</summary>
+        public static bool Counts(MoveKind kind, float gap, float leaving, float sinceTouch, bool wasOn, bool settling, float powder)
+        {
+            if (powder <= 0f) return Counts(kind, gap, leaving, sinceTouch, wasOn, settling);
+            if (settling && gap <= SettleGap && leaving <= 0.4f) return true;
+            float p = Mathf.Clamp01(powder);
+            if (!wasOn)
+            {
+                float landTouch = Touch(kind) + (kind is MoveKind.Ski or MoveKind.Snowboard or MoveKind.Sled ? 0.025f * p : 0f);
+                return gap <= landTouch && leaving <= 0.4f;
+            }
+            if (gap <= Touch(kind, p)) return leaving < 4.5f;
+            return sinceTouch <= BridgeTime && gap <= Bridge(kind, p) && leaving < 1.8f;
         }
     }
 

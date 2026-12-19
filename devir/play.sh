@@ -1,5 +1,5 @@
 #!/bin/zsh
-# usage: play.sh <Zirve|Bansko> entry...
+# usage: play.sh <Zirve> entry...
 cd "$(dirname "$0")/.."
 devir/unity.sh || exit 1
 U=~/.unity/bin/unity
